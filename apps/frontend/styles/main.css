@@ -535,7 +535,7 @@ textarea.input {
 }
 
 .home-logo {
-    width: min(320px, 70vw);
+    width: min(352px, 76vw);
     height: auto;
     filter: drop-shadow(0 12px 40px rgba(143, 132, 255, 0.25));
 }

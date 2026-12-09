@@ -6,16 +6,16 @@
 Demande Python 3 avec Pillow, et Node.js (npm ci fait dans apps/native) pour
 les icônes de l'application.
 
-Le logo d'origine a un contour semi-transparent, pensé pour un fond sombre :
-posé sur un fond clair, il laisse voir un halo irrégulier. Deux variantes en
-sont donc tirées :
+Le logo d'origine a un contour semi-transparent et irrégulier, pensé pour un
+fond sombre : sur un fond clair il laisse voir un halo, et même sur un fond
+sombre son bord se devine. Il n'est donc jamais montré tel quel en grand :
 
-  - le logo « brut », pour l'interface de l'application, toujours sombre ;
-  - le logo posé sur une tuile sombre aux coins arrondis, pour tout ce qui
-    s'affiche sur un fond qu'on ne maîtrise pas : README, icône de
-    l'application sur le bureau, icône d'onglet du navigateur.
-
-Sous Android, l'icône adaptative reprend le logo brut sur la couleur de fond.
+  - sur une tuile sombre aux coins arrondis, pour tout ce qui s'affiche sur un
+    fond qu'on ne maîtrise pas : README, icône de l'application sur le bureau,
+    icône d'onglet du navigateur ;
+  - sur un fond sombre aux bords fondus, pour l'écran d'accueil ;
+  - tel quel seulement en petit (en-tête de l'interface) et pour l'icône
+    adaptative d'Android, où le système fournit le fond et la découpe.
 """
 
 import json
@@ -24,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "assets" / "logo.png"
@@ -32,9 +32,10 @@ FRONTEND = ROOT / "apps" / "frontend" / "assets"
 NATIVE = ROOT / "apps" / "native"
 WORK = ROOT / "target" / "logo"
 
-# Fond de l'application (variable CSS --night-900).
+# Fond de l'application (variables CSS --night-900 et --night-950).
 BACKGROUND = (10, 13, 24)
 BACKGROUND_HEX = "#0a0d18"
+DEEP_BACKGROUND = (7, 9, 18)
 
 
 def resized(logo: Image.Image, size: int) -> Image.Image:
@@ -56,6 +57,30 @@ def tile(logo: Image.Image, size: int) -> Image.Image:
     image.alpha_composite(resized(logo, inner), (offset, offset))
     image.putalpha(mask)
     return image
+
+
+def aura(logo: Image.Image, size: int) -> Image.Image:
+    """Le logo sur un fond sombre aux bords fondus, pour l'écran d'accueil.
+
+    Le contour irrégulier du logo disparaît dans un fond de la couleur de la
+    page, dont le bord s'estompe au lieu de s'arrêter net.
+    """
+    oversampling = 2
+    big = size * oversampling
+    margin = round(big * 0.05)
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (margin, margin, big - 1 - margin, big - 1 - margin), radius=round(big * 0.24), fill=255
+    )
+    mask = mask.filter(ImageFilter.GaussianBlur(big * 0.045)).resize((size, size), Image.LANCZOS)
+
+    image = Image.new("RGBA", (size, size), DEEP_BACKGROUND + (255,))
+    image.putalpha(mask)
+    inner = round(size * 0.90)
+    offset = (size - inner) // 2
+    layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    layer.alpha_composite(resized(logo, inner), (offset, offset))
+    return Image.alpha_composite(image, layer)
 
 
 def adaptive_foreground(logo: Image.Image, size: int) -> Image.Image:
@@ -84,8 +109,8 @@ def main() -> None:
     # README : affiché à 340 px de large, fourni au double pour les écrans denses.
     save(tile(logo, 680), ROOT / "assets" / "logo-readme.webp", format="WEBP", quality=88, method=6)
 
-    # Interface : logo brut sur le fond sombre de l'application.
-    save(resized(logo, 640), FRONTEND / "logo-640.webp", format="WEBP", quality=88, method=6)
+    # Interface : grand logo de l'accueil, petit logo de l'en-tête, icône d'onglet.
+    save(aura(logo, 640), FRONTEND / "logo-640.webp", format="WEBP", quality=88, method=6)
     save(resized(logo, 96), FRONTEND / "logo-96.png", optimize=True)
     save(tile(logo, 64), FRONTEND / "favicon.png", optimize=True)
 

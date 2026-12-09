@@ -11,8 +11,8 @@ pub fn Home() -> impl IntoView {
                 class="home-logo"
                 src="/assets/logo-640.webp"
                 alt="JDR Tool"
-                width="320"
-                height="320"
+                width="352"
+                height="352"
             />
             <p class="home-tagline">
                 "Créez vos univers, menez vos campagnes, jouez ensemble."
