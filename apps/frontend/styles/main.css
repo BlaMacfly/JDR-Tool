@@ -520,6 +520,38 @@ textarea.input {
     background: var(--surface-sunken);
 }
 
+.badge-member-pending {
+    color: var(--gold-300);
+    border-color: var(--gold-700);
+    background: var(--gold-900);
+}
+
+.badge-member-approved {
+    color: var(--verdant);
+    border-color: rgba(111, 191, 142, 0.5);
+    background: var(--verdant-soft);
+}
+
+.badge-member-refused {
+    color: var(--ink-faint);
+    border-color: var(--border);
+    background: var(--surface-sunken);
+}
+
+.badge-member-banned {
+    color: var(--ember);
+    border-color: rgba(226, 114, 91, 0.5);
+    background: var(--ember-soft);
+}
+
+/* Demande qui attend le MJ : doit se voir de loin. */
+.badge-alert {
+    color: var(--night-950);
+    border-color: var(--gold-400);
+    background: var(--gold-400);
+    font-weight: 600;
+}
+
 /* --------------------------------------------------------------------------
    Accueil
    -------------------------------------------------------------------------- */
@@ -684,10 +716,12 @@ textarea.input {
     align-items: start;
 }
 
+.campaign-main,
 .campaign-side {
     display: flex;
     flex-direction: column;
     gap: 1.25rem;
+    min-width: 0;
 }
 
 .access-code {
@@ -715,6 +749,152 @@ textarea.input {
 
 .found h2 {
     font-size: 1.5rem;
+}
+
+/* Texte saisi par le MJ : ses retours à la ligne sont conservés. */
+.prose {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------------------
+   Joueurs d'une campagne
+   -------------------------------------------------------------------------- */
+
+.member-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.member {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+}
+
+.member-pending {
+    border-color: var(--gold-700);
+}
+
+.member-who {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.member-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.member-meta {
+    font-size: 0.8rem;
+    color: var(--ink-faint);
+}
+
+.member-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.member-code {
+    flex-basis: 100%;
+}
+
+.button-small {
+    min-height: 2.1rem;
+    padding: 0.3rem 0.75rem;
+    font-size: 0.8rem;
+}
+
+.login-code {
+    font-family: var(--font-mono);
+    font-size: 1.35rem;
+    letter-spacing: 0.12em;
+    color: var(--gold-300);
+    user-select: all;
+}
+
+.invite-link {
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+    padding: 0.5rem 0.7rem;
+    background: var(--surface-sunken);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    user-select: all;
+}
+
+.choices {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.choices legend {
+    margin-bottom: 0.5rem;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gold-400);
+}
+
+.choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    cursor: pointer;
+}
+
+.choice input {
+    margin-top: 0.3rem;
+    accent-color: var(--gold-500);
+}
+
+.choice-text {
+    display: flex;
+    flex-direction: column;
+}
+
+.choice-hint {
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.party {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.party li {
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-sunken);
+    overflow-wrap: anywhere;
 }
 
 /* --------------------------------------------------------------------------

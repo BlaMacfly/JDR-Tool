@@ -4,7 +4,7 @@
 //! il ne connaît que la réponse de `GET /api/auth/me`, partagée par toute
 //! l'interface au moyen d'un contexte.
 
-use jdr_core::FieldError;
+use jdr_core::{FieldError, User};
 use jdr_shared::{Empty, GmLoginRequest, Me, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -42,6 +42,14 @@ impl Auth {
         if error.is_unauthorized() {
             self.refresh();
         }
+    }
+
+    /// Identité de joueur de ce navigateur, si elle existe.
+    pub fn player(self) -> Option<User> {
+        self.me.with(|me| match me {
+            Load::Ready(me) => me.player.clone(),
+            _ => None,
+        })
     }
 
     /// Vrai si une session de MJ est ouverte.

@@ -1,4 +1,4 @@
-//! Fiche d'une campagne côté MJ : informations, code d'accès, suppression.
+//! Fiche d'une campagne côté MJ : informations, joueurs, invitation, suppression.
 
 use jdr_core::{Campaign, CampaignStatus, CampaignUpdate, FieldError};
 use jdr_shared::routes;
@@ -11,6 +11,7 @@ use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
+use crate::pages::members::{AccessRulesPanel, InvitePanel, PlayersPanel};
 
 #[component]
 pub fn CampaignPage() -> impl IntoView {
@@ -68,6 +69,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
     let name = RwSignal::new(initial.name);
     let universe = RwSignal::new(initial.universe);
     let description = RwSignal::new(initial.description);
+    let public_description = RwSignal::new(initial.public_description);
     let status = RwSignal::new(initial.status);
 
     let field_errors = RwSignal::new(Vec::<FieldError>::new());
@@ -80,6 +82,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             name.get() != saved.name
                 || universe.get() != saved.universe
                 || description.get() != saved.description
+                || public_description.get() != saved.public_description
                 || status.get() != saved.status
         })
     });
@@ -95,6 +98,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             name: name.get_untracked(),
             universe: universe.get_untracked(),
             description: description.get_untracked(),
+            public_description: public_description.get_untracked(),
             status: status.get_untracked(),
         };
         let update = match update.normalized() {
@@ -115,6 +119,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                     name.set(campaign.name.clone());
                     universe.set(campaign.universe.clone());
                     description.set(campaign.description.clone());
+                    public_description.set(campaign.public_description.clone());
                     status.set(campaign.status);
                     saved.set(campaign);
                     save_state.set(SaveState::Saved);
@@ -140,6 +145,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
         </header>
 
         <div class="campaign-layout">
+            <div class="campaign-main">
             <form class="panel form" on:submit=submit novalidate>
                 <h2>"Informations"</h2>
                 <TextField label="Nom de la campagne" name="name" value=name errors=field_errors />
@@ -175,12 +181,22 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                     </span>
                 </label>
                 <TextArea
-                    label="Description"
+                    label="Présentation pour les joueurs"
+                    name="public_description"
+                    value=public_description
+                    errors=field_errors
+                    rows=4
+                    placeholder="L'accroche, l'ambiance, ce que vous attendez des joueurs…"
+                    hint="Visible par quiconque a le code d'accès."
+                />
+                <TextArea
+                    label="Description et notes du MJ"
                     name="description"
                     value=description
                     errors=field_errors
                     rows=8
-                    placeholder="Le point de départ de l'aventure, le ton, vos notes de préparation…"
+                    placeholder="Le point de départ de l'aventure, vos notes de préparation…"
+                    hint="Privée : jamais montrée aux joueurs."
                 />
                 {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
                 <div class="form-actions">
@@ -204,9 +220,12 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                     </span>
                 </div>
             </form>
+            <PlayersPanel campaign=initial.id status=Signal::derive(move || saved.with(|c| c.status)) />
+            </div>
 
             <aside class="campaign-side">
-                <AccessCodePanel code=initial.access_code.to_string() />
+                <InvitePanel campaign=initial.id initial_code=initial.access_code.to_string() />
+                <AccessRulesPanel campaign=initial.id initial=initial.access />
                 <div class="panel">
                     <h2>"Repères"</h2>
                     <dl class="facts">
@@ -218,47 +237,6 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 </div>
                 <DeletePanel id=initial.id.to_string() />
             </aside>
-        </div>
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CopyState {
-    Idle,
-    Copied,
-    Refused,
-}
-
-#[component]
-fn AccessCodePanel(code: String) -> impl IntoView {
-    let copy_state = RwSignal::new(CopyState::Idle);
-    let to_copy = code.clone();
-
-    let copy = move |_| {
-        let text = to_copy.clone();
-        spawn_local(async move {
-            copy_state.set(match js::copy_text(&text).await {
-                Ok(()) => CopyState::Copied,
-                Err(_) => CopyState::Refused,
-            });
-        });
-    };
-
-    view! {
-        <div class="panel">
-            <h2>"Code d'accès"</h2>
-            <p class="access-code">{code}</p>
-            <p class="muted">"À transmettre à vos joueurs pour qu'ils retrouvent cette campagne."</p>
-            <button type="button" class="button" on:click=copy>
-                "Copier le code"
-            </button>
-            <span class="save-state" role="status">
-                {move || match copy_state.get() {
-                    CopyState::Idle => "",
-                    CopyState::Copied => "Copié",
-                    CopyState::Refused => "Copie refusée par le navigateur : sélectionnez le code à la main.",
-                }}
-            </span>
         </div>
     }
 }

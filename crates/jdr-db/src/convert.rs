@@ -17,6 +17,15 @@ pub(crate) fn parse_timestamp(context: &'static str, value: &str) -> DbResult<Da
         .map_err(|e| corrupt(context, format!("{e} ({value})")))
 }
 
+pub(crate) fn parse_optional_timestamp(
+    context: &'static str,
+    value: Option<&str>,
+) -> DbResult<Option<DateTime<Utc>>> {
+    value
+        .map(|value| parse_timestamp(context, value))
+        .transpose()
+}
+
 /// Format de stockage des dates : RFC 3339, UTC, précision fixe à la
 /// milliseconde, ce qui rend l'ordre lexicographique égal à l'ordre chronologique.
 pub(crate) fn format_timestamp(date: DateTime<Utc>) -> String {

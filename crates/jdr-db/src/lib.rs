@@ -9,9 +9,11 @@
 
 mod campaigns;
 mod convert;
+mod members;
 mod users;
 
-pub use users::DEFAULT_GM_NAME;
+pub use members::PlayerCampaign;
+pub use users::{DEFAULT_GM_NAME, LOGIN_CODE_LIFETIME};
 
 use std::path::Path;
 use std::str::FromStr;

@@ -1,10 +1,17 @@
 //! Client de l'API du serveur.
 
+use std::time::Duration;
+
 use gloo_net::http::{Request, RequestBuilder, Response};
 use jdr_core::FieldError;
 use jdr_shared::{ApiError, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+/// Intervalle de rafraîchissement des écrans qui suivent l'autre côté de la
+/// table (demandes des joueurs, décisions du MJ), en attendant la
+/// synchronisation en temps réel.
+pub const REFRESH_EVERY: Duration = Duration::from_secs(5);
 
 /// Échec d'un appel au serveur, prêt à être affiché.
 #[derive(Debug, Clone, PartialEq, Eq)]

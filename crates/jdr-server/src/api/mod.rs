@@ -10,6 +10,8 @@
 mod auth;
 mod campaigns;
 mod join;
+mod members;
+mod player;
 
 use axum::extract::FromRequest;
 use axum::response::{IntoResponse, Response};
@@ -44,6 +46,8 @@ pub fn router() -> Router<AppState> {
         .merge(auth::routes())
         .merge(campaigns::routes())
         .merge(join::routes())
+        .merge(members::routes())
+        .merge(player::routes())
         .fallback(unknown_route)
 }
 

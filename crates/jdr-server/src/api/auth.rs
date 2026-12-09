@@ -8,17 +8,17 @@ use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::routing::{get, post, put};
 use jdr_core::user::{check_new_password, normalize_display_name};
-use jdr_core::{Role, User};
+use jdr_core::{AccessCode, Role, User};
 use jdr_shared::{
-    DisplayNameRequest, Empty, GmLoginRequest, GmPasswordChange, GmPasswordRemoval, LogoutRequest,
-    Me,
+    DisplayNameRequest, Empty, GmLoginRequest, GmPasswordChange, GmPasswordRemoval, LoginCode,
+    LogoutRequest, Me, ReconnectRequest,
 };
 
 use super::{ApiJson, ApiResult};
 use crate::AppState;
 use crate::auth::{
-    Gm, cookie_name, expired_cookie, hash_password, identity, is_local_peer, open_session, peer_ip,
-    read_cookie, token_hash, verify_password,
+    Gm, Player, cookie_name, expired_cookie, hash_password, identity, is_local_peer,
+    new_login_code, open_session, peer_ip, read_cookie, token_hash, verify_password,
 };
 use crate::error::{AppError, field_error};
 
@@ -35,6 +35,8 @@ pub fn routes() -> Router<AppState> {
             put(set_gm_password).delete(remove_gm_password),
         )
         .route("/auth/player", post(create_player))
+        .route("/auth/player/code", post(own_login_code))
+        .route("/auth/player/reconnect", post(reconnect_player))
         .route("/auth/name", put(rename))
         .route("/auth/logout", post(logout))
 }
@@ -217,6 +219,59 @@ async fn create_player(
     let gm = identity(&state, &headers, Role::Gm).await?;
     let me = describe(&state, peer, &headers, gm, Some(player)).await?;
     Ok((StatusCode::CREATED, ([(SET_COOKIE, cookie)], ApiJson(me))))
+}
+
+/// Le joueur demande un code pour retrouver son identité sur un autre appareil.
+async fn own_login_code(
+    State(state): State<AppState>,
+    Player(player): Player,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<ApiJson<LoginCode>> {
+    let code = new_login_code();
+    let expires_at = state
+        .db
+        .create_login_code(player.id, &token_hash(code.as_str()))
+        .await?;
+    tracing::info!(player = %player.id, "code de reconnexion demandé par le joueur");
+    Ok(ApiJson(LoginCode {
+        code: code.to_string(),
+        expires_at,
+    }))
+}
+
+/// Le joueur retrouve son identité grâce à un code de reconnexion.
+///
+/// L'identité de joueur que portait éventuellement ce navigateur est remplacée
+/// (elle reste valable sur les autres appareils qui la portent).
+async fn reconnect_player(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<ReconnectRequest>,
+) -> ApiResult<WithCookie<ApiJson<Me>>> {
+    let code = AccessCode::parse(&request.code).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let ip = peer_ip(peer);
+    state.limits.code_failures.check(ip)?;
+
+    let player = match state
+        .db
+        .consume_login_code(&token_hash(code.as_str()))
+        .await?
+    {
+        Some(user) if user.role == Role::Player => user,
+        _ => {
+            state.limits.code_failures.hit(ip);
+            return Err(AppError::NotFound(
+                "Ce code de reconnexion est inconnu, déjà utilisé ou expiré.",
+            ));
+        }
+    };
+    tracing::info!(player = %player.id, %ip, "joueur reconnecté par code");
+
+    let cookie = open_session(&state, &player).await?;
+    let gm = identity(&state, &headers, Role::Gm).await?;
+    let me = describe(&state, peer, &headers, gm, Some(player)).await?;
+    Ok(([(SET_COOKIE, cookie)], ApiJson(me)))
 }
 
 /// Change le nom affiché de l'identité indiquée.

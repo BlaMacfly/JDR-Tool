@@ -1,6 +1,9 @@
 //! Tests de persistance des campagnes, sur de vraies bases SQLite.
 
-use jdr_core::{AccessCode, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate, UserId};
+use jdr_core::{
+    AccessCode, CampaignAccess, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate,
+    JoinPolicy, UserId,
+};
 use jdr_db::{Database, DbError};
 
 /// Base en mémoire et compte du MJ.
@@ -64,6 +67,7 @@ async fn lists_most_recently_updated_first() {
         &CampaignUpdate {
             name: "Première (révisée)".into(),
             description: String::new(),
+            public_description: String::new(),
             universe: String::new(),
             status: CampaignStatus::Active,
         },
@@ -93,6 +97,7 @@ async fn update_changes_fields_but_keeps_identity_and_code() {
             &CampaignUpdate {
                 name: "Après".into(),
                 description: "Nouvelle description.".into(),
+                public_description: "Pour les joueurs.".into(),
                 universe: "Science-fiction".into(),
                 status: CampaignStatus::Archived,
             },
@@ -105,9 +110,54 @@ async fn update_changes_fields_but_keeps_identity_and_code() {
     assert_eq!(updated.created_at, created.created_at);
     assert!(updated.updated_at > created.updated_at);
     assert_eq!(updated.name, "Après");
+    assert_eq!(updated.public_description, "Pour les joueurs.");
     assert_eq!(updated.universe, "Science-fiction");
     assert_eq!(updated.status, CampaignStatus::Archived);
     assert_eq!(db.campaign(created.id).await.unwrap(), updated);
+}
+
+#[tokio::test]
+async fn access_rules_have_safe_defaults_and_can_change() {
+    let (db, gm) = setup().await;
+    let created = db.create_campaign(&draft("Accès"), gm).await.unwrap();
+    assert_eq!(created.access, CampaignAccess::default());
+    assert_eq!(created.public_description, "");
+
+    let access = CampaignAccess {
+        join_policy: JoinPolicy::Closed,
+        players_see_party: false,
+    };
+    let updated = db
+        .update_campaign_access(created.id, &access)
+        .await
+        .unwrap();
+    assert_eq!(updated.access, access);
+    assert_eq!(updated.name, created.name);
+    assert_eq!(db.campaign(created.id).await.unwrap().access, access);
+}
+
+#[tokio::test]
+async fn a_new_access_code_replaces_the_old_one() {
+    let (db, gm) = setup().await;
+    let created = db.create_campaign(&draft("Code"), gm).await.unwrap();
+
+    let renewed = db.regenerate_access_code(created.id).await.unwrap();
+    assert_ne!(renewed.access_code, created.access_code);
+    assert!(matches!(
+        db.campaign_by_access_code(&created.access_code).await,
+        Err(DbError::NotFound)
+    ));
+    assert_eq!(
+        db.campaign_by_access_code(&renewed.access_code)
+            .await
+            .unwrap()
+            .id,
+        created.id
+    );
+    assert!(matches!(
+        db.regenerate_access_code(CampaignId::new()).await,
+        Err(DbError::NotFound)
+    ));
 }
 
 #[tokio::test]
@@ -132,6 +182,7 @@ async fn missing_campaigns_are_reported_as_not_found() {
     let update = CampaignUpdate {
         name: "x".into(),
         description: String::new(),
+        public_description: String::new(),
         universe: String::new(),
         status: CampaignStatus::Active,
     };

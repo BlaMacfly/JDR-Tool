@@ -1,10 +1,13 @@
 //! Campagnes, côté maître du jeu.
 
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use jdr_core::{Campaign, CampaignDraft, CampaignId, CampaignUpdate, User};
+use jdr_shared::GmCampaignSummary;
 
 use super::{ApiJson, ApiResult};
 use crate::AppState;
@@ -46,8 +49,23 @@ pub(crate) async fn owned_campaign(
 async fn list_campaigns(
     State(state): State<AppState>,
     Gm(gm): Gm,
-) -> ApiResult<ApiJson<Vec<Campaign>>> {
-    Ok(ApiJson(state.db.campaigns_of_gm(gm.id).await?))
+) -> ApiResult<ApiJson<Vec<GmCampaignSummary>>> {
+    let counts: HashMap<_, _> = state
+        .db
+        .player_counts_of_gm(gm.id)
+        .await?
+        .into_iter()
+        .collect();
+    let campaigns = state.db.campaigns_of_gm(gm.id).await?;
+    Ok(ApiJson(
+        campaigns
+            .into_iter()
+            .map(|campaign| GmCampaignSummary {
+                players: counts.get(&campaign.id).copied().unwrap_or_default(),
+                campaign,
+            })
+            .collect(),
+    ))
 }
 
 async fn create_campaign(

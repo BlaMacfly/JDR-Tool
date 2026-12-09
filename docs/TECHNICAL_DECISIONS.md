@@ -166,6 +166,20 @@ demander de créer un compte en ligne : il n'y a aucun service central.
 - **Un joueur** est une identité créée la première fois qu'il rejoint une
   campagne : un nom affiché et un jeton conservé par son navigateur. Ni e-mail,
   ni mot de passe.
+- **Rejoindre une campagne** : le code d'accès, ou le lien d'invitation qui le
+  contient, désigne la campagne ; son effet dépend de la règle choisie par le
+  MJ : demande soumise à son accord (par défaut), entrée directe, ou plus
+  d'entrée du tout. Seule une campagne « En cours » accueille de nouveaux
+  joueurs. Le MJ accepte, refuse, retire ou exclut ; un joueur refusé peut
+  renouveler sa demande, un joueur exclu non, même s'il « quitte » la campagne.
+  Changer le code ferme l'ancien sans toucher aux joueurs acceptés.
+- **Code de reconnexion** : pour retrouver son identité sur un autre appareil,
+  un joueur obtient un code (ou le MJ lui en remet un depuis la fiche de la
+  campagne). Huit caractères, usage unique, valable 24 heures, un seul actif
+  par personne, stocké sous forme d'empreinte. Saisi sur l'autre appareil, il y
+  ouvre une session de joueur ; celles des autres appareils restent valables.
+  Les échecs de saisie d'un code (d'accès ou de reconnexion) sont limités à 20
+  par quart d'heure et par adresse.
 - **Jetons de session** : 256 bits aléatoires, dans des cookies `HttpOnly`,
   `SameSite=Strict`, un par rôle (`jdr_mj`, `jdr_joueur`). La base n'en garde
   que l'empreinte SHA-256. L'expiration est repoussée à chaque utilisation
@@ -200,9 +214,8 @@ requêtes relayées et la désactivation par défaut hors écoute locale.
 - Le serveur parle HTTP. Sur un réseau local de confiance, c'est acceptable ;
   par Internet, il faut un relais HTTPS devant lui. Le chiffrement intégré
   arrive avec le relais de connexion (phase 7).
-- L'identité d'un joueur tient dans son navigateur : s'il efface ses données,
-  il la perd. Le MJ pourra lui remettre un code de reconnexion (en cours de
-  réalisation, phase 2).
+- L'identité d'un joueur tient dans son navigateur : s'il efface ses données
+  sans avoir noté de code de reconnexion, seul le MJ peut lui en remettre un.
 - Derrière un relais inverse, toutes les requêtes semblent venir de la même
   adresse : la limite de tentatives devient globale.
 
@@ -215,6 +228,15 @@ serveur (`rust-embed`).
 d'avoir un serveur et une interface de versions différentes. En développement
 les fichiers sont lus sur le disque, pour ne pas recompiler le serveur à chaque
 modification de l'interface.
+
+**Mise en cache.** Seuls les fichiers dont Trunk a suffixé le nom d'une
+empreinte de leur contenu (`jdr-frontend-…_bg.wasm`, `main-….css`) sont gardés
+indéfiniment par le navigateur. Tous les autres — page d'entrée, scripts
+annexes de `snippets/`, images de `assets/` — gardent leur nom d'une version à
+l'autre : ils sont revalidés à chaque chargement grâce à un `ETag` (empreinte
+du contenu), sans quoi un navigateur garderait après une mise à jour un script
+dont l'intégrité ne correspond plus à la page, et l'interface ne démarrerait
+pas.
 
 **Ce que ça coûte.** L'interface doit être construite avant le serveur ; si elle
 ne l'est pas, le serveur démarre quand même et l'explique sur sa page d'accueil

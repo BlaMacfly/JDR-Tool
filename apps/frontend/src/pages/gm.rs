@@ -1,7 +1,7 @@
 //! Espace du maître du jeu : liste et création des campagnes.
 
 use jdr_core::{Campaign, CampaignDraft, FieldError};
-use jdr_shared::routes;
+use jdr_shared::{GmCampaignSummary, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
@@ -24,7 +24,7 @@ pub fn GmSpace() -> impl IntoView {
 #[component]
 fn CampaignList() -> impl IntoView {
     let auth = use_auth();
-    let campaigns = RwSignal::new(Load::<Vec<Campaign>>::Loading);
+    let campaigns = RwSignal::new(Load::<Vec<GmCampaignSummary>>::Loading);
     spawn_local(async move {
         let result = api::get(routes::CAMPAIGNS).await;
         if let Err(error) = &result {
@@ -71,7 +71,7 @@ fn CampaignList() -> impl IntoView {
                 .into_any(),
                 Load::Ready(list) => view! {
                     <ul class="campaign-grid">
-                        {list.into_iter().map(|campaign| view! { <CampaignCard campaign=campaign /> }).collect_view()}
+                        {list.into_iter().map(|summary| view! { <CampaignCard summary=summary /> }).collect_view()}
                     </ul>
                 }
                 .into_any(),
@@ -80,17 +80,36 @@ fn CampaignList() -> impl IntoView {
     }
 }
 
+/// « 1 joueur », « 3 joueurs ».
+fn count(n: u32, singular: &str, plural: &str) -> String {
+    format!("{n} {}", if n > 1 { plural } else { singular })
+}
+
 #[component]
-fn CampaignCard(campaign: Campaign) -> impl IntoView {
+fn CampaignCard(summary: GmCampaignSummary) -> impl IntoView {
+    let GmCampaignSummary { campaign, players } = summary;
     let href = format!("/mj/campagnes/{}", campaign.id);
     let updated = js::format_date(&campaign.updated_at.to_rfc3339());
     let status = campaign.status;
+    let meta = if players.approved > 0 {
+        format!(
+            "{} · modifiée le {updated}",
+            count(players.approved, "joueur", "joueurs")
+        )
+    } else {
+        format!("Modifiée le {updated}")
+    };
 
     view! {
         <li>
             <A href=href attr:class="campaign-card">
                 <div class="campaign-card-top">
                     <StatusBadge status=status />
+                    {(players.pending > 0).then(|| view! {
+                        <span class="badge badge-alert">
+                            {count(players.pending, "demande", "demandes")}
+                        </span>
+                    })}
                     {(!campaign.universe.is_empty())
                         .then(|| view! { <span class="campaign-universe">{campaign.universe.clone()}</span> })}
                 </div>
@@ -100,7 +119,7 @@ fn CampaignCard(campaign: Campaign) -> impl IntoView {
                 } else {
                     view! { <p class="campaign-description">{campaign.description}</p> }.into_any()
                 }}
-                <p class="campaign-meta">"Modifiée le " {updated}</p>
+                <p class="campaign-meta">{meta}</p>
             </A>
         </li>
     }

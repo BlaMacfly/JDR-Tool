@@ -1,6 +1,6 @@
 //! Composants partagés entre l'espace MJ et l'espace joueur.
 
-use jdr_core::{CampaignStatus, FieldError};
+use jdr_core::{CampaignStatus, FieldError, MembershipStatus};
 use leptos::prelude::*;
 
 use crate::api::ClientError;
@@ -60,6 +60,7 @@ pub fn TextArea(
     value: RwSignal<String>,
     errors: RwSignal<Vec<FieldError>>,
     #[prop(optional)] placeholder: &'static str,
+    #[prop(optional)] hint: &'static str,
     #[prop(default = 5)] rows: u32,
 ) -> impl IntoView {
     let error = error_for(errors, name);
@@ -75,6 +76,7 @@ pub fn TextArea(
                 prop:value=move || value.get()
                 on:input=move |ev| value.set(event_target_value(&ev))
             ></textarea>
+            {(!hint.is_empty()).then(|| view! { <span class="field-hint">{hint}</span> })}
             {move || error().map(|message| view! { <span class="field-error">{message}</span> })}
         </label>
     }
@@ -85,6 +87,16 @@ pub fn TextArea(
 pub fn StatusBadge(#[prop(into)] status: Signal<CampaignStatus>) -> impl IntoView {
     view! {
         <span class=move || format!("badge badge-{}", status.get().as_str())>
+            {move || status.get().label()}
+        </span>
+    }
+}
+
+/// Pastille indiquant où en est un joueur avec une campagne.
+#[component]
+pub fn MembershipBadge(#[prop(into)] status: Signal<MembershipStatus>) -> impl IntoView {
+    view! {
+        <span class=move || format!("badge badge-member-{}", status.get().as_str())>
             {move || status.get().label()}
         </span>
     }

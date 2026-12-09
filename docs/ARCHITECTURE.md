@@ -137,13 +137,16 @@ Exemple : le MJ crée une campagne.
 | Vol de jeton | jeton aléatoire de 256 bits dans un cookie `HttpOnly` et `SameSite=Strict` ; seule son empreinte SHA-256 est en base |
 | Connexion sans mot de passe détournée | réservée aux requêtes directes depuis la machine du serveur (adresse de l'appelant, en-tête `Host`, absence d'en-têtes de relais) ; désactivable |
 | Devinette du mot de passe du MJ | Argon2id ; 5 échecs par quart d'heure et par adresse, puis refus |
+| Devinette d'un code d'accès ou de reconnexion | environ 8,5 × 10¹¹ combinaisons ; 20 échecs par quart d'heure et par adresse, puis refus ; code de reconnexion à usage unique, valable 24 heures, stocké sous forme d'empreinte |
+| Joueur exclu qui revient | l'exclusion est gardée par le serveur : nouvelle demande refusée même avec le bon code, même si le joueur « quitte » la campagne |
 | Page web malveillante visant le serveur local (« DNS rebinding ») | contrôle de l'en-tête `Host` : seuls `127.0.0.1`, `localhost`, `::1` |
 | Page web malveillante envoyant des requêtes au serveur | contrôle de l'en-tête `Origin` (page locale en écoute locale, même origine sinon) ; écritures acceptées en JSON uniquement (donc soumises au contrôle préalable du navigateur) ; cookies `SameSite=Strict` |
 | Écoute des échanges sur le réseau | **non couvert par le serveur lui-même** (HTTP) : relais HTTPS recommandé hors réseau local ; chiffrement intégré prévu avec le relais (phase 7) |
 | Données invalides ou malformées | validation serveur systématique, erreurs typées |
-| Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`) : un champ ajouté à la campagne n'est pas exposé par accident |
+| Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`, `PlayerCampaignView`), construits champ par champ : la description du MJ et le code d'accès n'y figurent jamais, et un champ ajouté à la campagne n'est pas exposé par accident ; la liste du groupe n'est donnée qu'aux joueurs acceptés, si le MJ l'autorise |
 | Injection SQL | requêtes paramétrées exclusivement |
 | Détails internes dans les erreurs | les erreurs de base sont journalisées, jamais renvoyées au client |
+| Interface périmée après une mise à jour | seuls les fichiers dont le nom porte l'empreinte de leur contenu sont gardés en cache ; les autres sont revalidés (`ETag`) à chaque chargement |
 
 Le détail des identités et de la connexion est dans
 [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#7-identités-et-connexion).
@@ -162,12 +165,15 @@ apps/frontend/
     ├── auth.rs           identité courante, connexion du MJ (`RequireGm`)
     ├── components.rs     champs de formulaire, pastilles, encarts
     ├── js.rs             les rares appels directs au navigateur
-    └── pages/            accueil, espace MJ, réglages du MJ, fiche campagne, espace joueur
+    └── pages/            accueil, espace MJ, réglages du MJ, fiche campagne et
+                          gestion des joueurs, espace joueur, campagne vue du joueur
 ```
 
 Deux espaces distincts — MJ (`/mj…`) et Joueur (`/joueur…`) — partagent les
 composants graphiques mais pas les écrans ; leurs droits sont appliqués par le
-serveur, jamais par l'interface seule.
+serveur, jamais par l'interface seule. En attendant la synchronisation en temps
+réel (phase 7), les écrans qui suivent l'autre côté de la table (demandes des
+joueurs, décisions du MJ) interrogent le serveur toutes les 5 secondes.
 
 ## Modules prévus
 

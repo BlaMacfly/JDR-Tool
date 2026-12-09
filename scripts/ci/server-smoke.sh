@@ -52,6 +52,21 @@ size="$(curl -fsS "$base$wasm" | wc -c)"
 echo "$wasm : $size octets"
 [ "$size" -gt 100000 ]
 
+echo "== Mise en cache"
+# Seuls les fichiers dont le nom porte l'empreinte de leur contenu sont gardés
+# indéfiniment ; les autres (page d'entrée, scripts annexes) sont revalidés,
+# sans quoi un navigateur garderait d'anciens fichiers après une mise à jour.
+header() { curl -fsSI "$base$1" | tr -d '\r' | grep -i "^$2:" | cut -d' ' -f2-; }
+[ "$(header "$wasm" cache-control)" = "public, max-age=31536000, immutable" ]
+[ "$(header / cache-control)" = "no-cache" ]
+snippet="$(grep -o '/snippets/[A-Za-z0-9_./-]*\.js' <<< "$page" | head -1)"
+if [ -n "$snippet" ]; then
+    [ "$(header "$snippet" cache-control)" = "no-cache" ]
+fi
+etag="$(header / etag)"
+status="$(curl -sS -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$base/")"
+[ "$status" = 304 ]
+
 echo "== Routes du MJ fermées sans session"
 status="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/campaigns")"
 if [ "$status" != 401 ]; then

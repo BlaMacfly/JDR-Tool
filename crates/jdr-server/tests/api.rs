@@ -183,7 +183,19 @@ async fn join_lookup_reveals_only_the_public_summary() {
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, ["name", "status", "universe"]);
+    // La liste des champs est figée ici : en ajouter un doit être une décision.
+    assert_eq!(
+        keys,
+        [
+            "gm_name",
+            "join_policy",
+            "membership",
+            "name",
+            "public_description",
+            "status",
+            "universe"
+        ]
+    );
     assert!(!reply.text().contains("chambellan"));
 }
 

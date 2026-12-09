@@ -102,8 +102,11 @@ l'application complète).
 - ✅ Séparation MJ/joueur appliquée par le serveur, avec tests de permissions
 - 🚧 Ouverture du serveur au réseau une fois l'authentification en place :
   faite pour `jdr-server` ; reste l'ouverture depuis l'application de bureau
-- ⬜ Rejoindre une campagne par code : demande, approbation ou refus par le MJ
-- ⬜ Gestion des joueurs : inviter, expulser, permissions
+- ✅ Rejoindre une campagne par code ou lien d'invitation : demande, accord ou
+  refus du MJ, règles d'accès (sur accord, ouverte, fermée), code renouvelable
+- ✅ Gestion des joueurs : accepter, refuser, retirer, exclure et lever
+  l'exclusion ; visibilité du groupe ; code de reconnexion pour changer
+  d'appareil (les permissions sur les personnages viendront avec eux)
 - ⬜ Séances de jeu : créer, ouvrir, fermer, mettre en pause
 - ⬜ Personnages rattachés à une campagne, association à un joueur, transfert
   entre campagnes

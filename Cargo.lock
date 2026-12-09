@@ -2399,6 +2399,7 @@ dependencies = [
 name = "jdr-shared"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "jdr-core",
  "serde",
  "serde_json",

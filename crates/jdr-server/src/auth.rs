@@ -23,7 +23,8 @@ use axum::extract::FromRequestParts;
 use axum::http::header::{COOKIE, HOST};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue};
-use jdr_core::{Role, User};
+use jdr_core::{AccessCode, Role, User};
+use rand::RngExt;
 use sha2::{Digest, Sha256};
 
 use crate::AppState;
@@ -50,6 +51,13 @@ pub fn session_lifetime(role: Role) -> chrono::Duration {
 /// Nouveau jeton : 32 octets aléatoires, en hexadécimal.
 pub fn new_token() -> String {
     hex(&rand::random::<[u8; 32]>())
+}
+
+/// Nouveau code de reconnexion : même forme qu'un code d'accès (8 caractères
+/// sans ambiguïté de lecture), facile à dicter ou à recopier.
+pub fn new_login_code() -> AccessCode {
+    let mut rng = rand::rng();
+    AccessCode::generate_with(|n| rng.random_range(0..n))
 }
 
 /// Empreinte d'un jeton, telle que stockée en base.
@@ -292,6 +300,8 @@ pub struct Limits {
     pub login_failures: RateLimiter,
     /// Créations d'identité de joueur : 30 par heure.
     pub new_identities: RateLimiter,
+    /// Codes inconnus (accès à une campagne, reconnexion) : 20 par quart d'heure.
+    pub code_failures: RateLimiter,
 }
 
 impl Default for Limits {
@@ -299,6 +309,7 @@ impl Default for Limits {
         Self {
             login_failures: RateLimiter::new(5, Duration::from_secs(15 * 60)),
             new_identities: RateLimiter::new(30, Duration::from_secs(60 * 60)),
+            code_failures: RateLimiter::new(20, Duration::from_secs(15 * 60)),
         }
     }
 }

@@ -1,7 +1,8 @@
 //! Accès aux campagnes.
 
 use jdr_core::{
-    AccessCode, Campaign, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate, UserId,
+    AccessCode, Campaign, CampaignAccess, CampaignDraft, CampaignId, CampaignStatus,
+    CampaignUpdate, JoinPolicy, UserId,
 };
 use rand::RngExt;
 
@@ -18,19 +19,23 @@ const ACCESS_CODE_ATTEMPTS: usize = 8;
 /// statiques, que sqlx accepte sans audit d'injection.
 macro_rules! campaign_columns {
     () => {
-        "c.id, c.name, c.description, c.universe, c.access_code, c.status, \
-         c.created_at, c.updated_at"
+        "c.id, c.name, c.description, c.public_description, c.universe, c.access_code, \
+         c.status, c.join_policy, c.players_see_party, c.created_at, c.updated_at"
     };
 }
+pub(crate) use campaign_columns;
 
 #[derive(sqlx::FromRow)]
 pub(crate) struct CampaignRow {
     id: String,
     name: String,
     description: String,
+    public_description: String,
     universe: String,
     access_code: String,
     status: String,
+    join_policy: String,
+    players_see_party: bool,
     created_at: String,
     updated_at: String,
 }
@@ -43,11 +48,17 @@ impl TryFrom<CampaignRow> for Campaign {
             id: parse_id("campaigns.id", &row.id)?,
             name: row.name,
             description: row.description,
+            public_description: row.public_description,
             universe: row.universe,
             access_code: AccessCode::parse(&row.access_code)
                 .map_err(|e| corrupt("campaigns.access_code", e.to_string()))?,
             status: CampaignStatus::from_code(&row.status)
                 .ok_or_else(|| corrupt("campaigns.status", row.status.clone()))?,
+            access: CampaignAccess {
+                join_policy: JoinPolicy::from_code(&row.join_policy)
+                    .ok_or_else(|| corrupt("campaigns.join_policy", row.join_policy.clone()))?,
+                players_see_party: row.players_see_party,
+            },
             created_at: parse_timestamp("campaigns.created_at", &row.created_at)?,
             updated_at: parse_timestamp("campaigns.updated_at", &row.updated_at)?,
         })
@@ -202,11 +213,13 @@ impl Database {
     ) -> DbResult<Campaign> {
         let result = sqlx::query(
             "UPDATE campaigns \
-             SET name = ?, description = ?, universe = ?, status = ?, updated_at = ? \
+             SET name = ?, description = ?, public_description = ?, universe = ?, status = ?, \
+                 updated_at = ? \
              WHERE id = ?",
         )
         .bind(&update.name)
         .bind(&update.description)
+        .bind(&update.public_description)
         .bind(&update.universe)
         .bind(update.status.as_str())
         .bind(now())
@@ -218,6 +231,51 @@ impl Database {
             return Err(DbError::NotFound);
         }
         self.campaign(id).await
+    }
+
+    /// Change les règles d'accès des joueurs.
+    pub async fn update_campaign_access(
+        &self,
+        id: CampaignId,
+        access: &CampaignAccess,
+    ) -> DbResult<Campaign> {
+        let result = sqlx::query(
+            "UPDATE campaigns SET join_policy = ?, players_see_party = ?, updated_at = ? \
+             WHERE id = ?",
+        )
+        .bind(access.join_policy.as_str())
+        .bind(access.players_see_party)
+        .bind(now())
+        .bind(id.to_string())
+        .execute(&self.pool)
+        .await?;
+
+        if result.rows_affected() == 0 {
+            return Err(DbError::NotFound);
+        }
+        self.campaign(id).await
+    }
+
+    /// Remplace le code d'accès : l'ancien cesse aussitôt de fonctionner. Les
+    /// joueurs déjà admis gardent leur place.
+    pub async fn regenerate_access_code(&self, id: CampaignId) -> DbResult<Campaign> {
+        for _ in 0..ACCESS_CODE_ATTEMPTS {
+            let result =
+                sqlx::query("UPDATE campaigns SET access_code = ?, updated_at = ? WHERE id = ?")
+                    .bind(random_access_code().as_str())
+                    .bind(now())
+                    .bind(id.to_string())
+                    .execute(&self.pool)
+                    .await;
+
+            match result {
+                Ok(done) if done.rows_affected() == 0 => return Err(DbError::NotFound),
+                Ok(_) => return self.campaign(id).await,
+                Err(error) if is_unique_violation_on(&error, "access_code") => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(DbError::AccessCodeExhausted)
     }
 
     /// Supprime définitivement une campagne.

@@ -5,11 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::access_code::AccessCode;
 use crate::id::CampaignId;
+use crate::membership::CampaignAccess;
 use crate::validation::{Collector, ValidationErrors, collapse_spaces};
 
 pub const NAME_MAX_CHARS: usize = 120;
 pub const UNIVERSE_MAX_CHARS: usize = 120;
 pub const DESCRIPTION_MAX_CHARS: usize = 5000;
+pub const PUBLIC_DESCRIPTION_MAX_CHARS: usize = 2000;
 
 /// État d'avancement d'une campagne.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -60,11 +62,15 @@ impl CampaignStatus {
 pub struct Campaign {
     pub id: CampaignId,
     pub name: String,
+    /// Description et notes du MJ : jamais montrées aux joueurs.
     pub description: String,
+    /// Présentation destinée aux joueurs (accroche, ambiance, attentes).
+    pub public_description: String,
     /// Univers ou genre, en texte libre (« Médiéval fantastique », « Space opera »…).
     pub universe: String,
     pub access_code: AccessCode,
     pub status: CampaignStatus,
+    pub access: CampaignAccess,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -108,6 +114,8 @@ pub struct CampaignUpdate {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub public_description: String,
+    #[serde(default)]
     pub universe: String,
     pub status: CampaignStatus,
 }
@@ -122,9 +130,19 @@ impl CampaignUpdate {
         }
         .normalized()?;
 
+        let public_description = self.public_description.trim().to_owned();
+        let mut errors = Collector::default();
+        errors.max_chars(
+            "public_description",
+            &public_description,
+            PUBLIC_DESCRIPTION_MAX_CHARS,
+        );
+        errors.finish()?;
+
         Ok(Self {
             name: draft.name,
             description: draft.description,
+            public_description,
             universe: draft.universe,
             status: self.status,
         })
@@ -194,6 +212,24 @@ mod tests {
         assert!(errors.message_for("name").is_some());
         assert!(errors.message_for("description").is_some());
         assert!(errors.message_for("universe").is_some());
+    }
+
+    #[test]
+    fn update_checks_the_public_description() {
+        let update = |public_description: String| CampaignUpdate {
+            name: "Campagne".into(),
+            description: String::new(),
+            public_description,
+            universe: String::new(),
+            status: CampaignStatus::Active,
+        };
+        let normalized = update("  Une accroche. \n".into()).normalized().unwrap();
+        assert_eq!(normalized.public_description, "Une accroche.");
+
+        let errors = update("x".repeat(PUBLIC_DESCRIPTION_MAX_CHARS + 1))
+            .normalized()
+            .unwrap_err();
+        assert!(errors.message_for("public_description").is_some());
     }
 
     #[test]

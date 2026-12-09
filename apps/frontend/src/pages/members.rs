@@ -1,0 +1,501 @@
+//! Fiche d'une campagne côté MJ : ses joueurs, l'invitation, les règles d'accès.
+
+use jdr_core::{
+    Campaign, CampaignAccess, CampaignId, CampaignStatus, JoinPolicy, Member, MembershipStatus,
+    UserId,
+};
+use jdr_shared::{Empty, LoginCode, MemberDecision, routes};
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use crate::api::{self, ClientError, Load, REFRESH_EVERY};
+use crate::auth::use_auth;
+use crate::components::{ErrorNotice, Loading, MembershipBadge};
+use crate::js;
+
+/// Action du MJ sur un joueur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Approve,
+    Refuse,
+    Ban,
+    /// Retirer de la campagne, ou lever une exclusion : l'appartenance est effacée.
+    Remove,
+}
+
+impl Action {
+    /// Ces actions demandent une confirmation.
+    const fn needs_confirmation(self) -> bool {
+        matches!(self, Self::Ban | Self::Remove)
+    }
+}
+
+#[component]
+pub fn PlayersPanel(
+    campaign: CampaignId,
+    #[prop(into)] status: Signal<CampaignStatus>,
+) -> impl IntoView {
+    let auth = use_auth();
+    let members = RwSignal::new(Load::<Vec<Member>>::Loading);
+    let failure = RwSignal::new(None::<ClientError>);
+    let confirming = RwSignal::new(None::<(UserId, Action)>);
+    let codes = RwSignal::new(Vec::<(UserId, LoginCode)>::new());
+    let busy = RwSignal::new(false);
+
+    let load = move || {
+        spawn_local(async move {
+            match api::get::<Vec<Member>>(&routes::campaign_members(campaign)).await {
+                Ok(list) => {
+                    let changed = members.with_untracked(|current| match current {
+                        Load::Ready(current) => current != &list,
+                        _ => true,
+                    });
+                    if changed {
+                        members.set(Load::Ready(list));
+                    }
+                }
+                Err(error) => {
+                    auth.handle(&error);
+                    if !matches!(members.get_untracked(), Load::Ready(_)) {
+                        members.set(Load::Failed(error));
+                    }
+                }
+            }
+        });
+    };
+    load();
+    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
+        on_cleanup(move || handle.clear());
+    }
+
+    let act = move |user: UserId, action: Action| {
+        if busy.get_untracked() {
+            return;
+        }
+        if action.needs_confirmation() && confirming.get_untracked() != Some((user, action)) {
+            confirming.set(Some((user, action)));
+            return;
+        }
+        confirming.set(None);
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let path = routes::campaign_member(campaign, user);
+            let result = match action {
+                Action::Approve | Action::Refuse | Action::Ban => {
+                    let status = match action {
+                        Action::Approve => MembershipStatus::Approved,
+                        Action::Refuse => MembershipStatus::Refused,
+                        _ => MembershipStatus::Banned,
+                    };
+                    api::put::<_, Member>(&path, &MemberDecision { status })
+                        .await
+                        .map(|_| ())
+                }
+                Action::Remove => api::delete_with(&path, &Empty {}).await,
+            };
+            if let Err(error) = result {
+                auth.handle(&error);
+                failure.set(Some(error));
+            }
+            if matches!(action, Action::Ban | Action::Remove) {
+                codes.update(|codes| codes.retain(|(id, _)| *id != user));
+            }
+            busy.set(false);
+            load();
+        });
+    };
+
+    let issue_code = move |user: UserId| {
+        failure.set(None);
+        spawn_local(async move {
+            match api::post::<_, LoginCode>(
+                &routes::campaign_member_code(campaign, user),
+                &Empty {},
+            )
+            .await
+            {
+                Ok(code) => codes.update(|codes| {
+                    codes.retain(|(id, _)| *id != user);
+                    codes.push((user, code));
+                }),
+                Err(error) => {
+                    auth.handle(&error);
+                    failure.set(Some(error));
+                }
+            }
+        });
+    };
+
+    view! {
+        <div class="panel">
+            <h2>"Joueurs"</h2>
+            {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+            {move || match members.get() {
+                Load::Loading => view! { <Loading /> }.into_any(),
+                Load::Failed(error) => view! { <ErrorNotice error=error /> }.into_any(),
+                Load::Ready(list) if list.is_empty() => view! {
+                    <p class="muted">
+                        "Aucun joueur pour l'instant. Transmettez le code d'accès ou le lien "
+                        "d'invitation : les demandes apparaîtront ici."
+                    </p>
+                    <Show when=move || status.get() != CampaignStatus::Active>
+                        <p class="notice notice-info">
+                            "La campagne doit être « En cours » pour que les joueurs puissent "
+                            "la rejoindre."
+                        </p>
+                    </Show>
+                }
+                .into_any(),
+                Load::Ready(list) => view! {
+                    <ul class="member-list">
+                        {list
+                            .into_iter()
+                            .map(|member| view! {
+                                <MemberRow
+                                    member=member
+                                    act=act
+                                    issue_code=issue_code
+                                    confirming=confirming
+                                    codes=codes
+                                    busy=busy
+                                />
+                            })
+                            .collect_view()}
+                    </ul>
+                }
+                .into_any(),
+            }}
+        </div>
+    }
+}
+
+#[component]
+fn MemberRow(
+    member: Member,
+    act: impl Fn(UserId, Action) + Copy + Send + Sync + 'static,
+    issue_code: impl Fn(UserId) + Copy + Send + Sync + 'static,
+    confirming: RwSignal<Option<(UserId, Action)>>,
+    codes: RwSignal<Vec<(UserId, LoginCode)>>,
+    busy: RwSignal<bool>,
+) -> impl IntoView {
+    let user = member.user.id;
+    let name = member.user.display_name.clone();
+    let status = member.status;
+    let meta = match (status, member.last_seen_at) {
+        (MembershipStatus::Pending, _) => format!(
+            "Demande du {}",
+            js::format_date(&member.requested_at.to_rfc3339())
+        ),
+        (_, Some(seen)) => format!("Dernière visite : {}", js::format_date(&seen.to_rfc3339())),
+        (_, None) => "Aucune visite de la campagne pour l'instant".to_owned(),
+    };
+
+    let button = move |label: &'static str, class: &'static str, action: Action| {
+        view! {
+            <button
+                type="button"
+                class=format!("button button-small {class}")
+                disabled=move || busy.get()
+                on:click=move |_| act(user, action)
+            >
+                {label}
+            </button>
+        }
+    };
+    let actions = match status {
+        MembershipStatus::Pending => view! {
+            {button("Accepter", "button-primary", Action::Approve)}
+            {button("Refuser", "", Action::Refuse)}
+            {button("Exclure", "button-danger", Action::Ban)}
+        }
+        .into_any(),
+        MembershipStatus::Approved => view! {
+            <button type="button" class="button button-small" on:click=move |_| issue_code(user)>
+                "Code de reconnexion"
+            </button>
+            {button("Retirer", "", Action::Remove)}
+            {button("Exclure", "button-danger", Action::Ban)}
+        }
+        .into_any(),
+        MembershipStatus::Refused => view! {
+            {button("Accepter", "button-primary", Action::Approve)}
+            {button("Effacer", "", Action::Remove)}
+            {button("Exclure", "button-danger", Action::Ban)}
+        }
+        .into_any(),
+        MembershipStatus::Banned => view! {
+            {button("Lever l'exclusion", "", Action::Remove)}
+            {button("Accepter", "button-primary", Action::Approve)}
+        }
+        .into_any(),
+    };
+
+    let confirm_name = name.clone();
+    let code_name = name.clone();
+    view! {
+        <li class="member" class:member-pending=status == MembershipStatus::Pending>
+            <div class="member-who">
+                <span class="member-name">{name}</span>
+                <span class="member-meta">{meta}</span>
+            </div>
+            <div class="member-actions">
+                <MembershipBadge status=status />
+                {actions}
+            </div>
+            {move || {
+                confirming.get().filter(|(id, _)| *id == user).map(|(_, action)| {
+                    let question = match action {
+                        Action::Ban => format!(
+                            "Exclure {confirm_name} ? Le code d'accès ne lui permettra plus de \
+                             demander à rejoindre la campagne."
+                        ),
+                        _ if status == MembershipStatus::Banned => format!(
+                            "Lever l'exclusion ? {confirm_name} pourra de nouveau demander à \
+                             rejoindre la campagne avec le code d'accès."
+                        ),
+                        _ => format!(
+                            "Retirer {confirm_name} de la campagne ? Le code d'accès lui \
+                             permettra de redemander à la rejoindre."
+                        ),
+                    };
+                    view! {
+                        <div class="member-code notice notice-info">
+                            <p>{question}</p>
+                            <div class="form-actions">
+                                <button
+                                    type="button"
+                                    class="button button-small button-danger"
+                                    on:click=move |_| act(user, action)
+                                >
+                                    "Confirmer"
+                                </button>
+                                <button
+                                    type="button"
+                                    class="button button-small"
+                                    on:click=move |_| confirming.set(None)
+                                >
+                                    "Annuler"
+                                </button>
+                            </div>
+                        </div>
+                    }
+                })
+            }}
+            {move || {
+                codes
+                    .with(|codes| codes.iter().find(|(id, _)| *id == user).map(|(_, c)| c.clone()))
+                    .map(|code| view! {
+                        <div class="member-code notice notice-info">
+                            "Code de reconnexion pour " {code_name.clone()} " : "
+                            <span class="login-code">{code.code}</span>
+                            <br />
+                            "À saisir dans l'espace joueur, rubrique « J'ai un code de "
+                            "reconnexion ». Une seule utilisation, valable jusqu'au "
+                            {js::format_date(&code.expires_at.to_rfc3339())} "."
+                        </div>
+                    })
+            }}
+        </li>
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyState {
+    Idle,
+    Copied,
+    Refused,
+}
+
+/// Code d'accès et lien d'invitation à transmettre aux joueurs.
+#[component]
+pub fn InvitePanel(campaign: CampaignId, initial_code: String) -> impl IntoView {
+    let auth = use_auth();
+    let code = RwSignal::new(initial_code);
+    let copy_state = RwSignal::new(CopyState::Idle);
+    let confirming = RwSignal::new(false);
+    let failure = RwSignal::new(None::<ClientError>);
+    let link = move || format!("{}/joueur?code={}", js::page_origin(), code.get());
+    let local_only = js::page_is_loopback();
+
+    let copy = move |text: String| {
+        spawn_local(async move {
+            copy_state.set(match js::copy_text(&text).await {
+                Ok(()) => CopyState::Copied,
+                Err(_) => CopyState::Refused,
+            });
+        });
+    };
+
+    let renew = move |_| {
+        confirming.set(false);
+        failure.set(None);
+        spawn_local(async move {
+            match api::post::<_, Campaign>(&routes::campaign_access_code(campaign), &Empty {}).await
+            {
+                Ok(updated) => {
+                    copy_state.set(CopyState::Idle);
+                    code.set(updated.access_code.to_string());
+                }
+                Err(error) => {
+                    auth.handle(&error);
+                    failure.set(Some(error));
+                }
+            }
+        });
+    };
+
+    view! {
+        <div class="panel">
+            <h2>"Inviter des joueurs"</h2>
+            <p class="access-code">{move || code.get()}</p>
+            <p class="muted">"Le code d'accès, à transmettre à vos joueurs, ou ce lien :"</p>
+            <p class="invite-link">{link}</p>
+            {local_only.then(|| view! {
+                <p class="field-hint">
+                    "Ce lien désigne cet ordinateur : sur un autre appareil, remplacez son "
+                    "début par l'adresse de cette machine sur votre réseau."
+                </p>
+            })}
+            <div class="form-actions">
+                <button type="button" class="button" on:click=move |_| copy(code.get_untracked())>
+                    "Copier le code"
+                </button>
+                <button type="button" class="button" on:click=move |_| copy(link())>
+                    "Copier le lien"
+                </button>
+            </div>
+            <span class="save-state" role="status">
+                {move || match copy_state.get() {
+                    CopyState::Idle => "",
+                    CopyState::Copied => "Copié",
+                    CopyState::Refused => "Copie refusée par le navigateur : sélectionnez le texte à la main.",
+                }}
+            </span>
+            {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+            <Show
+                when=move || confirming.get()
+                fallback=move || view! {
+                    <button type="button" class="button back-link" on:click=move |_| confirming.set(true)>
+                        "Changer de code…"
+                    </button>
+                }
+            >
+                <p class="muted">
+                    "L'ancien code et l'ancien lien cesseront de fonctionner. Les joueurs déjà "
+                    "acceptés gardent leur place."
+                </p>
+                <div class="form-actions">
+                    <button type="button" class="button button-danger" on:click=renew>
+                        "Changer le code"
+                    </button>
+                    <button type="button" class="button" on:click=move |_| confirming.set(false)>
+                        "Annuler"
+                    </button>
+                </div>
+            </Show>
+        </div>
+    }
+}
+
+fn policy_hint(policy: JoinPolicy) -> &'static str {
+    match policy {
+        JoinPolicy::Approval => "Chaque joueur qui saisit le code attend votre accord.",
+        JoinPolicy::Open => "Quiconque saisit le code entre aussitôt, sans attendre votre accord.",
+        JoinPolicy::Closed => {
+            "Personne ne peut plus entrer ; les joueurs déjà acceptés gardent leur place."
+        }
+    }
+}
+
+/// Règles d'accès des joueurs.
+#[component]
+pub fn AccessRulesPanel(campaign: CampaignId, initial: CampaignAccess) -> impl IntoView {
+    let auth = use_auth();
+    let saved = RwSignal::new(initial);
+    let policy = RwSignal::new(initial.join_policy);
+    let see_party = RwSignal::new(initial.players_see_party);
+    let failure = RwSignal::new(None::<ClientError>);
+    let state = RwSignal::new("");
+    let dirty = Memo::new(move |_| {
+        saved.with(|saved| {
+            saved.join_policy != policy.get() || saved.players_see_party != see_party.get()
+        })
+    });
+
+    let submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        failure.set(None);
+        let access = CampaignAccess {
+            join_policy: policy.get_untracked(),
+            players_see_party: see_party.get_untracked(),
+        };
+        state.set("Enregistrement…");
+        spawn_local(async move {
+            match api::put::<_, Campaign>(&routes::campaign_access(campaign), &access).await {
+                Ok(updated) => {
+                    saved.set(updated.access);
+                    state.set("Enregistré");
+                }
+                Err(error) => {
+                    state.set("");
+                    auth.handle(&error);
+                    failure.set(Some(error));
+                }
+            }
+        });
+    };
+
+    view! {
+        <form class="panel form" on:submit=submit novalidate>
+            <h2>"Accès des joueurs"</h2>
+            <fieldset class="choices">
+                <legend>"Avec le code d'accès"</legend>
+                {JoinPolicy::ALL
+                    .into_iter()
+                    .map(|choice| view! {
+                        <label class="choice">
+                            <input
+                                type="radio"
+                                name="join_policy"
+                                value=choice.as_str()
+                                prop:checked=move || policy.get() == choice
+                                on:change=move |_| policy.set(choice)
+                            />
+                            <span class="choice-text">
+                                <span>{choice.label()}</span>
+                                <span class="choice-hint">{policy_hint(choice)}</span>
+                            </span>
+                        </label>
+                    })
+                    .collect_view()}
+            </fieldset>
+            <fieldset class="choices">
+                <legend>"Permissions"</legend>
+                <label class="choice">
+                    <input
+                        type="checkbox"
+                        name="players_see_party"
+                        prop:checked=move || see_party.get()
+                        on:change=move |ev| see_party.set(event_target_checked(&ev))
+                    />
+                    <span class="choice-text">
+                        <span>"Les joueurs voient le groupe"</span>
+                        <span class="choice-hint">
+                            "La liste des autres joueurs acceptés dans la campagne."
+                        </span>
+                    </span>
+                </label>
+            </fieldset>
+            {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+            <div class="form-actions">
+                <button type="submit" class="button button-primary" disabled=move || !dirty.get()>
+                    "Enregistrer"
+                </button>
+                <span class="save-state" role="status">
+                    {move || if dirty.get() { "Modifications non enregistrées" } else { state.get() }}
+                </span>
+            </div>
+        </form>
+    }
+}

@@ -74,10 +74,13 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 |---|---|---|---|
 | `id` | TEXT | clé primaire | UUID v7 |
 | `name` | TEXT | non vide | nom de la campagne (120 caractères max.) |
-| `description` | TEXT | défaut `''` | description, notes du MJ (5 000 caractères max.) |
+| `description` | TEXT | défaut `''` | description et notes du MJ, jamais montrées aux joueurs (5 000 caractères max.) |
+| `public_description` | TEXT | défaut `''` | présentation lisible par quiconque a le code d'accès (2 000 caractères max.) |
 | `universe` | TEXT | défaut `''` | univers ou genre, texte libre (120 caractères max.) |
 | `access_code` | TEXT | unique | code d'accès des joueurs, forme canonique (8 caractères) |
-| `status` | TEXT | `preparation` \| `active` \| `archived` | état de la campagne |
+| `status` | TEXT | `preparation` \| `active` \| `archived` | état de la campagne ; seule une campagne `active` accueille de nouveaux joueurs |
+| `join_policy` | TEXT | `approval` \| `open` \| `closed`, défaut `approval` | effet du code d'accès : demande soumise au MJ, entrée directe, ou plus d'entrée |
+| `players_see_party` | INTEGER | 0 ou 1, défaut 1 | les joueurs acceptés voient la liste du groupe |
 | `created_at` | TEXT | | date de création |
 | `updated_at` | TEXT | indexée | date de dernière modification |
 
@@ -87,7 +90,8 @@ Les limites de longueur sont appliquées par `jdr-core`
 **Code d'accès** : 8 caractères tirés d'un alphabet de 31 symboles sans
 ambiguïté de lecture (ni `0`/`O`, ni `1`/`I`/`L`), soit environ 8,5 × 10¹¹
 combinaisons. L'unicité est garantie par la base ; en cas de collision le serveur
-retire un code.
+retire un code. Le MJ peut le remplacer à tout moment : l'ancien cesse aussitôt
+de fonctionner, les joueurs déjà acceptés gardent leur place.
 
 ### `users`
 
@@ -132,6 +136,28 @@ Appartenance d'une personne à une campagne.
 | `last_seen_at` | TEXT | facultatif | dernière visite du joueur |
 
 Clé primaire : (`campaign_id`, `user_id`).
+
+Transitions permises (`MembershipStatus::can_become`, vérifiées par le serveur) :
+une demande en attente peut être acceptée, refusée ou exclue ; un refus peut
+être accepté ou exclu, et le joueur peut renouveler sa demande ; un joueur
+accepté peut être exclu ; une exclusion ne se lève que par le MJ (accord ou
+effacement). Retirer un joueur, ou le joueur qui part, efface la ligne.
+
+### `login_codes`
+
+Codes de reconnexion à usage unique : un joueur (ou le MJ pour lui) en obtient
+un pour retrouver son identité sur un autre appareil.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `code_hash` | TEXT | clé primaire | empreinte SHA-256 du code ; le code lui-même n'est jamais stocké |
+| `user_id` | TEXT | → `users`, cascade, indexée | personne à reconnecter |
+| `created_at` | TEXT | | date d'émission |
+| `expires_at` | TEXT | indexée | 24 heures après l'émission |
+
+Un seul code actif par personne : en émettre un nouveau efface le précédent.
+Le code est effacé dès qu'il sert ; les codes expirés sont purgés avec les
+sessions expirées.
 
 ## Modèle prévu
 

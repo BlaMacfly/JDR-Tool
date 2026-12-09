@@ -12,6 +12,7 @@ use crate::pages::campaign::CampaignPage;
 use crate::pages::gm::GmSpace;
 use crate::pages::home::Home;
 use crate::pages::player::PlayerSpace;
+use crate::pages::player_campaign::PlayerCampaignPage;
 use crate::pages::settings::GmSettingsPage;
 
 #[component]
@@ -29,6 +30,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/mj/reglages") view=GmSettingsPage />
                         <Route path=path!("/mj/campagnes/:id") view=CampaignPage />
                         <Route path=path!("/joueur") view=PlayerSpace />
+                        <Route path=path!("/joueur/campagnes/:id") view=PlayerCampaignPage />
                     </Routes>
                 </main>
                 <Footer />

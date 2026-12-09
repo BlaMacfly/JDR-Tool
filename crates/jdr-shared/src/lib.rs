@@ -4,7 +4,11 @@
 //! WebSocket — est décrit ici, de sorte qu'un changement de protocole casse la
 //! compilation des deux côtés au lieu de casser à l'exécution.
 
-use jdr_core::{CampaignStatus, FieldError, Role, User};
+use chrono::{DateTime, Utc};
+use jdr_core::{
+    Campaign, CampaignId, CampaignStatus, FieldError, JoinPolicy, MembershipStatus, PlayerCounts,
+    Role, User,
+};
 use serde::{Deserialize, Serialize};
 
 /// Chemins de l'API, relatifs à la racine du serveur.
@@ -12,6 +16,8 @@ pub mod routes {
     pub const HEALTH: &str = "/api/health";
     pub const CAMPAIGNS: &str = "/api/campaigns";
     pub const JOIN_LOOKUP: &str = "/api/join/lookup";
+    pub const JOIN: &str = "/api/join";
+    pub const PLAYER_CAMPAIGNS: &str = "/api/player/campaigns";
 
     pub const AUTH_ME: &str = "/api/auth/me";
     pub const AUTH_GM_LOCAL: &str = "/api/auth/gm/local";
@@ -20,9 +26,42 @@ pub mod routes {
     pub const AUTH_PLAYER: &str = "/api/auth/player";
     pub const AUTH_NAME: &str = "/api/auth/name";
     pub const AUTH_LOGOUT: &str = "/api/auth/logout";
+    pub const AUTH_PLAYER_CODE: &str = "/api/auth/player/code";
+    pub const AUTH_PLAYER_RECONNECT: &str = "/api/auth/player/reconnect";
 
     pub fn campaign(id: impl std::fmt::Display) -> String {
         format!("{CAMPAIGNS}/{id}")
+    }
+
+    pub fn campaign_access(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/access")
+    }
+
+    pub fn campaign_access_code(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/access-code")
+    }
+
+    pub fn campaign_members(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/members")
+    }
+
+    pub fn campaign_member(id: impl std::fmt::Display, user: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/members/{user}")
+    }
+
+    pub fn campaign_member_code(
+        id: impl std::fmt::Display,
+        user: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/members/{user}/code")
+    }
+
+    pub fn player_campaign(id: impl std::fmt::Display) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}")
+    }
+
+    pub fn player_campaign_leave(id: impl std::fmt::Display) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/leave")
     }
 }
 
@@ -66,7 +105,8 @@ pub struct ApiError {
     pub fields: Vec<FieldError>,
 }
 
-/// Corps de `POST /api/join/lookup` : le joueur soumet le code reçu du MJ.
+/// Corps de `POST /api/join/lookup` (le joueur vérifie le code reçu du MJ) et
+/// de `POST /api/join` (il demande à rejoindre la campagne).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinLookupRequest {
     pub code: String,
@@ -76,12 +116,63 @@ pub struct JoinLookupRequest {
 ///
 /// Type volontairement distinct de `jdr_core::Campaign` : ajouter un champ à la
 /// campagne ne l'expose pas aux joueurs par accident. La description n'y figure
-/// pas : elle peut contenir des notes de préparation du MJ.
+/// pas : elle peut contenir des notes de préparation du MJ ; seule la
+/// présentation destinée aux joueurs est montrée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CampaignPublicSummary {
     pub name: String,
     pub universe: String,
     pub status: CampaignStatus,
+    pub public_description: String,
+    pub gm_name: String,
+    pub join_policy: JoinPolicy,
+    /// Où en est le joueur de ce navigateur avec cette campagne, s'il l'a déjà
+    /// demandée.
+    pub membership: Option<MembershipStatus>,
+}
+
+/// Une campagne vue depuis l'espace d'un joueur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerCampaignView {
+    pub id: CampaignId,
+    pub name: String,
+    pub universe: String,
+    pub status: CampaignStatus,
+    pub public_description: String,
+    pub gm_name: String,
+    pub membership: MembershipStatus,
+    /// Les autres joueurs acceptés, si le joueur est accepté et que le MJ
+    /// permet de les voir ; `None` sinon.
+    pub party: Option<Vec<String>>,
+}
+
+/// Une campagne dans la liste du MJ, avec le nombre de ses joueurs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GmCampaignSummary {
+    #[serde(flatten)]
+    pub campaign: Campaign,
+    pub players: PlayerCounts,
+}
+
+/// Corps de `PUT /api/campaigns/{id}/members/{user}` : décision du MJ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberDecision {
+    pub status: MembershipStatus,
+}
+
+/// Code de reconnexion à usage unique, qui permet à un joueur de retrouver son
+/// identité sur un autre appareil.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginCode {
+    /// Code à saisir, sous sa forme affichée (`ABCD-EFGH`).
+    pub code: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Corps de `POST /api/auth/player/reconnect`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReconnectRequest {
+    pub code: String,
 }
 
 /// Corps vide (`{}`) des requêtes d'action sans paramètre.

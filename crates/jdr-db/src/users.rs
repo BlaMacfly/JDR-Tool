@@ -1,6 +1,6 @@
 //! Identités (MJ et joueurs) et sessions de connexion.
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use jdr_core::{Role, User, UserId};
 
 use crate::convert::{corrupt, format_timestamp, now, parse_id, parse_timestamp};
@@ -12,6 +12,9 @@ pub const DEFAULT_GM_NAME: &str = "Maître du jeu";
 /// Une session n'est réécrite en base (dernière activité, expiration repoussée)
 /// qu'à cet intervalle, pour ne pas transformer chaque lecture en écriture.
 const SESSION_TOUCH_INTERVAL: Duration = Duration::minutes(5);
+
+/// Durée de validité d'un code de reconnexion.
+pub const LOGIN_CODE_LIFETIME: Duration = Duration::hours(24);
 
 /// Colonnes lues pour construire un [`User`], préfixées par `u.`.
 macro_rules! user_columns {
@@ -274,12 +277,67 @@ impl Database {
         Ok(result.rows_affected())
     }
 
-    /// Supprime les sessions expirées.
+    /// Supprime les sessions et les codes de reconnexion expirés.
     pub async fn purge_expired_sessions(&self) -> DbResult<u64> {
-        let result = sqlx::query("DELETE FROM auth_sessions WHERE expires_at <= ?")
-            .bind(now())
+        let now = now();
+        let sessions = sqlx::query("DELETE FROM auth_sessions WHERE expires_at <= ?")
+            .bind(&now)
             .execute(&self.pool)
             .await?;
-        Ok(result.rows_affected())
+        let codes = sqlx::query("DELETE FROM login_codes WHERE expires_at <= ?")
+            .bind(&now)
+            .execute(&self.pool)
+            .await?;
+        Ok(sessions.rows_affected() + codes.rows_affected())
+    }
+
+    /// Enregistre un code de reconnexion pour `user`, identifié par son
+    /// empreinte, et renvoie sa date d'expiration. Un seul code est valable à
+    /// la fois par personne : le précédent est annulé.
+    pub async fn create_login_code(
+        &self,
+        user: UserId,
+        code_hash: &str,
+    ) -> DbResult<DateTime<Utc>> {
+        let now = Utc::now();
+        let expires_at = now + LOGIN_CODE_LIFETIME;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM login_codes WHERE user_id = ?")
+            .bind(user.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO login_codes (code_hash, user_id, created_at, expires_at) \
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(code_hash)
+        .bind(user.to_string())
+        .bind(format_timestamp(now))
+        .bind(format_timestamp(expires_at))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(expires_at)
+    }
+
+    /// Consomme un code de reconnexion : renvoie son titulaire s'il est
+    /// valable. Le code est supprimé dans tous les cas, il ne sert qu'une fois.
+    pub async fn consume_login_code(&self, code_hash: &str) -> DbResult<Option<User>> {
+        let found: Option<(String, String)> = sqlx::query_as(
+            "DELETE FROM login_codes WHERE code_hash = ? RETURNING user_id, expires_at",
+        )
+        .bind(code_hash)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some((user_id, expires_at)) = found else {
+            return Ok(None);
+        };
+        if parse_timestamp("login_codes.expires_at", &expires_at)? <= Utc::now() {
+            return Ok(None);
+        }
+        let user = self
+            .user(parse_id("login_codes.user_id", &user_id)?)
+            .await?;
+        Ok(Some(user))
     }
 }
