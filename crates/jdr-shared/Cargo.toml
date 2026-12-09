@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 jdr-core.workspace = true
+jdr-dice.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 serde.workspace = true
 

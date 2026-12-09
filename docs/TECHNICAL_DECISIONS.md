@@ -20,8 +20,9 @@ Sommaire :
 12. [Sauvegarde à chaud, restauration sans arrêt](#12-sauvegarde-à-chaud-restauration-sans-arrêt)
 13. [Export de campagne en un fichier JSON](#13-export-de-campagne-en-un-fichier-json)
 14. [Partage sur le réseau par une seconde écoute](#14-partage-sur-le-réseau-par-une-seconde-écoute)
-15. [Décisions ouvertes](#15-décisions-ouvertes)
-16. [Risques techniques identifiés](#16-risques-techniques-identifiés)
+15. [Dés tirés par le serveur, moteur partagé](#15-dés-tirés-par-le-serveur-moteur-partagé)
+16. [Décisions ouvertes](#16-décisions-ouvertes)
+17. [Risques techniques identifiés](#17-risques-techniques-identifiés)
 
 ---
 
@@ -458,7 +459,51 @@ est enregistré dans `reseau.json`, hors de la base.
 première ouverture. Les tests n'écoutent jamais sur le réseau (`share_ip` sur
 la machine locale), pour ne pas déclencher cette demande à chaque compilation.
 
-## 15. Décisions ouvertes
+## 15. Dés tirés par le serveur, moteur partagé
+
+**Décision.** Les dés sont tirés **par le serveur**, avec le générateur
+aléatoire du système (`rand`, graine du système d'exploitation). Un joueur
+envoie une expression (`2d20kh1+5`), jamais un résultat. Le moteur
+(`crates/jdr-dice`) est une crate pure : il lit l'expression, en calcule les
+bornes et la lance avec une source de hasard **fournie par l'appelant**.
+L'interface s'en sert pour vérifier la saisie et afficher « de 4 à 23 » pendant
+qu'on tape ; le serveur pour tirer.
+
+**Pourquoi.**
+
+- *Personne ne choisit son résultat* : un tirage fait dans le navigateur
+  pourrait être remplacé par n'importe quelle valeur avant l'envoi. Le MJ doit
+  pouvoir faire confiance aux lancers des joueurs, comme autour d'une vraie
+  table.
+- *Un historique qui fait foi* : chaque lancer est enregistré avec son détail
+  (dés gardés, écartés, explosions, réussites), son auteur et son personnage,
+  noms recopiés au moment du lancer.
+- *Un seul moteur* : la vérification de la saisie et le tirage ne peuvent pas
+  diverger, comme la validation des formulaires (décision 6).
+- *Testable* : la source de hasard est un paramètre ; les tests fournissent des
+  valeurs choisies et vérifient chaque règle (garder, écarter, exploser,
+  compter les réussites) sans hasard.
+
+**Garde-fous.** Expression de 100 caractères, 20 termes, 200 dés, 1 000 faces
+et 100 explosions au plus : un lancer ne peut pas occuper le serveur. Une valeur
+hors des faces renvoyée par une source fautive est ramenée dans les bornes.
+
+**Écarté.**
+
+- *Tirer dans le navigateur et envoyer le résultat* : falsifiable.
+- *Engagement cryptographique (le serveur publie une empreinte de sa graine
+  avant le lancer)* : utile entre parties qui se méfient du serveur ; ici le
+  serveur est celui du MJ, arbitre de la partie. À reconsidérer si un mode
+  « serveur tiers » apparaît.
+- *Une bibliothèque de dés existante* : notations incompatibles entre elles, et
+  aucune ne donnait à la fois les bornes, le détail par dé et une source de
+  hasard injectable.
+
+**Ce que ça coûte.** Un aller-retour réseau par lancer, et l'animation attend la
+réponse : imperceptible en réseau local. L'historique est limité aux 1 000
+derniers lancers de chaque campagne.
+
+## 16. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -511,7 +556,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 16. Risques techniques identifiés
+## 17. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

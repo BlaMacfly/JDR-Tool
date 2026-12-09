@@ -145,8 +145,11 @@ l'application complète).
   personnalisables, effets sur les statistiques)
 - ⬜ Compétences et capacités, avec rang de maîtrise
 - ⬜ Journal personnel, notes privées et publiques, publications du MJ
-- ⬜ Lanceur de dés : D2 à D100, combinaisons, modificateurs, conservation du
-  meilleur, lancers privés ou publics, historique, animation
+- ✅ Lanceur de dés : D2 à D100, combinaisons, modificateurs, conservation du
+  meilleur ou du pire, dés explosifs, réussites, avantage et désavantage,
+  lancers prédéfinis du MJ, lancers privés ou publics (privés des joueurs au
+  choix du MJ), historique de la table, animation (sobre si le système demande
+  moins d'animations) ; dés tirés par le serveur
 
 ## Phase 4 — Univers et cartes ⬜
 

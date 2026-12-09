@@ -11,6 +11,7 @@ mod auth;
 mod backups;
 mod campaigns;
 mod characters;
+mod dice;
 mod exchange;
 mod history;
 mod images;
@@ -54,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .merge(backups::routes())
         .merge(campaigns::routes())
         .merge(characters::routes())
+        .merge(dice::routes())
         .merge(exchange::routes())
         .merge(history::routes())
         .merge(images::routes())

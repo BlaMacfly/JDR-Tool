@@ -1,5 +1,5 @@
 //! Fiche d'une campagne côté MJ, en onglets : informations, illustration et
-//! export, joueurs et invitation, personnages, séances, historique.
+//! export, joueurs et invitation, personnages, séances, dés, historique.
 
 use jdr_core::{AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError};
 use jdr_shared::{Empty, routes};
@@ -13,6 +13,7 @@ use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, ImagePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
 use crate::pages::characters::CharactersPanel;
+use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::sessions::SessionsPanel;
@@ -24,15 +25,17 @@ enum Tab {
     Players,
     Characters,
     Sessions,
+    Dice,
     History,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
         Self::Sessions,
+        Self::Dice,
         Self::History,
     ];
 
@@ -42,6 +45,7 @@ impl Tab {
             Self::Players => "joueurs",
             Self::Characters => "personnages",
             Self::Sessions => "seances",
+            Self::Dice => "des",
             Self::History => "historique",
         }
     }
@@ -52,6 +56,7 @@ impl Tab {
             Self::Players => "Joueurs",
             Self::Characters => "Personnages",
             Self::Sessions => "Séances",
+            Self::Dice => "Dés",
             Self::History => "Historique",
         }
     }
@@ -333,6 +338,13 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
 
         <div hidden=move || tab.get() != Tab::Sessions>
             <SessionsPanel campaign=initial.id status=campaign_status />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Dice>
+            <GmDiceTable
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Dice)
+            />
         </div>
 
         <div hidden=move || tab.get() != Tab::History>

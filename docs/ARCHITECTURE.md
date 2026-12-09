@@ -54,6 +54,11 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
               │ types du domaine, règles │
               │ de validation — aucune   │
               │ entrée/sortie            │
+              └────────────┬─────────────┘
+                           ▼
+              ┌──────────────────────────┐
+              │ Moteurs purs             │
+              │ crates/jdr-dice (dés)    │
               └──────────────────────────┘
 ```
 
@@ -61,11 +66,12 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
 
 | Crate | Rôle | Dépend de | Ne doit jamais |
 |---|---|---|---|
-| `crates/jdr-core` | Types du domaine (campagne, code d'accès, identifiants typés) et règles de validation. | `serde`, `uuid`, `chrono` | faire d'entrée/sortie, dépendre d'un runtime asynchrone, d'une base ou d'une interface |
-| `crates/jdr-shared` | Protocole : routes de l'API, corps des requêtes et réponses, format d'erreur. | `jdr-core` | contenir de la logique métier |
+| `crates/jdr-core` | Types du domaine (campagne, code d'accès, identifiants typés) et règles de validation. | `jdr-dice`, `serde`, `uuid`, `chrono` | faire d'entrée/sortie, dépendre d'un runtime asynchrone, d'une base ou d'une interface |
+| `crates/jdr-dice` | Moteur de dés : lecture d'un lancer (`3d6!kh2+5`), bornes, tirage avec une source de hasard fournie par l'appelant. Le serveur tire, l'interface vérifie la saisie et calcule les bornes avec le même code. | `serde`, `thiserror` | faire d'entrée/sortie, choisir lui-même sa source de hasard |
+| `crates/jdr-shared` | Protocole : routes de l'API, corps des requêtes et réponses, format d'erreur. | `jdr-core`, `jdr-dice` | contenir de la logique métier |
 | `crates/jdr-db` | Schéma, migrations, requêtes SQL. Seule crate qui connaît SQL. | `jdr-core`, `sqlx` | exposer des types SQL à ses appelants, valider des règles métier |
 | `crates/jdr-server` | API HTTP, autorisations, garde-fous réseau, service de l'interface embarquée. Bibliothèque + binaire `jdr-server`. | `jdr-core`, `jdr-shared`, `jdr-db`, `axum` | contenir des règles métier qui devraient être dans le cœur |
-| `apps/frontend` | Interface (Leptos, WebAssembly). | `jdr-core`, `jdr-shared` | accéder aux données autrement que par l'API |
+| `apps/frontend` | Interface (Leptos, WebAssembly). | `jdr-core`, `jdr-shared`, `jdr-dice` | accéder aux données autrement que par l'API |
 | `apps/native` | Application native Tauri : démarre le serveur local et ouvre la fenêtre. | `jdr-server`, `tauri` | offrir à l'interface un accès aux données qui contourne l'API |
 
 Règle de dépendance : les flèches ne vont que **vers le cœur**. Le compilateur
@@ -158,6 +164,7 @@ Exemple : le MJ crée une campagne.
 | Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`, `PlayerCampaignView`, `OwnCharacter`, `CharacterCard`), construits champ par champ : la description du MJ, ses notes sur les personnages et le code d'accès n'y figurent jamais, et un champ ajouté à la campagne ou au personnage n'est pas exposé par accident ; séances, personnages et groupe ne sont donnés qu'aux joueurs acceptés, le groupe seulement si le MJ l'autorise |
 | Image vue par qui ne devrait pas | une image n'est servie qu'au MJ de sa campagne, ou à un joueur dont la vue de la campagne la montre (`PlayerCampaignView::images`) : même règle que l'affichage, donc pas de second jeu de droits à tenir à jour ; une image interdite répond « introuvable » ; cache du navigateur `private` |
 | Fichier piégé envoyé comme image | format reconnu dans le contenu (PNG, JPEG, WebP, GIF ; jamais SVG ni HTML), servi avec ce type et `nosniff` ; 10 Mo et 8 192 pixels de côté au plus, refus avant de tout lire si le corps dépasse ; type déclaré obligatoirement « image », donc soumis au contrôle préalable du navigateur comme le JSON |
+| Joueur qui choisit le résultat de ses dés | les dés sont tirés par le serveur (générateur aléatoire du système) ; un joueur n'envoie qu'une expression, revalidée et bornée (200 dés, 1 000 faces, 100 explosions au plus) ; il ne lance que pour ses personnages, en privé seulement si le MJ le permet ; un lancer privé n'est lu que par son auteur et le MJ, filtre appliqué par la requête SQL |
 | Joueur qui agit sur le personnage d'un autre | le serveur vérifie à chaque requête que le personnage lui est confié et que le MJ permet l'action (choisir, rendre, modifier) ; attribution réservée aux joueurs acceptés, vérifiée dans la requête même |
 | Partage sur le réseau ouvert par mégarde ou détourné | fermé par défaut ; ouvert, déplacé ou fermé par le MJ seul, inscrit au journal du serveur ; la seconde écoute applique les garde-fous d'un serveur exposé (même origine obligatoire, connexion du MJ sans mot de passe impossible depuis le réseau) ; l'espace MJ n'y est accessible qu'avec le mot de passe du MJ ; échanges non chiffrés, à réserver à un réseau de confiance (rappelé dans l'interface) |
 | Accès aux sauvegardes et au journal du serveur | liste, création, téléchargement, restauration et suppression réservés au MJ du serveur ; un fichier n'est désigné que par un nom de la forme exacte `jdr-tool-AAAAMMJJ-HHMMSS-mmm-<origine>.db` (lettres, chiffres, tirets, points), donc jamais hors du dossier ; téléchargement non mis en cache (`no-store`) |
@@ -209,7 +216,6 @@ coquilles vides ne documente rien.
 | Phase | Nouveau module | Emplacement prévu |
 |---|---|---|
 | 3 | personnages, rangs qualitatifs, inventaire, équipement, journal | `crates/jdr-character` (pur) |
-| 3 | lanceur de dés (analyse d'expressions, tirages) | `crates/jdr-dice` (pur) |
 | 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | `crates/jdr-world` (pur) + moteur de rendu dans `apps/frontend` |
 | 5 | PNJ, factions, relations, événements, simulation | `crates/jdr-world`, `crates/jdr-simulation` (pur) |
 | 6 | moteur de règles déclaratif, magie | `crates/jdr-rules` (pur) |

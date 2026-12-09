@@ -1,6 +1,7 @@
 pub mod backups;
 pub mod campaign;
 pub mod characters;
+pub mod dice;
 pub mod gm;
 pub mod history;
 pub mod home;

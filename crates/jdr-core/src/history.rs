@@ -55,6 +55,7 @@ actions! {
     CampaignUpdated => "campaign_updated", "informations modifiées";
     CampaignStatusChanged => "campaign_status_changed", "état de la campagne changé";
     CampaignAccessChanged => "campaign_access_changed", "règles d'accès modifiées";
+    DiceRulesChanged => "dice_rules_changed", "règles de lancer modifiées";
     AccessCodeRenewed => "access_code_renewed", "code d'accès renouvelé";
     IllustrationChanged => "illustration_changed", "illustration changée";
     IllustrationRemoved => "illustration_removed", "illustration retirée";

@@ -171,7 +171,11 @@ async fn joined_campaign(
 }
 
 /// Campagne dont le joueur est un membre accepté.
-async fn approved_campaign(state: &AppState, player: &User, raw_id: &str) -> ApiResult<Campaign> {
+pub(crate) async fn approved_campaign(
+    state: &AppState,
+    player: &User,
+    raw_id: &str,
+) -> ApiResult<Campaign> {
     match joined_campaign(state, player, raw_id).await? {
         (campaign, MembershipStatus::Approved) => Ok(campaign),
         (_, MembershipStatus::Banned) => Err(AppError::Forbidden(BANNED)),

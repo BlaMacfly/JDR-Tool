@@ -12,6 +12,7 @@ publish.workspace = true
 jdr-core.workspace = true
 jdr-shared.workspace = true
 jdr-db.workspace = true
+jdr-dice.workspace = true
 serde.workspace = true
 chrono.workspace = true
 thiserror.workspace = true

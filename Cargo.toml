@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/jdr-core",
+    "crates/jdr-dice",
     "crates/jdr-shared",
     "crates/jdr-db",
     "crates/jdr-server",
@@ -13,6 +14,7 @@ members = [
 # bureau (Tauri) avec `cargo build -p jdr-native` une fois l'interface construite.
 default-members = [
     "crates/jdr-core",
+    "crates/jdr-dice",
     "crates/jdr-shared",
     "crates/jdr-db",
     "crates/jdr-server",
@@ -28,6 +30,7 @@ publish = false
 
 [workspace.dependencies]
 jdr-core = { path = "crates/jdr-core" }
+jdr-dice = { path = "crates/jdr-dice" }
 jdr-shared = { path = "crates/jdr-shared" }
 jdr-db = { path = "crates/jdr-db" }
 jdr-server = { path = "crates/jdr-server" }

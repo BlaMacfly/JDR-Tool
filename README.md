@@ -36,11 +36,11 @@ d'abonnement, pas de serveur central.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Statistiques et rangs qualitatifs, inventaire, dés |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Statistiques et rangs qualitatifs, inventaire, équipement, journal |
 | Compte du MJ, identités de joueurs sans mot de passe | Univers, cartes imbriquées, brouillard de guerre |
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Factions, politique, monde vivant |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | Magie et moteur de règles personnalisables |
-| Personnages : fiche, portrait, attribution, transfert entre campagnes | Jeu en temps réel, connexion sans redirection de port |
+| Personnages : fiche, portrait, attribution, transfert entre campagnes ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) | Jeu en temps réel, connexion sans redirection de port |
 | Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | PostgreSQL pour les serveurs à nombreux joueurs |
 | Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) | |
 

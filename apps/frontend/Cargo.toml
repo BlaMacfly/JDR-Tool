@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 jdr-core.workspace = true
+jdr-dice.workspace = true
 jdr-shared.workspace = true
 serde.workspace = true
 chrono.workspace = true

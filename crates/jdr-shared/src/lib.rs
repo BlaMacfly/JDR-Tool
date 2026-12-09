@@ -6,10 +6,11 @@
 
 use chrono::{DateTime, Utc};
 use jdr_core::{
-    AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId, FieldError,
-    GameSession, GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus, PlayerCounts, Role,
-    User, UserId,
+    AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId, DiceRollId,
+    FieldError, GameSession, GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus,
+    PlayerCounts, Role, RollVisibility, User, UserId,
 };
+use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
 
 /// Chemins de l'API, relatifs à la racine du serveur.
@@ -41,6 +42,26 @@ pub mod routes {
 
     pub fn campaign_history(id: impl std::fmt::Display) -> String {
         format!("/api/campaigns/{id}/history")
+    }
+
+    /// Lancers de dés d'une campagne, côté MJ.
+    pub fn campaign_rolls(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/rolls")
+    }
+
+    /// Règles de lancer d'une campagne, côté MJ.
+    pub fn campaign_dice_rules(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/dice-rules")
+    }
+
+    /// Lancers de dés d'une campagne, côté joueur.
+    pub fn player_rolls(id: impl std::fmt::Display) -> String {
+        format!("/api/player/campaigns/{id}/rolls")
+    }
+
+    /// Règles de lancer d'une campagne, côté joueur.
+    pub fn player_dice_rules(id: impl std::fmt::Display) -> String {
+        format!("/api/player/campaigns/{id}/dice-rules")
     }
 
     pub fn backup(name: &str) -> String {
@@ -522,6 +543,39 @@ mod tests {
 
 /// Nombre d'entrées d'historique par page.
 pub const HISTORY_PAGE_SIZE: u32 = 50;
+
+/// Lancers de dés par page.
+pub const DICE_ROLLS_PAGE_SIZE: u32 = 30;
+
+/// Un lancer de dés, tel que le voit qui consulte la table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiceRollView {
+    pub id: DiceRollId,
+    pub roller_name: String,
+    pub by_gm: bool,
+    /// Lancé par qui consulte.
+    pub mine: bool,
+    pub character_name: Option<String>,
+    pub label: String,
+    pub visibility: RollVisibility,
+    pub roll: Roll,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Une page de lancers, du plus récent au plus ancien.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiceRollPage {
+    pub rolls: Vec<DiceRollView>,
+    /// D'autres lancers, plus anciens, existent.
+    pub more: bool,
+}
+
+/// Paramètres d'une page de lancers (`?before=<id>`).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct DiceRollQuery {
+    #[serde(default)]
+    pub before: Option<DiceRollId>,
+}
 
 /// Une page d'historique, de la plus récente à la plus ancienne entrée.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

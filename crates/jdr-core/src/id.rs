@@ -87,6 +87,11 @@ typed_id!(
     LogEntryId
 );
 
+typed_id!(
+    /// Identifiant d'un lancer de dés.
+    DiceRollId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

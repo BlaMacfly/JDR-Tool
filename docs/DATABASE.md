@@ -84,6 +84,7 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 | `players_choose_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur sans personnage peut en choisir un libre |
 | `players_edit_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur peut modifier la présentation de son personnage (jamais les notes du MJ) |
 | `illustration_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | illustration de la campagne |
+| `dice_rules` | TEXT | JSON, défaut `'{}'` | règles de lancer (`DiceRules`) : lancers prédéfinis, lancers privés des joueurs permis ou non ; `{}` donne les valeurs par défaut |
 | `created_at` | TEXT | | date de création |
 | `updated_at` | TEXT | indexée | date de dernière modification |
 
@@ -238,6 +239,42 @@ Un transfert vers une autre campagne du même MJ emporte le portrait ; le
 personnage reste confié à son joueur si celui-ci est accepté dans la campagne
 d'arrivée, sinon il y devient libre.
 
+### `dice_rolls`
+
+Lancers de dés d'une campagne. Les dés sont **toujours tirés par le serveur**
+(générateur aléatoire du système) : un joueur demande un lancer, il ne fournit
+jamais de résultat.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 : l'ordre des identifiants est l'ordre chronologique |
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne |
+| `roller_id` | TEXT | → `users`, mise à `NULL`, indexée | qui a lancé, s'il existe encore |
+| `roller_name` | TEXT | | son nom **au moment du lancer** |
+| `by_gm` | INTEGER | 0 ou 1 | lancé par le MJ |
+| `character_id` | TEXT | → `characters`, mise à `NULL`, indexée | personnage pour qui l'on a lancé, facultatif |
+| `character_name` | TEXT | facultatif | son nom au moment du lancer |
+| `label` | TEXT | défaut `''` | raison du lancer (60 caractères max.) |
+| `visibility` | TEXT | `public` \| `private` | public : toute la table ; privé : qui a lancé et le MJ |
+| `expression` | TEXT | non vide | lancer sous forme canonique (`2d20kh1+5`) |
+| `total` | INTEGER | | résultat |
+| `detail` | TEXT | JSON | résultat complet (`jdr_dice::Roll`) : chaque dé, gardé ou écarté, ajouté par une explosion, réussite ou échec |
+| `created_at` | TEXT | | date du lancer |
+
+Index : `(campaign_id, id)` pour lire les lancers page par page (30 par page, du
+plus récent au plus ancien).
+
+- **Qui voit quoi** : le MJ voit tous les lancers ; un joueur voit les lancers
+  publics et les siens. Le filtre est appliqué par la requête SQL elle-même.
+- **Lancers privés** : le MJ peut toujours lancer en secret ; un joueur ne le
+  peut que si les règles de la campagne le permettent (oui par défaut).
+- **Personnage** : le MJ lance pour n'importe quel personnage de la campagne,
+  un joueur pour les siens seulement.
+- **Rétention** : les 1 000 derniers lancers de chaque campagne sont gardés ;
+  les plus anciens sont effacés dans la transaction qui en ajoute un.
+- Les lancers ne figurent pas dans `change_log` : ils sont eux-mêmes un
+  historique. Les changements de règles de lancer, eux, y sont notés.
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -260,8 +297,8 @@ pour la règle des sauvegardes automatiques.
 - **Ce qui est noté** : création, modification et suppression d'une campagne,
   de ses personnages et de ses séances ; changements d'état ; arrivées, départs,
   refus et exclusions de joueurs ; attribution, choix et transfert de
-  personnages ; images ; code d'accès ; export et import ; sauvegardes et
-  restaurations. Les codes d'action et leurs libellés sont dans
+  personnages ; images ; code d'accès ; règles de lancer ; export et import ;
+  sauvegardes et restaurations. Les codes d'action et leurs libellés sont dans
   `jdr-core::history`.
 - **Ce qui ne l'est pas** : le contenu des textes (une description modifiée est
   notée « informations modifiées », sans l'avant ni l'après), les connexions,
@@ -291,7 +328,6 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 | `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |
 | `equipment_slots`, `equipped_items` | emplacements définis par le MJ et objets équipés |
 | `journal_entries` | notes du joueur et publications du MJ, visibilité privée/publique |
-| `dice_rolls` | historique des lancers : expression, détail, visibilité |
 
 ### Phase 4 — univers et cartes
 

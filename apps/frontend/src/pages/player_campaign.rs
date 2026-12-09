@@ -17,6 +17,7 @@ use crate::components::{
     ErrorNotice, ImagePicker, Loading, MembershipBadge, Portrait, StatusBadge, TextArea, TextField,
 };
 use crate::js;
+use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 
 #[component]
 pub fn PlayerCampaignPage() -> impl IntoView {
@@ -116,6 +117,21 @@ fn PlayerCampaign() -> impl IntoView {
         Memo::new(move |_| data.with(|d| d.as_ref().is_some_and(|d| d.can_edit_characters)));
     let can_choose =
         Memo::new(move |_| data.with(|d| d.as_ref().is_some_and(|d| d.can_choose_characters)));
+    let roll_as = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .map(|d| {
+                    d.my_characters
+                        .iter()
+                        .map(|c| RollAs {
+                            id: c.id,
+                            name: c.name.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    });
     let reload = move || load(true);
     let text = move |pick: fn(&PlayerCampaignView) -> String| {
         move || data.with(|d| d.as_ref().map(pick).unwrap_or_default())
@@ -227,6 +243,14 @@ fn PlayerCampaign() -> impl IntoView {
                             }}
                         </Show>
                     </div>
+                })}
+                {move || id.get().map(|campaign| view! {
+                    <DiceTable
+                        campaign=campaign
+                        side=DiceSide::Player
+                        characters=roll_as
+                        active=Signal::derive(|| true)
+                    />
                 })}
             </Show>
             {move || {
