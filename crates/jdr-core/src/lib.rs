@@ -5,6 +5,7 @@
 //! en WebAssembly (navigateur), ce qui permet au serveur et à l'interface de
 //! partager exactement les mêmes types et les mêmes règles de validation.
 
+pub mod abilities;
 pub mod access_code;
 pub mod campaign;
 pub mod character;
@@ -20,6 +21,9 @@ pub mod stats;
 pub mod user;
 pub mod validation;
 
+pub use abilities::{
+    AbilityDefinition, AbilityDraft, AbilityKind, AbilityLine, CharacterAbility, PlayerAbility,
+};
 pub use access_code::{AccessCode, AccessCodeError};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
 pub use character::{Character, CharacterDraft, CharacterProfile};
@@ -27,8 +31,8 @@ pub use dice::{DicePreset, DiceRoll, DiceRules, RollDraft, RollVisibility};
 pub use export::{CampaignExport, ImportError};
 pub use history::{ChangeAction, ChangeEntry};
 pub use id::{
-    AssetId, BackupId, CampaignId, CharacterId, DiceRollId, GameSessionId, LogEntryId, RankId,
-    RankScaleId, StatId, UserId,
+    AbilityId, AssetId, BackupId, CampaignId, CharacterId, DiceRollId, GameSessionId, LogEntryId,
+    RankId, RankScaleId, StatId, UserId,
 };
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};

@@ -83,7 +83,7 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 | `players_see_party` | INTEGER | 0 ou 1, défaut 1 | les joueurs acceptés voient le groupe et ses personnages |
 | `players_choose_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur sans personnage peut en choisir un libre |
 | `players_edit_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur peut modifier son personnage, dans la limite de `player_fields` (jamais les notes du MJ ni les statistiques) |
-| `player_fields` | TEXT | JSON, défaut `["name","concept","description","portrait"]` | champs de la fiche que le joueur peut modifier (codes de `SheetField`) ; un code inconnu est ignoré |
+| `player_fields` | TEXT | JSON, défaut `["name","concept","description","portrait"]` | champs de la fiche que le joueur peut modifier (codes de `SheetField`, dont `abilities` pour choisir ses compétences) ; un code inconnu est ignoré |
 | `illustration_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | illustration de la campagne |
 | `dice_rules` | TEXT | JSON, défaut `'{}'` | règles de lancer (`DiceRules`) : lancers prédéfinis, lancers privés des joueurs permis ou non ; `{}` donne les valeurs par défaut |
 | `internal_values` | INTEGER | 0 ou 1, défaut 0 | système hybride : une valeur chiffrée accompagne les rangs (voir `ranks`, `character_stats`) |
@@ -370,6 +370,50 @@ Une statistique se lit dans une **échelle de rangs** définie par le MJ
   une campagne importée reçoit les valeurs par défaut (prévu à la fin de la
   phase 3).
 
+### Compétences et capacités : `ability_definitions`, `character_abilities`
+
+`ability_definitions` — catalogue de la campagne :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée | campagne |
+| `kind` | TEXT | `skill` \| `passive` \| `active` \| `talent` \| `technique` \| `power` \| `racial` \| `class` | nature : compétence, passif, capacité active, talent, technique, pouvoir, aptitude raciale, aptitude de classe |
+| `name` | TEXT | non vide | nom (60 caractères max.) |
+| `description` | TEXT | défaut `''` | description (2 000 caractères max.) |
+| `scale_id` | TEXT | → `rank_scales`, indexée, facultatif | échelle de la maîtrise ; `NULL` : sans maîtrise |
+| `open_to_players` | INTEGER | 0 ou 1, défaut 0 | un joueur peut la prendre ou la retirer lui-même |
+| `created_at`, `updated_at` | TEXT | | création, dernière modification |
+
+`character_abilities` — ce que possède un personnage :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `character_id` | TEXT | → `characters`, cascade ; clé primaire avec `ability_id` | personnage |
+| `ability_id` | TEXT | → `ability_definitions`, cascade, indexée | compétence ou capacité |
+| `rank_id` | TEXT | → `ranks`, mise à `NULL`, indexée | maîtrise ; `NULL` : sans maîtrise ou non évaluée |
+| `value` | INTEGER | facultatif, ±1 000 000 | valeur interne propre au personnage (système hybride) |
+| `note` | TEXT | défaut `''` | note visible par le joueur (500 caractères max.) |
+| `updated_at` | TEXT | | dernière modification |
+
+- **Limites** : 300 compétences et capacités par campagne, 100 par
+  personnage (`jdr-core`, `abilities.rs`).
+- **Maîtrise** : le rang est lu dans l'échelle de la capacité ; un rang d'une
+  autre échelle est refusé. Changer l'échelle d'une capacité efface la
+  maîtrise des personnages pour elle (pas leur valeur interne ni leur note) ;
+  un rang retiré de l'échelle la rend « non évaluée ». Une échelle qui sert à
+  une maîtrise ne se supprime pas, comme pour les statistiques ; l'interface
+  compte ces usages d'avance (`ability_scale_usage`).
+- **Joueurs** : si le MJ leur ouvre le champ `abilities` (`player_fields`), ils
+  prennent ou retirent les capacités `open_to_players` et annotent les leurs ;
+  celles que le MJ a attribuées restent, quoi qu'envoie le client. La maîtrise
+  et la valeur interne restent au MJ ; le joueur voit le rang, jamais la valeur.
+- **Transfert** : une capacité est retrouvée dans la campagne d'arrivée par sa
+  nature et son nom (sans tenir compte de la casse), sa maîtrise par le nom du
+  rang ; le reste est laissé de côté.
+- **Export** : pas encore transporté (prévu à la fin de la phase 3, avec les
+  statistiques).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -416,7 +460,6 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
 | Table | Contenu |
 |---|---|
-| `skills`, `character_skills` | compétences et capacités, rang de maîtrise |
 | `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |
 | `equipment_slots`, `equipped_items` | emplacements définis par le MJ et objets équipés |
 | `journal_entries` | notes du joueur et publications du MJ, visibilité privée/publique |

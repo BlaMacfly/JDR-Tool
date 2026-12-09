@@ -7,9 +7,11 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
+use jdr_core::abilities::{ability_lines, merge_player_abilities};
 use jdr_core::{
-    Campaign, CampaignId, ChangeAction, Character, CharacterId, CharacterProfile, MembershipStatus,
-    SheetField, SheetFields, StatSheet, User, UserId,
+    AbilityDefinition, AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterId,
+    CharacterProfile, MembershipStatus, PlayerAbility, SheetField, SheetFields, StatSheet, User,
+    UserId,
 };
 use jdr_db::NewChange;
 use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
@@ -33,6 +35,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/player/campaigns/{id}/characters/{character}",
             put(edit_character),
+        )
+        .route(
+            "/player/campaigns/{id}/characters/{character}/abilities",
+            put(choose_abilities),
         )
         .route(
             "/player/campaigns/{id}/characters/{character}/claim",
@@ -81,6 +87,7 @@ pub(crate) async fn player_view(
         can_choose_characters: false,
         can_edit_characters: false,
         editable_fields: SheetFields::empty(),
+        ability_choices: Vec::new(),
     };
     if !detail || membership != MembershipStatus::Approved {
         return Ok(view);
@@ -98,37 +105,69 @@ pub(crate) async fn player_view(
     if access.players_see_party {
         view.party = Some(party(state, id).await?);
     }
-    let sheet = state.db.stat_sheet(id).await?;
+    let rules = CharacterRules::of(state, id).await?;
     let mut my_characters = Vec::with_capacity(mine.len());
     for character in mine {
-        my_characters.push(own_character_with(state, &sheet, character).await?);
+        my_characters.push(rules.own_character(state, character).await?);
     }
     view.my_characters = my_characters;
     view.can_choose_characters = access.players_choose_characters;
     view.editable_fields = access.editable_fields();
     view.can_edit_characters = !view.editable_fields.is_empty();
+    if view.editable_fields.contains(SheetField::Abilities) {
+        view.ability_choices = rules
+            .catalog
+            .iter()
+            .filter(|ability| ability.open_to_players)
+            .map(AbilityLine::of)
+            .collect();
+    }
     Ok(view)
 }
 
-/// Un personnage tel que le voit son joueur : sa fiche et le rang de chacune
-/// de ses statistiques, jamais les notes du MJ ni les valeurs internes.
-async fn own_character(state: &AppState, character: Character) -> ApiResult<OwnCharacter> {
-    let sheet = state.db.stat_sheet(character.campaign_id).await?;
-    own_character_with(state, &sheet, character).await
+/// Ce qu'il faut pour montrer un personnage à son joueur : les statistiques
+/// et le catalogue des compétences de la campagne.
+struct CharacterRules {
+    sheet: StatSheet,
+    catalog: Vec<AbilityDefinition>,
 }
 
-async fn own_character_with(
-    state: &AppState,
-    sheet: &StatSheet,
-    character: Character,
-) -> ApiResult<OwnCharacter> {
-    let values = state
-        .db
-        .character_stats(character.campaign_id, character.id)
-        .await?;
-    let mut own = OwnCharacter::from(character);
-    own.stats = sheet.lines(&values);
-    Ok(own)
+impl CharacterRules {
+    async fn of(state: &AppState, campaign: CampaignId) -> ApiResult<Self> {
+        Ok(Self {
+            sheet: state.db.stat_sheet(campaign).await?,
+            catalog: state.db.abilities(campaign).await?,
+        })
+    }
+
+    /// Un personnage tel que le voit son joueur : sa fiche, le rang de chacune
+    /// de ses statistiques, ses compétences et leur maîtrise ; jamais les notes
+    /// du MJ ni les valeurs internes.
+    async fn own_character(
+        &self,
+        state: &AppState,
+        character: Character,
+    ) -> ApiResult<OwnCharacter> {
+        let values = state
+            .db
+            .character_stats(character.campaign_id, character.id)
+            .await?;
+        let abilities = state
+            .db
+            .character_abilities(character.campaign_id, character.id)
+            .await?;
+        let mut own = OwnCharacter::from(character);
+        own.stats = self.sheet.lines(&values);
+        own.abilities = ability_lines(&self.catalog, &self.sheet, &abilities);
+        Ok(own)
+    }
+}
+
+async fn own_character(state: &AppState, character: Character) -> ApiResult<OwnCharacter> {
+    CharacterRules::of(state, character.campaign_id)
+        .await?
+        .own_character(state, character)
+        .await
 }
 
 /// Les joueurs acceptés et les personnages qui leur sont confiés.
@@ -424,6 +463,43 @@ async fn edit_character(
         ))
         .await;
     Ok(ApiJson(own_character(&state, updated).await?))
+}
+
+/// Le joueur prend ou retire les compétences que le MJ lui ouvre, et annote
+/// les siennes ; la maîtrise reste au MJ.
+async fn choose_abilities(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(proposed): ApiJson<Vec<PlayerAbility>>,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    let (character, fields) = editable_character(&state, &player, &id, &character).await?;
+    if !fields.contains(SheetField::Abilities) {
+        return Err(AppError::Forbidden(
+            "Le maître du jeu ne permet pas aux joueurs de choisir leurs compétences.",
+        ));
+    }
+    let catalog = state.db.abilities(character.campaign_id).await?;
+    let current = state
+        .db
+        .character_abilities(character.campaign_id, character.id)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    let merged = merge_player_abilities(&catalog, &current, proposed)?;
+    state
+        .db
+        .set_character_abilities(character.campaign_id, character.id, &merged)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    state
+        .record(NewChange::in_campaign(
+            character.campaign_id,
+            &player,
+            ChangeAction::CharacterAbilitiesChanged,
+            &character.name,
+        ))
+        .await;
+    Ok(ApiJson(own_character(&state, character).await?))
 }
 
 async fn set_portrait(

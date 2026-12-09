@@ -7,6 +7,7 @@
 //! campagnes). Le schéma n'emploie que du SQL commun à PostgreSQL, dont la prise
 //! en charge est prévue avec le mode serveur distant (voir `docs/DATABASE.md`).
 
+mod abilities;
 mod assets;
 mod backup;
 mod campaigns;

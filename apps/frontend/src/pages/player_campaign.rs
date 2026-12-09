@@ -20,6 +20,7 @@ use crate::components::{
     ErrorNotice, ImagePicker, Loading, MembershipBadge, Portrait, StatusBadge, TextArea, TextField,
 };
 use crate::js;
+use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
 use crate::pages::stats::StatList;
@@ -347,6 +348,20 @@ fn MyCharacter(
         data.with(|d| d.as_ref().map(|d| d.editable_fields).unwrap_or_default())
     });
     let opens = move |field: SheetField| editable.with(|fields| fields.contains(field));
+    // La fiche elle-même a des champs ouverts (le portrait et les compétences
+    // se changent à part).
+    let edits_sheet = move || {
+        can_edit.get()
+            && editable.with(|fields| {
+                fields
+                    .iter()
+                    .any(|field| !matches!(field, SheetField::Portrait | SheetField::Abilities))
+            })
+    };
+    let abilities = Memo::new(move |_| {
+        character.with(|c| c.as_ref().map(|c| c.abilities.clone()).unwrap_or_default())
+    });
+    let choosing = RwSignal::new(false);
 
     let editing = RwSignal::new(false);
     let releasing = RwSignal::new(false);
@@ -500,7 +515,7 @@ fn MyCharacter(
                         (!text.is_empty()).then(|| view! { <p class="prose">{text}</p> })
                     }}
                     <div class="form-actions">
-                        <Show when=move || can_edit.get()>
+                        <Show when=edits_sheet>
                             <button type="button" class="button" on:click=start_editing>
                                 "Modifier la fiche"
                             </button>
@@ -539,6 +554,48 @@ fn MyCharacter(
                 <section class="character-stats" aria-label="Statistiques">
                     <h3>"Statistiques"</h3>
                     {move || view! { <StatList stats=stats.get() /> }}
+                </section>
+            </Show>
+            <Show when=move || !abilities.with(Vec::is_empty) || opens(SheetField::Abilities)>
+                <section class="character-abilities" aria-label="Compétences et capacités">
+                    <h3>"Compétences et capacités"</h3>
+                    <Show
+                        when=move || choosing.get()
+                        fallback=move || view! {
+                            <Show when=move || abilities.with(Vec::is_empty)>
+                                <p class="muted">"Aucune pour l'instant."</p>
+                            </Show>
+                            <AbilityList abilities=abilities />
+                            <Show when=move || opens(SheetField::Abilities)>
+                                <div class="form-actions">
+                                    <button type="button" class="button" on:click=move |_| choosing.set(true)>
+                                        "Choisir mes compétences"
+                                    </button>
+                                </div>
+                            </Show>
+                        }
+                    >
+                        {move || {
+                            let owned = abilities.get_untracked();
+                            let choices = data.with_untracked(|d| {
+                                d.as_ref().map(|d| d.ability_choices.clone()).unwrap_or_default()
+                            });
+                            view! {
+                                <PlayerAbilitiesEditor
+                                    campaign=campaign
+                                    character=id
+                                    owned=owned
+                                    choices=choices
+                                    on_done=move |changed| {
+                                        choosing.set(false);
+                                        if changed {
+                                            on_changed();
+                                        }
+                                    }
+                                />
+                            }
+                        }}
+                    </Show>
                 </section>
             </Show>
             <Show when=move || releasing.get()>

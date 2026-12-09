@@ -8,10 +8,10 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use jdr_core::{
-    AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId,
-    CharacterSheet, DiceRollId, FieldError, GameSession, GameSessionStatus, JoinPolicy, LogEntryId,
-    MembershipStatus, PlayerCounts, RankId, Role, RollVisibility, SheetFields, StatId, StatLine,
-    StatSheet, User, UserId,
+    AbilityDefinition, AbilityId, AbilityLine, AssetId, Campaign, CampaignId, CampaignStatus,
+    ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, FieldError, GameSession,
+    GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId,
+    Role, RollVisibility, SheetFields, StatId, StatLine, StatSheet, User, UserId,
 };
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
@@ -197,6 +197,32 @@ pub mod routes {
         format!("{CAMPAIGNS}/{id}/characters/{character}/stats")
     }
 
+    /// Catalogue des compétences et capacités (`GET`, `POST`).
+    pub fn campaign_abilities(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/abilities")
+    }
+
+    /// Une compétence ou capacité du catalogue (`PUT`, `DELETE`).
+    pub fn campaign_ability(id: impl std::fmt::Display, ability: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/abilities/{ability}")
+    }
+
+    /// Compétences et capacités d'un personnage, vues par le MJ (`GET`, `PUT`).
+    pub fn campaign_character_abilities(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/abilities")
+    }
+
+    /// Compétences et capacités choisies par le joueur (`PUT`).
+    pub fn player_character_abilities(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/abilities")
+    }
+
     pub fn campaign_character_portrait(
         id: impl std::fmt::Display,
         character: impl std::fmt::Display,
@@ -334,6 +360,10 @@ pub struct PlayerCampaignView {
     /// Les champs de la fiche qu'il peut modifier.
     #[serde(default)]
     pub editable_fields: SheetFields,
+    /// Les compétences et capacités qu'il peut prendre lui-même, si le MJ lui
+    /// ouvre ce champ.
+    #[serde(default)]
+    pub ability_choices: Vec<AbilityLine>,
 }
 
 impl PlayerCampaignView {
@@ -412,6 +442,9 @@ pub struct OwnCharacter {
     /// Ses statistiques : le rang de chacune, jamais les valeurs internes.
     #[serde(default)]
     pub stats: Vec<StatLine>,
+    /// Ses compétences et capacités, avec leur maîtrise.
+    #[serde(default)]
+    pub abilities: Vec<AbilityLine>,
 }
 
 impl From<Character> for OwnCharacter {
@@ -425,6 +458,7 @@ impl From<Character> for OwnCharacter {
             portrait: character.portrait,
             sheet: character.sheet,
             stats: Vec::new(),
+            abilities: Vec::new(),
         }
     }
 }
@@ -440,6 +474,18 @@ pub struct StatSheetView {
     pub rank_usage: HashMap<RankId, u32>,
     #[serde(default)]
     pub stat_usage: HashMap<StatId, u32>,
+    /// Compétences et capacités dont la maîtrise se lit dans chaque échelle.
+    #[serde(default)]
+    pub ability_scale_usage: HashMap<RankScaleId, u32>,
+}
+
+/// Catalogue des compétences et capacités, vu par le MJ, avec le nombre de
+/// personnages qui possèdent chacune.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbilityCatalogView {
+    pub abilities: Vec<AbilityDefinition>,
+    #[serde(default)]
+    pub usage: HashMap<AbilityId, u32>,
 }
 
 /// Un joueur du groupe et ses personnages.

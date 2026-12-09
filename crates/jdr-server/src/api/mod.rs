@@ -7,6 +7,7 @@
 //! connexion). Les droits sont ainsi vérifiés par le serveur à chaque requête,
 //! quelle que soit l'interface qui l'émet.
 
+mod abilities;
 mod auth;
 mod backups;
 mod campaigns;
@@ -52,6 +53,7 @@ pub(crate) type ApiResult<T> = Result<T, AppError>;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
+        .merge(abilities::routes())
         .merge(auth::routes())
         .merge(backups::routes())
         .merge(campaigns::routes())

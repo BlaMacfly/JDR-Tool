@@ -107,6 +107,11 @@ typed_id!(
     StatId
 );
 
+typed_id!(
+    /// Identifiant d'une compétence ou capacité du catalogue d'une campagne.
+    AbilityId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,10 +16,10 @@ use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading};
 
 /// Couleur d'un rang sans couleur choisie.
-const NEUTRAL: &str = "#8a8799";
+pub(crate) const NEUTRAL: &str = "#8a8799";
 
 /// Valeur interne saisie : vide, ou un entier.
-fn parse_value(text: &str) -> Result<Option<i32>, ()> {
+pub(crate) fn parse_value(text: &str) -> Result<Option<i32>, ()> {
     let text = text.trim().replace(['\u{202f}', ' '], "");
     if text.is_empty() {
         return Ok(None);
@@ -27,12 +27,12 @@ fn parse_value(text: &str) -> Result<Option<i32>, ()> {
     text.replace('−', "-").parse().map(Some).map_err(|_| ())
 }
 
-fn value_text(value: Option<i32>) -> String {
+pub(crate) fn value_text(value: Option<i32>) -> String {
     value.map(|v| v.to_string()).unwrap_or_default()
 }
 
 /// Message de l'erreur portant sur `field`, s'il y en a une.
-fn error_on(errors: RwSignal<Vec<FieldError>>, field: String) -> Option<String> {
+pub(crate) fn error_on(errors: RwSignal<Vec<FieldError>>, field: String) -> Option<String> {
     errors.with(|errors| {
         errors
             .iter()
@@ -41,7 +41,7 @@ fn error_on(errors: RwSignal<Vec<FieldError>>, field: String) -> Option<String> 
     })
 }
 
-fn plural(count: u32, one: &str, many: &str) -> String {
+pub(crate) fn plural(count: u32, one: &str, many: &str) -> String {
     if count == 1 {
         format!("1 {one}")
     } else {
@@ -598,16 +598,19 @@ fn ScaleEditor(
                 .unwrap_or(0)
         })
     };
-    // Statistiques qui se lisent dans cette échelle.
+    // Statistiques et compétences qui se lisent dans cette échelle.
     let readers = Memo::new(move |_| {
         scale.map_or(0, |id| {
             sheet.with(|view| {
                 view.as_ref().map_or(0, |view| {
-                    view.sheet
+                    let stats = view
+                        .sheet
                         .stats
                         .iter()
                         .filter(|stat| stat.scale == id)
-                        .count()
+                        .count();
+                    let abilities = view.ability_scale_usage.get(&id).copied().unwrap_or(0);
+                    stats + abilities as usize
                 })
             })
         })
@@ -899,7 +902,7 @@ fn ScaleEditor(
                 <p class="notice notice-info" role="status">
                     {move || format!(
                         "Rangs retirés : {} redeviendront « non évaluées » une fois enregistré.",
-                        plural(losses.get(), "statistique de personnage", "statistiques de personnages"),
+                        plural(losses.get(), "évaluation de personnage", "évaluations de personnages"),
                     )}
                 </p>
             </Show>
@@ -929,7 +932,7 @@ fn ScaleEditor(
                             disabled={move || readers.get() > 0}
                             title={move || match readers.get() {
                                 0 => String::new(),
-                                n => format!("{} se lisent dans cette échelle : rattachez-les à une autre avant de la supprimer.", plural(n as u32, "statistique", "statistiques")),
+                                n => format!("{} se lisent dans cette échelle : rattachez-les à une autre avant de la supprimer.", plural(n as u32, "statistique ou compétence", "statistiques ou compétences")),
                             }}
                             on:click=move |_| {
                                 if scale.is_some() { confirm_delete.set(true) } else { on_close() }

@@ -23,8 +23,9 @@ Sommaire :
 15. [Dés tirés par le serveur, moteur partagé](#15-dés-tirés-par-le-serveur-moteur-partagé)
 16. [Statistiques qualitatives en tables, valeurs internes cachées](#16-statistiques-qualitatives-en-tables-valeurs-internes-cachées)
 17. [Fiche du personnage en JSON, champs ouverts un à un](#17-fiche-du-personnage-en-json-champs-ouverts-un-à-un)
-18. [Décisions ouvertes](#18-décisions-ouvertes)
-19. [Risques techniques identifiés](#19-risques-techniques-identifiés)
+18. [Compétences : un catalogue, des maîtrises en tables](#18-compétences--un-catalogue-des-maîtrises-en-tables)
+19. [Décisions ouvertes](#19-décisions-ouvertes)
+20. [Risques techniques identifiés](#20-risques-techniques-identifiés)
 
 ---
 
@@ -586,7 +587,46 @@ conservent le comportement antérieur : nom, concept, présentation et portrait
 restent ouverts). Le format d'export gagne deux champs facultatifs, sans
 changer de version.
 
-## 18. Décisions ouvertes
+## 18. Compétences : un catalogue, des maîtrises en tables
+
+**Décision.** Le MJ décrit chaque compétence ou capacité une fois, dans un
+catalogue de la campagne (`ability_definitions`) : nature (huit, celles du
+cahier des charges), nom, description, échelle de maîtrise facultative,
+ouverture aux joueurs. Un personnage possède des entrées de ce catalogue
+(`character_abilities`), chacune avec un rang de l'échelle, une valeur interne
+facultative et une note. Les joueurs à qui le MJ ouvre le champ `abilities`
+envoient la liste de ce qu'ils veulent garder ; le serveur la fusionne avec
+l'existant (`merge_player_abilities`) : il n'ajoute ni ne retire que des
+capacités ouvertes, garde les autres et ne touche jamais à la maîtrise.
+
+**Pourquoi.**
+
+- *Les mêmes raisons que les statistiques* (décision 16) : la maîtrise désigne
+  un rang, l'entrée désigne une capacité ; les clés étrangères gardent ces
+  références justes (rang supprimé : maîtrise non évaluée ; capacité
+  supprimée : retirée des personnages ; échelle utilisée : non supprimable).
+- *Un catalogue plutôt que du texte libre par personnage* : « Vision
+  nocturne » se décrit une fois pour tous les elfes, se renomme d'un coup, se
+  compte (« 3 personnages ») avant suppression, et pourra porter plus tard des
+  règles (phase 6) sans reprendre chaque fiche.
+- *Fusion côté serveur* : comme pour la fiche (décision 17), la règle ne
+  dépend pas de l'interface. Le joueur envoie une liste simple ; ce qu'il n'a
+  pas le droit de changer est rétabli à partir de la base.
+
+**Écarté.**
+
+- *Des compétences dans la fiche JSON* : impossible de les compter, de les
+  renommer partout ou de garantir que la maîtrise reste un rang de la bonne
+  échelle.
+- *Laisser le joueur fixer sa maîtrise* : la progression revient au MJ, comme
+  pour les statistiques.
+- *Un drapeau « catalogue visible »* : le joueur ne voit que ses capacités et
+  celles qu'il peut prendre ; le reste du catalogue peut rester une surprise.
+
+**Ce que ça coûte.** Deux tables, une migration sans données à convertir.
+L'export devra transporter catalogue et maîtrises (fin de la phase 3).
+
+## 19. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -639,7 +679,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 19. Risques techniques identifiés
+## 20. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

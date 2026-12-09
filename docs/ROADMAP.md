@@ -150,7 +150,10 @@ l'application complète).
   serveur ignore tout le reste
 - ⬜ Inventaire (catégories, glisser-déposer) et équipement (emplacements
   personnalisables, effets sur les statistiques)
-- ⬜ Compétences et capacités, avec rang de maîtrise
+- ✅ Compétences et capacités : catalogue de la campagne (compétences, passifs,
+  capacités actives, talents, techniques, pouvoirs, aptitudes raciales et de
+  classe), maîtrise lue dans une échelle de rangs, valeur interne facultative ;
+  les joueurs choisissent celles que le MJ leur ouvre
 - ⬜ Journal personnel, notes privées et publiques, publications du MJ
 - ✅ Lanceur de dés : D2 à D100, combinaisons, modificateurs, conservation du
   meilleur ou du pire, dés explosifs, réussites, avantage et désavantage,

@@ -47,6 +47,7 @@ async fn sheet_view(state: &AppState, campaign: CampaignId) -> ApiResult<StatShe
         sheet,
         rank_usage: usage.ranks,
         stat_usage: usage.stats,
+        ability_scale_usage: usage.ability_scales,
     })
 }
 
@@ -166,8 +167,8 @@ async fn delete_scale(
         .await
         .map_err(|e| match e {
             DbError::Conflict => AppError::Conflict(
-                "Des statistiques se lisent dans cette échelle : rattachez-les à une autre \
-                 avant de la supprimer."
+                "Des statistiques ou des compétences se lisent dans cette échelle : \
+                 rattachez-les à une autre avant de la supprimer."
                     .into(),
             ),
             other => AppError::from_db(other, SCALE_NOT_FOUND),

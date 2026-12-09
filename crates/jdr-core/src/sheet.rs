@@ -127,6 +127,7 @@ sheet_fields! {
     Experience => "experience", "Expérience", Progression;
     Titles => "titles", "Titres", Progression;
     Reputation => "reputation", "Réputation", Progression;
+    Abilities => "abilities", "Compétences et capacités", Progression;
     Health => "health", "Santé", State;
     Fatigue => "fatigue", "Fatigue", State;
     Wounds => "wounds", "Blessures", State;
@@ -318,7 +319,7 @@ impl CharacterSheet {
         use SheetField as F;
         use SheetValue as V;
         Some(match field {
-            F::Name | F::Concept | F::Description | F::Portrait => return None,
+            F::Name | F::Concept | F::Description | F::Portrait | F::Abilities => return None,
             F::FirstName => V::Line(&self.first_name),
             F::Nickname => V::Line(&self.nickname),
             F::Race => V::Line(&self.race),
@@ -379,7 +380,7 @@ impl CharacterSheet {
                 .map_err(|_| "Un nombre entier, ou rien.".to_owned())
         };
         match field {
-            F::Name | F::Concept | F::Description | F::Portrait => {}
+            F::Name | F::Concept | F::Description | F::Portrait | F::Abilities => {}
             F::FirstName => self.first_name = line(),
             F::Nickname => self.nickname = line(),
             F::Race => self.race = line(),
@@ -722,6 +723,7 @@ mod tests {
                     | SheetField::Concept
                     | SheetField::Description
                     | SheetField::Portrait
+                    | SheetField::Abilities
             );
             assert_eq!(sheet.value(field).is_none(), kept_apart, "{field:?}");
         }

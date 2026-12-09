@@ -17,10 +17,13 @@ use crate::{Database, DbError, DbResult};
 /// prévenir le MJ avant une suppression.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatUsage {
-    /// Personnages ayant ce rang (toutes statistiques confondues).
+    /// Évaluations (statistiques et maîtrises de compétences) qui désignent
+    /// ce rang.
     pub ranks: HashMap<RankId, u32>,
     /// Personnages évalués pour cette statistique.
     pub stats: HashMap<StatId, u32>,
+    /// Compétences et capacités dont la maîtrise se lit dans cette échelle.
+    pub ability_scales: HashMap<RankScaleId, u32>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -187,7 +190,7 @@ async fn scale_of_campaign(
     found.map(|_| ()).ok_or(DbError::NotFound)
 }
 
-async fn character_of_campaign(
+pub(crate) async fn character_of_campaign(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
     character: CharacterId,
@@ -290,9 +293,22 @@ impl Database {
     /// Nombre de personnages par rang et par statistique.
     pub async fn stat_usage(&self, campaign: CampaignId) -> DbResult<StatUsage> {
         let ranks: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT cs.rank_id, COUNT(DISTINCT cs.character_id) \
-             FROM character_stats cs JOIN stat_definitions sd ON sd.id = cs.stat_id \
-             WHERE sd.campaign_id = ? AND cs.rank_id IS NOT NULL GROUP BY cs.rank_id",
+            "SELECT rank_id, COUNT(*) FROM ( \
+                 SELECT cs.rank_id FROM character_stats cs \
+                 JOIN stat_definitions sd ON sd.id = cs.stat_id \
+                 WHERE sd.campaign_id = ?1 AND cs.rank_id IS NOT NULL \
+                 UNION ALL \
+                 SELECT ca.rank_id FROM character_abilities ca \
+                 JOIN ability_definitions ad ON ad.id = ca.ability_id \
+                 WHERE ad.campaign_id = ?1 AND ca.rank_id IS NOT NULL \
+             ) GROUP BY rank_id",
+        )
+        .bind(campaign.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        let ability_scales: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT scale_id, COUNT(*) FROM ability_definitions \
+             WHERE campaign_id = ? AND scale_id IS NOT NULL GROUP BY scale_id",
         )
         .bind(campaign.to_string())
         .fetch_all(&self.pool)
@@ -314,6 +330,10 @@ impl Database {
             stats: stats
                 .into_iter()
                 .map(|(id, n)| Ok((parse_id("character_stats.stat_id", &id)?, count(n))))
+                .collect::<DbResult<_>>()?,
+            ability_scales: ability_scales
+                .into_iter()
+                .map(|(id, n)| Ok((parse_id("ability_definitions.scale_id", &id)?, count(n))))
                 .collect::<DbResult<_>>()?,
         })
     }
@@ -395,8 +415,8 @@ impl Database {
         Ok(())
     }
 
-    /// Supprime une échelle et ses rangs. `Conflict` si une statistique s'y
-    /// lit encore.
+    /// Supprime une échelle et ses rangs. `Conflict` si une statistique ou
+    /// la maîtrise d'une compétence s'y lit encore.
     pub async fn delete_rank_scale(
         &self,
         campaign: CampaignId,
@@ -404,11 +424,13 @@ impl Database {
     ) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
         scale_of_campaign(&mut tx, campaign, scale).await?;
-        let used: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM stat_definitions WHERE scale_id = ? LIMIT 1")
-                .bind(scale.to_string())
-                .fetch_optional(&mut *tx)
-                .await?;
+        let used: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM stat_definitions WHERE scale_id = ?1 \
+             UNION ALL SELECT 1 FROM ability_definitions WHERE scale_id = ?1 LIMIT 1",
+        )
+        .bind(scale.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
         if used.is_some() {
             return Err(DbError::Conflict);
         }

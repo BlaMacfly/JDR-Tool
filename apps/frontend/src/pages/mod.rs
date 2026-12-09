@@ -1,3 +1,4 @@
+pub mod abilities;
 pub mod backups;
 pub mod campaign;
 pub mod characters;

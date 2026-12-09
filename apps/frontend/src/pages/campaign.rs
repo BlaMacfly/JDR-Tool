@@ -12,6 +12,7 @@ use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, ImagePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
+use crate::pages::abilities::AbilitiesPanel;
 use crate::pages::characters::CharactersPanel;
 use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
@@ -26,17 +27,19 @@ enum Tab {
     Players,
     Characters,
     Stats,
+    Abilities,
     Sessions,
     Dice,
     History,
 }
 
 impl Tab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
         Self::Stats,
+        Self::Abilities,
         Self::Sessions,
         Self::Dice,
         Self::History,
@@ -48,6 +51,7 @@ impl Tab {
             Self::Players => "joueurs",
             Self::Characters => "personnages",
             Self::Stats => "statistiques",
+            Self::Abilities => "competences",
             Self::Sessions => "seances",
             Self::Dice => "des",
             Self::History => "historique",
@@ -60,6 +64,7 @@ impl Tab {
             Self::Players => "Joueurs",
             Self::Characters => "Personnages",
             Self::Stats => "Statistiques",
+            Self::Abilities => "Compétences",
             Self::Sessions => "Séances",
             Self::Dice => "Dés",
             Self::History => "Historique",
@@ -345,6 +350,13 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             <StatsPanel
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Stats)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Abilities>
+            <AbilitiesPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Abilities)
             />
         </div>
 

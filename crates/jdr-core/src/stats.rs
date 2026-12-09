@@ -96,6 +96,20 @@ impl StatSheet {
         self.stats.iter().find(|stat| stat.id == id)
     }
 
+    /// Le rang tel qu'on l'affiche, s'il appartient à l'échelle.
+    pub fn badge(&self, scale: RankScaleId, rank: RankId) -> Option<RankBadge> {
+        let scale = self.scale(scale)?;
+        let (position, rank) = scale.rank(rank)?;
+        Some(RankBadge {
+            name: rank.name.clone(),
+            description: rank.description.clone(),
+            color: rank.color.clone(),
+            icon: rank.icon.clone(),
+            position: position as u32 + 1,
+            out_of: scale.ranks.len() as u32,
+        })
+    }
+
     /// Vérifie qu'une saisie des statistiques d'un personnage ne désigne que
     /// des statistiques de la campagne, et des rangs de leur échelle. Les
     /// erreurs portent sur `stats.<n>.rank`.
@@ -139,18 +153,7 @@ impl StatSheet {
                 let rank = by_stat
                     .get(&stat.id)
                     .and_then(|value| value.rank)
-                    .and_then(|rank| {
-                        let scale = self.scale(stat.scale)?;
-                        let (position, rank) = scale.rank(rank)?;
-                        Some(RankBadge {
-                            name: rank.name.clone(),
-                            description: rank.description.clone(),
-                            color: rank.color.clone(),
-                            icon: rank.icon.clone(),
-                            position: position as u32 + 1,
-                            out_of: scale.ranks.len() as u32,
-                        })
-                    });
+                    .and_then(|rank| self.badge(stat.scale, rank));
                 StatLine {
                     name: stat.name.clone(),
                     description: stat.description.clone(),
@@ -398,7 +401,7 @@ pub fn normalize_character_stats(
     Ok(kept)
 }
 
-fn check_value(errors: &mut Collector, field: &str, value: Option<i32>) {
+pub(crate) fn check_value(errors: &mut Collector, field: &str, value: Option<i32>) {
     if value.is_some_and(|value| value.unsigned_abs() > INTERNAL_VALUE_MAX.unsigned_abs()) {
         errors.push(
             field,

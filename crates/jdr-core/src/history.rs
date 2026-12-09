@@ -60,6 +60,9 @@ actions! {
     RankScaleUpdated => "rank_scale_updated", "échelle de rangs modifiée";
     RankScaleDeleted => "rank_scale_deleted", "échelle de rangs supprimée";
     StatsChanged => "stats_changed", "statistiques de la campagne modifiées";
+    AbilityCreated => "ability_created", "compétence ou capacité créée";
+    AbilityUpdated => "ability_updated", "compétence ou capacité modifiée";
+    AbilityDeleted => "ability_deleted", "compétence ou capacité supprimée";
     AccessCodeRenewed => "access_code_renewed", "code d'accès renouvelé";
     IllustrationChanged => "illustration_changed", "illustration changée";
     IllustrationRemoved => "illustration_removed", "illustration retirée";
@@ -78,6 +81,7 @@ actions! {
     CharacterCreated => "character_created", "personnage créé";
     CharacterUpdated => "character_updated", "fiche modifiée";
     CharacterStatsChanged => "character_stats_changed", "statistiques modifiées";
+    CharacterAbilitiesChanged => "character_abilities_changed", "compétences et capacités modifiées";
     CharacterAssigned => "character_assigned", "confié à";
     CharacterUnassigned => "character_unassigned", "redevenu libre";
     CharacterClaimed => "character_claimed", "choisi par";

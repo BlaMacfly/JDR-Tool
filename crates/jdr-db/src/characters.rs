@@ -5,6 +5,7 @@ use jdr_core::{
 };
 use sqlx::SqliteConnection;
 
+use crate::abilities::carry_abilities_over;
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::stats::carry_stats_over;
@@ -419,6 +420,7 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         carry_stats_over(&mut tx, id, from, to).await?;
+        carry_abilities_over(&mut tx, id, from, to).await?;
         tx.commit().await?;
         self.character(to, id).await
     }
