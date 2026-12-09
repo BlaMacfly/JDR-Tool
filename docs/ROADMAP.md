@@ -47,6 +47,7 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 |---|---|
 | Créer, modifier, archiver, supprimer une campagne | tests automatisés (API et base) ; parcours complet rejoué à la main dans le navigateur et dans la fenêtre de l'application Windows |
 | Les données survivent à la fermeture | test automatisé : arrêt du serveur, redémarrage sur le même dossier |
+| Premier lancement sur une base neuve, y compris deux lancements au même instant | tests automatisés : 300 bases neuves ouvertes à la suite, puis ouvertures simultanées d'une même base neuve |
 | Refus des saisies invalides, message par champ | tests automatisés ; constaté dans l'interface |
 | Code d'accès : génération, unicité, saisie tolérante (casse, tirets, espaces) | tests automatisés ; constaté dans l'interface |
 | Un joueur ne voit que le résumé public d'une campagne | test automatisé : la description du MJ n'apparaît pas dans la réponse |
@@ -59,7 +60,7 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 | Serveur autonome `jdr-server` | chaque version, sous Windows et Linux : interface et API servies, données retrouvées après redémarrage |
 | Fichiers publiés identiques aux fichiers essayés | chaque version passe par un brouillon : sommes de contrôle et signatures revérifiées sur les fichiers déposés avant de les rendre publics |
 
-39 tests automatisés (`cargo test`).
+44 tests automatisés (`cargo test`).
 
 ### Limites connues de la version 0.1.0
 

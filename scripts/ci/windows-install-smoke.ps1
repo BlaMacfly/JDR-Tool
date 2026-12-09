@@ -257,7 +257,13 @@ try {
     }
 
     Write-Step 'Parcours dans la fenêtre'
-    & node (Join-Path $PSScriptRoot 'windows-window.mjs') $debugPort $OutDir $campaign
+    # Seul le code de retour de node fait foi : avec une sortie d'erreur
+    # redirigée, Windows PowerShell prendrait pour un échec la moindre ligne
+    # que node y écrit.
+    & {
+        $ErrorActionPreference = 'Continue'
+        & node (Join-Path $PSScriptRoot 'windows-window.mjs') $debugPort $OutDir $campaign
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "Le parcours dans la fenêtre a échoué (code $LASTEXITCODE)."
     }

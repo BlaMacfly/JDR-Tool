@@ -17,6 +17,23 @@ que des types de `jdr-core`. Ajouter PostgreSQL ne touchera donc que cette crate
 - `foreign_keys = ON` : l'intégrité référentielle est appliquée par la base.
 - `busy_timeout = 5 s` : une écriture concurrente attend au lieu d'échouer.
 
+### Ouverture
+
+À chaque démarrage, **une connexion seule** crée le fichier s'il manque, le
+passe en mode WAL et applique les migrations ; les connexions de travail (huit
+au plus) ne s'ouvrent qu'ensuite.
+
+Ce n'est pas une précaution de principe. Passer une base neuve en mode WAL
+demande un verrou exclusif que SQLite n'attend pas, `busy_timeout` ou non : deux
+connexions ouvertes au même instant sur une base neuve se gênent, et l'une
+échoue avec « database is locked ». C'est ce qui a fait échouer une fois, pendant
+les essais de la version 0.1.0, le tout premier lancement du serveur. Une fois le
+mode WAL inscrit dans le fichier, les connexions peuvent s'ouvrir ensemble.
+
+Les migrations sont appliquées dans une transaction qui prend le verrou
+d'écriture d'emblée : si deux programmes ouvrent la même base neuve au même
+instant, le second attend, puis trouve le schéma déjà en place.
+
 ## Conventions du schéma
 
 Elles n'emploient que du SQL commun à SQLite et PostgreSQL, pour que les mêmes
@@ -38,7 +55,9 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 ## Migrations
 
 - Fichiers numérotés dans `crates/jdr-db/migrations/`, appliqués
-  automatiquement et dans l'ordre à l'ouverture de la base (`sqlx::migrate!`).
+  automatiquement et dans l'ordre à l'ouverture de la base (`sqlx::migrate!`),
+  tous dans une même transaction : une mise à jour qui échoue laisse la base
+  dans l'état où elle était.
 - **Une migration appliquée n'est jamais modifiée** : SQLx en vérifie
   l'empreinte et refuse de démarrer si elle a changé. Toute évolution passe par
   un nouveau fichier.

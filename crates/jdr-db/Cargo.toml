@@ -11,10 +11,10 @@ publish.workspace = true
 jdr-core = { workspace = true, features = ["generate"] }
 chrono = { workspace = true, features = ["clock"] }
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 rand = "0.10"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 
 [dev-dependencies]
-tokio.workspace = true
 tempfile = "3"

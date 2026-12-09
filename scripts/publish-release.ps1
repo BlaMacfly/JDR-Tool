@@ -123,13 +123,27 @@ function Write-Step {
     Write-Host "== $Message" -ForegroundColor Cyan
 }
 
+# Lance un programme externe tel quel ; seul son code de retour dit s'il a
+# réussi. Dès que la sortie d'erreur du script est redirigée (« 2>&1 »),
+# Windows PowerShell change en erreur chaque ligne qu'un programme y écrit — la
+# progression de cargo, par exemple — et, sans cette précaution, arrêterait le
+# script en plein travail.
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)][string]$Program,
+        [string[]]$Arguments = @()
+    )
+    $ErrorActionPreference = 'Continue'
+    & $Program @Arguments
+}
+
 # Lance un programme externe et s'arrête s'il échoue.
 function Invoke-Tool {
     param(
         [Parameter(Mandatory)][string]$Program,
         [string[]]$Arguments = @()
     )
-    & $Program @Arguments
+    Invoke-Native $Program $Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "« $Program $($Arguments -join ' ') » a échoué (code $LASTEXITCODE)."
     }
@@ -141,7 +155,7 @@ function Get-ToolOutput {
         [Parameter(Mandatory)][string]$Program,
         [string[]]$Arguments = @()
     )
-    $output = & $Program @Arguments
+    $output = Invoke-Native $Program $Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "« $Program $($Arguments -join ' ') » a échoué (code $LASTEXITCODE)."
     }
@@ -498,7 +512,7 @@ try {
             }
             $verificationUrl = "https://github.com/$Repository/actions/runs/$verification"
             Write-Host "Exécution $verification : $verificationUrl"
-            & gh run watch "$verification" --repo $Repository --interval 30 --exit-status
+            Invoke-Native gh @('run', 'watch', "$verification", '--repo', $Repository, '--interval', '30', '--exit-status')
             if ($LASTEXITCODE -ne 0) {
                 throw "La vérification des fichiers déposés a échoué ($verificationUrl). Rien n'a été publié."
             }
@@ -598,7 +612,7 @@ try {
     $sevenZip = Find-SevenZip
     if ($sevenZip) {
         $setupContent = Join-Path $workDir 'contenu-installeur'
-        & $sevenZip x $setup "-o$setupContent" -y | Out-Null
+        Invoke-Native $sevenZip @('x', $setup, "-o$setupContent", '-y') | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "L'installeur n'a pas pu être extrait par 7-Zip (code $LASTEXITCODE)."
         }
