@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
+license.workspace = true
 publish.workspace = true
 
 # Bibliothèque : point d'entrée commun au bureau et à Android (qui charge une

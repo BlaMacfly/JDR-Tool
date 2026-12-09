@@ -10,6 +10,7 @@
 [![Dernière version](https://img.shields.io/github/v/release/BlaMacfly/JDR-Tool?label=version&color=c8943a)](https://github.com/BlaMacfly/JDR-Tool/releases/latest)
 ![Plateformes](https://img.shields.io/badge/plateformes-Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20Web-8f84ff)
 ![Rust](https://img.shields.io/badge/Rust-2024-e0b35a?logo=rust)
+[![Licence MIT](https://img.shields.io/badge/licence-MIT-6aa36f)](LICENSE)
 
 </div>
 
@@ -178,9 +179,14 @@ Rust · [Leptos](https://leptos.dev) · [Axum](https://github.com/tokio-rs/axum)
 [Tokio](https://tokio.rs) · [SQLx](https://github.com/launchbadge/sqlx) · SQLite ·
 [Tauri](https://tauri.app) · [Trunk](https://trunkrs.dev)
 
-## Auteur
+## Auteur et licence
 
 Développé par **BlaMacfly**.
+
+JDR Tool est distribué sous [licence MIT](LICENSE) : vous pouvez l'utiliser, le
+modifier et le redistribuer librement, à condition de conserver la mention de
+copyright et le texte de la licence. Elle vaut pour toutes les versions publiées,
+y compris la 0.1.0, parue avant l'ajout du fichier `LICENSE`.
 
 La police des titres, [Cinzel](https://github.com/NDISCOVER/Cinzel), est
 distribuée sous licence SIL Open Font License 1.1.
