@@ -12,9 +12,10 @@ conditions réelles**, pas seulement compilée.
 
 JDR Tool est au début de son développement. La phase 1 a posé les
 fondations : architecture, base de données, serveur, interface, application
-native, chaîne de publication. La phase 2, presque terminée, permet de **gérer
-des campagnes et leurs joueurs** : invitation par code, accord du MJ, séances,
-personnages et portraits, historique, sauvegardes, export et import. Le reste
+native, chaîne de publication. La phase 2, terminée, permet de **gérer des
+campagnes et leurs joueurs** : invitation par code, accord du MJ, séances,
+personnages et portraits, historique, sauvegardes, export et import, partage
+sur le réseau local. Le reste
 du cahier des charges — fiches de personnage complètes, cartes, factions,
 magie, règles, jeu en temps réel — est à venir, dans l'ordre des phases
 ci-dessous.
@@ -97,7 +98,7 @@ pas été, est dans [releases/v0.1.0.md](releases/v0.1.0.md) (version préparée
 vérifiée, mais retirée de la publication : la première version publiée sera
 l'application complète).
 
-## Phase 2 — Campagnes et utilisateurs 🚧
+## Phase 2 — Campagnes et utilisateurs ✅
 
 - ✅ Identités : compte MJ (connexion locale ou par mot de passe), identités de
   joueurs, jetons de session
