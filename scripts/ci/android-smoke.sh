@@ -2,13 +2,16 @@
 # Essai de l'application Android sur un émulateur déjà démarré.
 #
 # Vérifie que l'application s'installe et démarre, que son serveur embarqué
-# répond et enregistre dans sa base, puis capture ce que l'écran affiche.
+# répond et enregistre dans sa base, puis utilise l'application comme le
+# ferait une personne — au doigt et au clavier à l'écran — en capturant ce
+# que l'écran affiche à chaque étape.
 #
 # Usage : android-smoke.sh <fichier.apk> <dossier de sortie>
 set -uo pipefail
 
 apk="$1"
 out="$2"
+here="$(cd "$(dirname "$0")" && pwd)"
 package="io.github.blamacfly.jdrtool"
 api="http://127.0.0.1:17878/api"
 
@@ -28,11 +31,18 @@ finish() {
 trap finish EXIT
 set -e
 
+# Nombre de campagnes enregistrées, lu dans l'API.
+campaign_count() {
+    curl -fsS "$api/campaigns" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))'
+}
+
 echo "== Installation"
 adb install -r "$apk"
 
 echo "== Démarrage"
 adb logcat -c || true
+# Le clavier à l'écran doit apparaître même si l'émulateur a un clavier physique.
+adb shell settings put secure show_ime_with_hard_keyboard 1 || true
 adb shell am start -W -n "$package/.MainActivity"
 adb forward tcp:17878 tcp:17878
 
@@ -51,7 +61,7 @@ if [ "$ready" != 1 ]; then
     exit 1
 fi
 
-echo "== Création d'une campagne, puis relecture"
+echo "== Création d'une campagne par l'API, puis relecture"
 curl -fsS -X POST -H 'Content-Type: application/json' \
     -d '{"name":"Campagne créée sous Android"}' "$api/campaigns"
 echo
@@ -61,12 +71,40 @@ echo "== Capture de l'écran d'accueil"
 sleep 15
 adb exec-out screencap -p > "$out/android-accueil.png"
 
-echo "== Navigation au clavier vers l'espace MJ"
-adb shell input keyevent KEYCODE_TAB
-adb shell input keyevent KEYCODE_TAB
-adb shell input keyevent KEYCODE_ENTER
+echo "== Au doigt : ouverture de l'espace du maître du jeu"
+python3 "$here/android-tap.py" text "Maître du jeu"
 sleep 5
 adb exec-out screencap -p > "$out/android-campagnes.png"
+
+echo "== Au doigt et au clavier à l'écran : création d'une campagne"
+before="$(campaign_count)"
+python3 "$here/android-tap.py" text "Nouvelle campagne"
+sleep 3
+# Le premier champ de saisie du formulaire est le nom de la campagne.
+python3 "$here/android-tap.py" class android.widget.EditText
+sleep 5
+adb shell input text 'Campagne%ssaisie%sau%sclavier'
+sleep 3
+adb exec-out screencap -p > "$out/android-saisie.png"
+
+# La touche Entrée valide le formulaire.
+adb shell input keyevent KEYCODE_ENTER
+created=0
+for _ in $(seq 1 20); do
+    if [ "$(campaign_count)" = "$((before + 1))" ]; then
+        created=1
+        break
+    fi
+    sleep 1
+done
+echo "Campagnes enregistrées :"
+curl -fsS "$api/campaigns" | python3 -c 'import json, sys; [print("  -", c["name"]) for c in json.load(sys.stdin)]'
+if [ "$created" != 1 ]; then
+    echo "Le formulaire validé au clavier n'a pas créé de campagne." >&2
+    exit 1
+fi
+sleep 5
+adb exec-out screencap -p > "$out/android-campagne.png"
 
 echo "== L'application tourne-t-elle toujours ?"
 adb shell pidof "$package"

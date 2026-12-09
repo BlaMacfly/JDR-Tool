@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Couleur de fond de la fenêtre Android : la même que le fond de l'interface
+    (variable CSS « night-900 »). Elle apparaît à l'ouverture, avant que la
+    page soit chargée, et derrière les barres du système.
+    Installé dans le projet Android par scripts/ci/android-prepare.sh.
+-->
+<resources>
+    <color name="jdr_window_background">#0A0D18</color>
+</resources>
