@@ -95,11 +95,13 @@ pas été, est dans [releases/v0.1.0.md](releases/v0.1.0.md) (version préparée
 vérifiée, mais retirée de la publication : la première version publiée sera
 l'application complète).
 
-## Phase 2 — Campagnes et utilisateurs ⬜
+## Phase 2 — Campagnes et utilisateurs 🚧
 
-- ⬜ Identités : compte MJ, identités de joueurs, jetons de session
-- ⬜ Séparation MJ/joueur appliquée par le serveur, avec tests de permissions
-- ⬜ Ouverture du serveur au réseau une fois l'authentification en place
+- ✅ Identités : compte MJ (connexion locale ou par mot de passe), identités de
+  joueurs, jetons de session
+- ✅ Séparation MJ/joueur appliquée par le serveur, avec tests de permissions
+- 🚧 Ouverture du serveur au réseau une fois l'authentification en place :
+  faite pour `jdr-server` ; reste l'ouverture depuis l'application de bureau
 - ⬜ Rejoindre une campagne par code : demande, approbation ou refus par le MJ
 - ⬜ Gestion des joueurs : inviter, expulser, permissions
 - ⬜ Séances de jeu : créer, ouvrir, fermer, mettre en pause

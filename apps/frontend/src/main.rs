@@ -7,6 +7,7 @@
 
 mod api;
 mod app;
+mod auth;
 mod components;
 mod js;
 mod pages;

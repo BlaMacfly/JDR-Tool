@@ -31,9 +31,12 @@ finish() {
 trap finish EXIT
 set -e
 
+# Cookies de la session du MJ ouverte par ce script (voir plus bas).
+jar="$(mktemp)"
+
 # Nombre de campagnes enregistrées, lu dans l'API.
 campaign_count() {
-    curl -fsS "$api/campaigns" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))'
+    curl -fsS -b "$jar" "$api/campaigns" | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))'
 }
 
 echo "== Installation"
@@ -61,11 +64,15 @@ if [ "$ready" != 1 ]; then
     exit 1
 fi
 
-echo "== Création d'une campagne par l'API, puis relecture"
-curl -fsS -X POST -H 'Content-Type: application/json' \
+echo "== Connexion locale du MJ, création d'une campagne par l'API, puis relecture"
+# Le transfert de port d'adb fait arriver les requêtes sur l'adresse locale du
+# téléphone : c'est bien la connexion locale du MJ qui s'applique.
+curl -fsS -c "$jar" -X POST -H 'Content-Type: application/json' -d '{}' \
+    "$api/auth/gm/local" > /dev/null
+curl -fsS -b "$jar" -X POST -H 'Content-Type: application/json' \
     -d '{"name":"Campagne créée sous Android"}' "$api/campaigns"
 echo
-curl -fsS "$api/campaigns" | grep -q 'Campagne créée sous Android'
+curl -fsS -b "$jar" "$api/campaigns" | grep -q 'Campagne créée sous Android'
 
 echo "== Capture de l'écran d'accueil"
 sleep 15
@@ -98,7 +105,7 @@ for _ in $(seq 1 20); do
     sleep 1
 done
 echo "Campagnes enregistrées :"
-curl -fsS "$api/campaigns" | python3 -c 'import json, sys; [print("  -", c["name"]) for c in json.load(sys.stdin)]'
+curl -fsS -b "$jar" "$api/campaigns" | python3 -c 'import json, sys; [print("  -", c["name"]) for c in json.load(sys.stdin)]'
 if [ "$created" != 1 ]; then
     echo "Le formulaire validé au clavier n'a pas créé de campagne." >&2
     exit 1

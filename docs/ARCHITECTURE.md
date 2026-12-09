@@ -93,9 +93,9 @@ de protocole casse la compilation de l'interface au lieu de casser à l'exécuti
 Dans les trois cas le MJ garde ses données : il n'y a aucun service central, et
 la base est un simple fichier SQLite (PostgreSQL en option pour un serveur).
 
-Tant que l'authentification n'existe pas (phase 2), le serveur **refuse**
-d'écouter ailleurs que sur la machine locale, sauf option explicite
-`--unsafe-allow-remote`.
+Le serveur écoute par défaut sur la machine locale. Ouvert au réseau
+(`--bind 0.0.0.0:7878`), il exige une identité pour toute route qui n'est pas
+publique : voir [Sécurité](#sécurité).
 
 ### Dossier de données
 
@@ -115,30 +115,38 @@ Exemple : le MJ crée une campagne.
 
 1. `apps/frontend` — le formulaire construit un `CampaignDraft`, le valide avec
    `jdr-core`, puis envoie `POST /api/campaigns`.
-2. `jdr-server::guard` — vérifie que la requête vient bien de la machine locale
-   (en-têtes `Host` et `Origin`).
-3. `jdr-server::api` — désérialise le corps (JSON obligatoire), **revalide** avec
+2. `jdr-server::guard` — vérifie la provenance de la requête : en écoute locale,
+   qu'elle vient bien de la machine (en-têtes `Host` et `Origin`) ; ouvert au
+   réseau, qu'une requête émise par une page vient d'une page de ce serveur.
+3. `jdr-server::auth` — l'extracteur `Gm` lit le cookie de session du MJ et
+   refuse la requête (401) sans session valide ; `owned_campaign` vérifie que la
+   campagne visée est bien la sienne (sinon 404, sans révéler qu'elle existe).
+4. `jdr-server::api` — désérialise le corps (JSON obligatoire), **revalide** avec
    `jdr-core`, appelle la persistance.
-4. `jdr-db` — génère l'identifiant et le code d'accès, insère la ligne, relit et
-   renvoie une `Campaign`.
-5. Le serveur répond `201` avec la campagne ; en cas de refus, toujours le même
+5. `jdr-db` — génère l'identifiant et le code d'accès, insère la campagne et
+   l'appartenance du MJ dans une même transaction, relit et renvoie une `Campaign`.
+6. Le serveur répond `201` avec la campagne ; en cas de refus, toujours le même
    format d'erreur (`jdr_shared::ApiError`), avec le détail par champ.
 
 ## Sécurité
 
 | Menace | Réponse actuelle |
 |---|---|
-| Accès au serveur depuis le réseau sans authentification | écoute locale uniquement par défaut ; refus explicite sinon |
+| Accès aux données du MJ par quelqu'un d'autre | chaque route du MJ exige une session de MJ (cookie `jdr_mj`) ; chaque campagne est vérifiée comme étant la sienne |
+| Joueur se faisant passer pour le MJ | cookies distincts par rôle ; un jeton de joueur présenté comme jeton de MJ est refusé (tests de permissions) |
+| Vol de jeton | jeton aléatoire de 256 bits dans un cookie `HttpOnly` et `SameSite=Strict` ; seule son empreinte SHA-256 est en base |
+| Connexion sans mot de passe détournée | réservée aux requêtes directes depuis la machine du serveur (adresse de l'appelant, en-tête `Host`, absence d'en-têtes de relais) ; désactivable |
+| Devinette du mot de passe du MJ | Argon2id ; 5 échecs par quart d'heure et par adresse, puis refus |
 | Page web malveillante visant le serveur local (« DNS rebinding ») | contrôle de l'en-tête `Host` : seuls `127.0.0.1`, `localhost`, `::1` |
-| Page web malveillante envoyant des requêtes à `127.0.0.1` | contrôle de l'en-tête `Origin` ; écritures acceptées en JSON uniquement (donc soumises au contrôle préalable du navigateur) |
+| Page web malveillante envoyant des requêtes au serveur | contrôle de l'en-tête `Origin` (page locale en écoute locale, même origine sinon) ; écritures acceptées en JSON uniquement (donc soumises au contrôle préalable du navigateur) ; cookies `SameSite=Strict` |
+| Écoute des échanges sur le réseau | **non couvert par le serveur lui-même** (HTTP) : relais HTTPS recommandé hors réseau local ; chiffrement intégré prévu avec le relais (phase 7) |
 | Données invalides ou malformées | validation serveur systématique, erreurs typées |
 | Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`) : un champ ajouté à la campagne n'est pas exposé par accident |
 | Injection SQL | requêtes paramétrées exclusivement |
 | Détails internes dans les erreurs | les erreurs de base sont journalisées, jamais renvoyées au client |
 
-À partir de la phase 2 s'ajoutent l'identité des joueurs, les jetons de session
-et la séparation MJ/joueur ; les routes réservées au MJ sont déjà regroupées
-dans `api::gm_routes` pour que la garde s'y branche en un seul point.
+Le détail des identités et de la connexion est dans
+[TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#7-identités-et-connexion).
 
 ## Structure de l'interface
 
@@ -151,9 +159,10 @@ apps/frontend/
     ├── main.rs           montage de l'application
     ├── app.rs            routes, en-tête, pied de page (état du serveur)
     ├── api.rs            client HTTP typé
+    ├── auth.rs           identité courante, connexion du MJ (`RequireGm`)
     ├── components.rs     champs de formulaire, pastilles, encarts
     ├── js.rs             les rares appels directs au navigateur
-    └── pages/            accueil, espace MJ, fiche campagne, espace joueur
+    └── pages/            accueil, espace MJ, réglages du MJ, fiche campagne, espace joueur
 ```
 
 Deux espaces distincts — MJ (`/mj…`) et Joueur (`/joueur…`) — partagent les

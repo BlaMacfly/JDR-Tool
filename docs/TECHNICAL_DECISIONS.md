@@ -12,7 +12,7 @@ Sommaire :
 4. [Persistance : SQLx, SQLite d'abord, PostgreSQL ensuite](#4-persistance--sqlx-sqlite-dabord-postgresql-ensuite)
 5. [Identifiants UUID v7, dates en texte](#5-identifiants-uuid-v7-dates-en-texte)
 6. [Validation partagée entre interface et serveur](#6-validation-partagée-entre-interface-et-serveur)
-7. [Phase 1 sans authentification : serveur strictement local](#7-phase-1-sans-authentification--serveur-strictement-local)
+7. [Identités et connexion](#7-identités-et-connexion)
 8. [Interface embarquée dans le binaire du serveur](#8-interface-embarquée-dans-le-binaire-du-serveur)
 9. [Signature numérique des versions publiées](#9-signature-numérique-des-versions-publiées)
 10. [Décisions ouvertes](#10-décisions-ouvertes)
@@ -150,29 +150,61 @@ WebAssembly. La génération d'identifiants, qui demande une source d'aléa, est
 ainsi isolée derrière la fonctionnalité Cargo `generate`, activée côté serveur
 seulement.
 
-## 7. Phase 1 sans authentification : serveur strictement local
+## 7. Identités et connexion
 
-**Contexte.** Les identités et permissions arrivent en phase 2. D'ici là,
-quiconque atteint le serveur a les droits du MJ.
+**Contexte.** Le serveur appartient au MJ. Ses joueurs le rejoignent depuis un
+navigateur, un téléphone ou l'application de bureau, sans qu'on puisse leur
+demander de créer un compte en ligne : il n'y a aucun service central.
 
 **Décision.**
 
-- Le serveur refuse d'écouter ailleurs que sur la machine locale, sauf option
-  explicite `--unsafe-allow-remote`, qui affiche un avertissement.
-- En écoute locale, il n'accepte que les requêtes dont l'en-tête `Host` désigne
-  la machine locale et dont l'en-tête `Origin`, s'il est présent, est lui aussi
-  local.
-- Les écritures exigent un corps JSON (`Content-Type: application/json`).
+- **Le MJ** a un compte sur son serveur, créé au premier démarrage. Sur la
+  machine qui exécute le serveur, il est connecté d'office (connexion
+  « locale ») : c'est le cas normal de l'application de bureau. Depuis un autre
+  appareil, il se connecte avec un mot de passe qu'il définit dans ses réglages
+  ou par `jdr-server set-gm-password`.
+- **Un joueur** est une identité créée la première fois qu'il rejoint une
+  campagne : un nom affiché et un jeton conservé par son navigateur. Ni e-mail,
+  ni mot de passe.
+- **Jetons de session** : 256 bits aléatoires, dans des cookies `HttpOnly`,
+  `SameSite=Strict`, un par rôle (`jdr_mj`, `jdr_joueur`). La base n'en garde
+  que l'empreinte SHA-256. L'expiration est repoussée à chaque utilisation
+  (30 jours d'inactivité pour le MJ, 400 pour un joueur).
+- **Contrôle des droits côté serveur, route par route** : une route du MJ
+  demande l'extracteur `Gm`, une route de joueur l'extracteur `Player` ; l'un ne
+  lit jamais le cookie de l'autre. Une campagne qui n'est pas celle du MJ
+  connecté est signalée comme introuvable.
+- **Connexion locale** acceptée seulement si l'appelant est la machine
+  elle-même (adresse de bouclage), que la requête vise un nom local et qu'elle
+  ne porte aucun en-tête de relais (`Forwarded`, `X-Forwarded-For`…). Elle est
+  désactivable (`--local-gm-login false`), et désactivée par défaut quand le
+  serveur est ouvert au réseau.
+- **Mot de passe du MJ** : Argon2id ; changer ou supprimer le mot de passe exige
+  l'actuel et déconnecte les autres appareils ; 5 échecs de connexion par quart
+  d'heure et par adresse, puis refus.
+- **Garde-fous réseau** conservés : en écoute locale, `Host` et `Origin` doivent
+  désigner la machine ; ouvert au réseau, une requête émise par une page doit
+  venir d'une page de ce même serveur (`Origin` identique à `Host`). Toute
+  écriture exige un corps JSON.
 
-**Pourquoi.** Un serveur local sans authentification reste exposé aux pages
-web que le MJ visite : un site malveillant peut tenter d'atteindre `127.0.0.1`
-depuis le navigateur. Le contrôle de `Host` bloque l'attaque par réaffectation
-DNS (« DNS rebinding ») ; celui d'`Origin` et l'exigence de JSON bloquent les
-requêtes émises directement par une page étrangère. Ces trois garde-fous sont
-couverts par des tests.
+**Pourquoi.** Des cookies plutôt qu'un jeton lu par JavaScript : le jeton est
+hors de portée d'un script injecté, et les images protégées (portraits,
+cartes) se chargent par une simple balise `<img>`. Deux cookies plutôt qu'un :
+le MJ peut vérifier ce que voit un joueur dans le même navigateur, sans que
+les deux rôles se mélangent. Un relais inverse installé sur la même machine
+ferait paraître locales toutes les requêtes d'Internet : d'où le refus des
+requêtes relayées et la désactivation par défaut hors écoute locale.
 
-**Ce qui reste à faire.** Authentification et jetons (phase 2), chiffrement du
-transport pour l'hébergement distant (phase 7).
+**Limites, à connaître.**
+
+- Le serveur parle HTTP. Sur un réseau local de confiance, c'est acceptable ;
+  par Internet, il faut un relais HTTPS devant lui. Le chiffrement intégré
+  arrive avec le relais de connexion (phase 7).
+- L'identité d'un joueur tient dans son navigateur : s'il efface ses données,
+  il la perd. Le MJ pourra lui remettre un code de reconnexion (en cours de
+  réalisation, phase 2).
+- Derrière un relais inverse, toutes les requêtes semblent venir de la même
+  adresse : la limite de tentatives devient globale.
 
 ## 8. Interface embarquée dans le binaire du serveur
 

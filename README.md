@@ -102,12 +102,21 @@ puis ouvrez <http://127.0.0.1:7878> dans un navigateur.
 
 | Option | Variable | Rôle |
 |---|---|---|
-| `--bind <adresse:port>` | `JDR_BIND` | adresse d'écoute (défaut `127.0.0.1:7878`) |
+| `--bind <adresse:port>` | `JDR_BIND` | adresse d'écoute (défaut `127.0.0.1:7878` : cette machine seulement ; `0.0.0.0:7878` : tout le réseau) |
 | `--data-dir <dossier>` | `JDR_DATA_DIR` | dossier de données |
+| `--local-gm-login <true\|false>` | `JDR_LOCAL_GM_LOGIN` | connexion du MJ sans mot de passe depuis la machine du serveur (par défaut : seulement si l'écoute est locale) |
 
-Tant que les comptes et permissions ne sont pas en place, le serveur n'écoute
-que sur la machine locale : le jeu à plusieurs arrive avec les prochaines
-versions.
+Sur la machine qui l'exécute, l'espace du maître du jeu s'ouvre sans mot de
+passe. Pour l'administrer depuis un autre appareil, définissez un mot de passe
+dans les réglages de l'espace MJ, ou en ligne de commande :
+
+```
+jdr-server set-gm-password
+```
+
+Les échanges ne sont pas chiffrés : sur Internet, placez le serveur derrière un
+relais HTTPS (nginx, Caddy…) en transmettant l'en-tête `Host` d'origine, et
+laissez `--local-gm-login` désactivé.
 
 ## Compiler depuis les sources
 

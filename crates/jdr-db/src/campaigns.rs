@@ -1,17 +1,30 @@
 //! Accès aux campagnes.
 
-use chrono::{DateTime, SecondsFormat, Utc};
-use jdr_core::{AccessCode, Campaign, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate};
+use jdr_core::{
+    AccessCode, Campaign, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate, UserId,
+};
 use rand::RngExt;
 
+use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::{Database, DbError, DbResult};
 
 /// Nombre de tirages tentés avant d'abandonner la génération d'un code unique.
 /// Avec 31^8 codes possibles, une seule collision est déjà hautement improbable.
 const ACCESS_CODE_ATTEMPTS: usize = 8;
 
+/// Colonnes lues pour construire une [`Campaign`], préfixées par `c.`.
+///
+/// Macro plutôt que constante : `concat!` produit ainsi des requêtes entièrement
+/// statiques, que sqlx accepte sans audit d'injection.
+macro_rules! campaign_columns {
+    () => {
+        "c.id, c.name, c.description, c.universe, c.access_code, c.status, \
+         c.created_at, c.updated_at"
+    };
+}
+
 #[derive(sqlx::FromRow)]
-struct CampaignRow {
+pub(crate) struct CampaignRow {
     id: String,
     name: String,
     description: String,
@@ -27,10 +40,7 @@ impl TryFrom<CampaignRow> for Campaign {
 
     fn try_from(row: CampaignRow) -> Result<Self, Self::Error> {
         Ok(Campaign {
-            id: row
-                .id
-                .parse()
-                .map_err(|e| corrupt("campaigns.id", format!("{e} ({})", row.id)))?,
+            id: parse_id("campaigns.id", &row.id)?,
             name: row.name,
             description: row.description,
             universe: row.universe,
@@ -44,45 +54,29 @@ impl TryFrom<CampaignRow> for Campaign {
     }
 }
 
-fn corrupt(context: &'static str, detail: String) -> DbError {
-    DbError::Corrupt { context, detail }
-}
-
-fn parse_timestamp(context: &'static str, value: &str) -> DbResult<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|date| date.with_timezone(&Utc))
-        .map_err(|e| corrupt(context, format!("{e} ({value})")))
-}
-
-/// Format de stockage des dates : RFC 3339, UTC, précision fixe à la
-/// milliseconde, ce qui rend l'ordre lexicographique égal à l'ordre chronologique.
-fn format_timestamp(date: DateTime<Utc>) -> String {
-    date.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-fn is_access_code_conflict(error: &sqlx::Error) -> bool {
+pub(crate) fn is_unique_violation_on(error: &sqlx::Error, column: &str) -> bool {
     match error {
-        sqlx::Error::Database(db) => {
-            db.is_unique_violation() && db.message().contains("access_code")
-        }
+        sqlx::Error::Database(db) => db.is_unique_violation() && db.message().contains(column),
         _ => false,
     }
 }
 
+pub(crate) fn random_access_code() -> AccessCode {
+    let mut rng = rand::rng();
+    AccessCode::generate_with(|n| rng.random_range(0..n))
+}
+
 impl Database {
     /// Crée une campagne à partir d'un brouillon **déjà validé**
-    /// (voir [`CampaignDraft::normalized`]).
-    pub async fn create_campaign(&self, draft: &CampaignDraft) -> DbResult<Campaign> {
+    /// (voir [`CampaignDraft::normalized`]) ; `gm` en devient le maître du jeu.
+    pub async fn create_campaign(&self, draft: &CampaignDraft, gm: UserId) -> DbResult<Campaign> {
         let id = CampaignId::new();
-        let now = format_timestamp(Utc::now());
+        let now = now();
         let status = CampaignStatus::default();
+        let mut tx = self.pool.begin().await?;
 
+        let mut inserted = false;
         for _ in 0..ACCESS_CODE_ATTEMPTS {
-            let code = {
-                let mut rng = rand::rng();
-                AccessCode::generate_with(|n| rng.random_range(0..n))
-            };
-
             let result = sqlx::query(
                 "INSERT INTO campaigns \
                  (id, name, description, universe, access_code, status, created_at, updated_at) \
@@ -92,41 +86,93 @@ impl Database {
             .bind(&draft.name)
             .bind(&draft.description)
             .bind(&draft.universe)
-            .bind(code.as_str())
+            .bind(random_access_code().as_str())
             .bind(status.as_str())
             .bind(&now)
             .bind(&now)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await;
 
             match result {
-                Ok(_) => return self.campaign(id).await,
-                Err(error) if is_access_code_conflict(&error) => continue,
+                Ok(_) => {
+                    inserted = true;
+                    break;
+                }
+                Err(error) if is_unique_violation_on(&error, "access_code") => continue,
                 Err(error) => return Err(error.into()),
             }
         }
+        if !inserted {
+            return Err(DbError::AccessCodeExhausted);
+        }
 
-        Err(DbError::AccessCodeExhausted)
+        sqlx::query(
+            "INSERT INTO campaign_members \
+             (campaign_id, user_id, role, status, requested_at, decided_at) \
+             VALUES (?, ?, 'gm', 'approved', ?, ?)",
+        )
+        .bind(id.to_string())
+        .bind(gm.to_string())
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        self.campaign(id).await
     }
 
-    /// Toutes les campagnes, la plus récemment modifiée en premier.
+    /// Toutes les campagnes du serveur, la plus récemment modifiée en premier.
     pub async fn campaigns(&self) -> DbResult<Vec<Campaign>> {
-        let rows: Vec<CampaignRow> = sqlx::query_as(
-            "SELECT id, name, description, universe, access_code, status, created_at, updated_at \
-             FROM campaigns ORDER BY updated_at DESC, id DESC",
-        )
+        let rows: Vec<CampaignRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            campaign_columns!(),
+            " FROM campaigns c ORDER BY c.updated_at DESC, c.id DESC"
+        ))
         .fetch_all(&self.pool)
         .await?;
 
         rows.into_iter().map(Campaign::try_from).collect()
     }
 
+    /// Les campagnes dont `gm` est le maître du jeu, la plus récemment modifiée
+    /// en premier.
+    pub async fn campaigns_of_gm(&self, gm: UserId) -> DbResult<Vec<Campaign>> {
+        let rows: Vec<CampaignRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            campaign_columns!(),
+            " FROM campaigns c \
+             JOIN campaign_members m ON m.campaign_id = c.id \
+             WHERE m.user_id = ? AND m.role = 'gm' \
+             ORDER BY c.updated_at DESC, c.id DESC"
+        ))
+        .bind(gm.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter().map(Campaign::try_from).collect()
+    }
+
+    /// Vrai si `user` est le maître du jeu de la campagne.
+    pub async fn is_campaign_gm(&self, campaign: CampaignId, user: UserId) -> DbResult<bool> {
+        let found: Option<i64> = sqlx::query_scalar(
+            "SELECT 1 FROM campaign_members \
+             WHERE campaign_id = ? AND user_id = ? AND role = 'gm'",
+        )
+        .bind(campaign.to_string())
+        .bind(user.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(found.is_some())
+    }
+
     /// Une campagne par son identifiant.
     pub async fn campaign(&self, id: CampaignId) -> DbResult<Campaign> {
-        let row: Option<CampaignRow> = sqlx::query_as(
-            "SELECT id, name, description, universe, access_code, status, created_at, updated_at \
-             FROM campaigns WHERE id = ?",
-        )
+        let row: Option<CampaignRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            campaign_columns!(),
+            " FROM campaigns c WHERE c.id = ?"
+        ))
         .bind(id.to_string())
         .fetch_optional(&self.pool)
         .await?;
@@ -136,10 +182,11 @@ impl Database {
 
     /// Une campagne par son code d'accès.
     pub async fn campaign_by_access_code(&self, code: &AccessCode) -> DbResult<Campaign> {
-        let row: Option<CampaignRow> = sqlx::query_as(
-            "SELECT id, name, description, universe, access_code, status, created_at, updated_at \
-             FROM campaigns WHERE access_code = ?",
-        )
+        let row: Option<CampaignRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            campaign_columns!(),
+            " FROM campaigns c WHERE c.access_code = ?"
+        ))
         .bind(code.as_str())
         .fetch_optional(&self.pool)
         .await?;
@@ -162,7 +209,7 @@ impl Database {
         .bind(&update.description)
         .bind(&update.universe)
         .bind(update.status.as_str())
-        .bind(format_timestamp(Utc::now()))
+        .bind(now())
         .bind(id.to_string())
         .execute(&self.pool)
         .await?;

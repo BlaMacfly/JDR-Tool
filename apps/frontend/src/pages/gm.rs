@@ -8,14 +8,29 @@ use leptos_router::components::A;
 use leptos_router::hooks::use_navigate;
 
 use crate::api::{self, ClientError, Load};
+use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
 
 #[component]
 pub fn GmSpace() -> impl IntoView {
+    view! {
+        <RequireGm>
+            <CampaignList />
+        </RequireGm>
+    }
+}
+
+#[component]
+fn CampaignList() -> impl IntoView {
+    let auth = use_auth();
     let campaigns = RwSignal::new(Load::<Vec<Campaign>>::Loading);
     spawn_local(async move {
-        campaigns.set(api::get(routes::CAMPAIGNS).await.into());
+        let result = api::get(routes::CAMPAIGNS).await;
+        if let Err(error) = &result {
+            auth.handle(error);
+        }
+        campaigns.set(result.into());
     });
 
     let creating = RwSignal::new(false);
@@ -27,11 +42,14 @@ pub fn GmSpace() -> impl IntoView {
                     <p class="kicker">"Espace maître du jeu"</p>
                     <h1>"Vos campagnes"</h1>
                 </div>
-                <Show when=move || !creating.get()>
-                    <button class="button button-primary" on:click=move |_| creating.set(true)>
-                        "Nouvelle campagne"
-                    </button>
-                </Show>
+                <div class="form-actions">
+                    <A href="/mj/reglages" attr:class="button">"Réglages"</A>
+                    <Show when=move || !creating.get()>
+                        <button class="button button-primary" on:click=move |_| creating.set(true)>
+                            "Nouvelle campagne"
+                        </button>
+                    </Show>
+                </div>
             </header>
 
             <Show when=move || creating.get()>

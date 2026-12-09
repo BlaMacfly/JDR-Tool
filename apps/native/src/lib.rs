@@ -79,7 +79,7 @@ async fn start_local_server(data_dir: PathBuf) -> Result<RunningServer, String> 
     let config = |port| ServerConfig {
         bind: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
         data_dir: data_dir.clone(),
-        allow_remote: false,
+        local_gm_login: true,
     };
 
     match jdr_server::start(config(PREFERRED_PORT)).await {

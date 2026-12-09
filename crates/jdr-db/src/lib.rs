@@ -8,6 +8,10 @@
 //! en charge est prévue avec le mode serveur distant (voir `docs/DATABASE.md`).
 
 mod campaigns;
+mod convert;
+mod users;
+
+pub use users::DEFAULT_GM_NAME;
 
 use std::path::Path;
 use std::str::FromStr;

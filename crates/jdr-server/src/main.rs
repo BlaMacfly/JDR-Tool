@@ -1,30 +1,68 @@
 //! Binaire `jdr-server` : lance le serveur JDR Tool en ligne de commande.
 
+use std::io::{BufRead, IsTerminal};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use jdr_server::ServerConfig;
 
 /// Serveur JDR Tool : API et interface web.
 #[derive(Debug, Parser)]
 #[command(version, about)]
-struct Args {
-    /// Adresse d'écoute.
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    /// Adresse d'écoute. `127.0.0.1:7878` (par défaut) n'accepte que cette
+    /// machine ; `0.0.0.0:7878` ouvre le serveur au réseau.
     #[arg(long, env = "JDR_BIND", default_value = "127.0.0.1:7878")]
     bind: SocketAddr,
 
-    /// Dossier de données (base SQLite). Par défaut : dossier de données de
-    /// l'utilisateur, partagé avec l'application de bureau.
-    #[arg(long, env = "JDR_DATA_DIR")]
+    /// Dossier de données (base SQLite, fichiers importés). Par défaut : dossier
+    /// de données de l'utilisateur, partagé avec l'application de bureau.
+    #[arg(long, env = "JDR_DATA_DIR", global = true)]
     data_dir: Option<PathBuf>,
 
-    /// Autorise l'écoute sur une adresse non locale alors que l'authentification
-    /// n'existe pas encore : toute personne atteignant le serveur aura les
-    /// droits du MJ. À réserver à un réseau de confiance.
-    #[arg(long)]
-    unsafe_allow_remote: bool,
+    /// Connexion du MJ sans mot de passe depuis cette machine. Par défaut :
+    /// activée si le serveur n'écoute que localement. À laisser désactivée
+    /// derrière un relais inverse (nginx, Caddy…) installé sur la même machine.
+    #[arg(long, env = "JDR_LOCAL_GM_LOGIN")]
+    local_gm_login: Option<bool>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Définit le mot de passe du MJ, nécessaire pour administrer depuis un
+    /// autre appareil. Il est demandé au clavier, ou lu sur l'entrée standard
+    /// quand elle n'est pas un terminal.
+    SetGmPassword,
+    /// Supprime le mot de passe du MJ : il ne pourra plus se connecter que
+    /// depuis la machine qui exécute le serveur.
+    ClearGmPassword,
+}
+
+/// Lit le nouveau mot de passe : deux fois au clavier, sans écho, ou une ligne
+/// de l'entrée standard (scripts, conteneurs).
+fn read_new_password() -> Result<String, String> {
+    if std::io::stdin().is_terminal() {
+        let first = rpassword::prompt_password("Nouveau mot de passe du MJ : ")
+            .map_err(|error| format!("lecture impossible : {error}"))?;
+        let second = rpassword::prompt_password("Confirmez-le : ")
+            .map_err(|error| format!("lecture impossible : {error}"))?;
+        if first != second {
+            return Err("les deux saisies diffèrent.".into());
+        }
+        Ok(first)
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .map_err(|error| format!("lecture impossible : {error}"))?;
+        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+    }
 }
 
 #[tokio::main]
@@ -36,18 +74,58 @@ async fn main() -> ExitCode {
         )
         .init();
 
-    let args = Args::parse();
+    let cli = Cli::parse();
 
-    let Some(data_dir) = args.data_dir.or_else(jdr_server::default_data_dir) else {
+    let Some(data_dir) = cli.data_dir.or_else(jdr_server::default_data_dir) else {
         eprintln!("Impossible de déterminer le dossier de données : précisez --data-dir.");
         return ExitCode::FAILURE;
     };
     tracing::info!("dossier de données : {}", data_dir.display());
 
+    match cli.command {
+        Some(Command::SetGmPassword) => {
+            let password = match read_new_password() {
+                Ok(password) => password,
+                Err(error) => {
+                    eprintln!("Mot de passe non modifié : {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            return match jdr_server::admin::set_gm_password(&data_dir, Some(&password)).await {
+                Ok(()) => {
+                    println!(
+                        "Mot de passe du MJ enregistré. Les sessions du MJ ouvertes sur \
+                         d'autres appareils sont fermées."
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Mot de passe non modifié : {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        Some(Command::ClearGmPassword) => {
+            return match jdr_server::admin::set_gm_password(&data_dir, None).await {
+                Ok(()) => {
+                    println!("Mot de passe du MJ supprimé.");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("Échec : {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        None => {}
+    }
+
     let server = match jdr_server::start(ServerConfig {
-        bind: args.bind,
+        bind: cli.bind,
         data_dir,
-        allow_remote: args.unsafe_allow_remote,
+        local_gm_login: cli
+            .local_gm_login
+            .unwrap_or_else(|| cli.bind.ip().is_loopback()),
     })
     .await
     {

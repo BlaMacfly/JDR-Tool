@@ -1,8 +1,8 @@
 //! Client de l'API du serveur.
 
-use gloo_net::http::{Request, Response};
+use gloo_net::http::{Request, RequestBuilder, Response};
 use jdr_core::FieldError;
-use jdr_shared::ApiError;
+use jdr_shared::{ApiError, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -10,16 +10,24 @@ use serde::de::DeserializeOwned;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientError {
     pub message: String,
+    /// Catégorie d'erreur renvoyée par le serveur, s'il a répondu.
+    pub code: Option<ErrorCode>,
     /// Erreurs par champ renvoyées par la validation du serveur.
     pub fields: Vec<FieldError>,
 }
 
 impl ClientError {
-    fn message(message: impl Into<String>) -> Self {
+    pub fn message(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: None,
             fields: vec![],
         }
+    }
+
+    /// Vrai si le serveur a refusé faute de session (déconnexion, session expirée).
+    pub fn is_unauthorized(&self) -> bool {
+        self.code == Some(ErrorCode::Unauthorized)
     }
 
     fn unreachable(error: gloo_net::Error) -> Self {
@@ -57,6 +65,7 @@ async fn check(response: Response) -> Result<Response, ClientError> {
     match response.json::<ApiError>().await {
         Ok(error) => Err(ClientError {
             message: error.message,
+            code: Some(error.code),
             fields: error.fields,
         }),
         Err(_) => Err(ClientError::message(format!(
@@ -74,10 +83,7 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, ClientErro
     response.json().await.map_err(ClientError::unreadable)
 }
 
-fn with_body<B: Serialize>(
-    builder: gloo_net::http::RequestBuilder,
-    body: &B,
-) -> Result<Request, ClientError> {
+fn with_body<B: Serialize>(builder: RequestBuilder, body: &B) -> Result<Request, ClientError> {
     builder.json(body).map_err(|error| {
         ClientError::message(format!("Requête impossible à construire ({error})."))
     })
@@ -109,4 +115,21 @@ pub async fn delete(path: &str) -> Result<(), ClientError> {
         ClientError::message(format!("Requête impossible à construire ({error})."))
     })?;
     send(request).await.map(|_| ())
+}
+
+/// Envoie un corps JSON sans attendre de contenu en retour (réponse 204).
+pub async fn send_json<B: Serialize>(builder: RequestBuilder, body: &B) -> Result<(), ClientError> {
+    send(with_body(builder, body)?).await.map(|_| ())
+}
+
+pub async fn post_unit<B: Serialize>(path: &str, body: &B) -> Result<(), ClientError> {
+    send_json(Request::post(path), body).await
+}
+
+pub async fn put_unit<B: Serialize>(path: &str, body: &B) -> Result<(), ClientError> {
+    send_json(Request::put(path), body).await
+}
+
+pub async fn delete_with<B: Serialize>(path: &str, body: &B) -> Result<(), ClientError> {
+    send_json(Request::delete(path), body).await
 }

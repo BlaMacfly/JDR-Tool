@@ -7,13 +7,17 @@ use leptos_router::components::{A, Route, Router, Routes};
 use leptos_router::path;
 
 use crate::api::{self, Load};
+use crate::auth::Auth;
 use crate::pages::campaign::CampaignPage;
 use crate::pages::gm::GmSpace;
 use crate::pages::home::Home;
 use crate::pages::player::PlayerSpace;
+use crate::pages::settings::GmSettingsPage;
 
 #[component]
 pub fn App() -> impl IntoView {
+    Auth::provide();
+
     view! {
         <Router>
             <div class="app">
@@ -22,6 +26,7 @@ pub fn App() -> impl IntoView {
                     <Routes fallback=|| view! { <NotFound /> }>
                         <Route path=path!("/") view=Home />
                         <Route path=path!("/mj") view=GmSpace />
+                        <Route path=path!("/mj/reglages") view=GmSettingsPage />
                         <Route path=path!("/mj/campagnes/:id") view=CampaignPage />
                         <Route path=path!("/joueur") view=PlayerSpace />
                     </Routes>

@@ -58,11 +58,14 @@ if [ "$ready" != 1 ]; then
     exit 1
 fi
 
-echo "== Création d'une campagne, puis relecture"
-curl -fsS -X POST -H 'Content-Type: application/json' \
+echo "== Connexion locale du MJ, création d'une campagne, puis relecture"
+jar="$(mktemp)"
+curl -fsS -c "$jar" -X POST -H 'Content-Type: application/json' -d '{}' \
+    "$api/auth/gm/local" > /dev/null
+curl -fsS -b "$jar" -X POST -H 'Content-Type: application/json' \
     -d '{"name":"Campagne créée sous Linux"}' "$api/campaigns"
 echo
-curl -fsS "$api/campaigns" | grep -q 'Campagne créée sous Linux'
+curl -fsS -b "$jar" "$api/campaigns" | grep -q 'Campagne créée sous Linux'
 
 echo "== Capture de l'écran d'accueil"
 sleep 12

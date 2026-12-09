@@ -1,7 +1,14 @@
 //! Tests de persistance des campagnes, sur de vraies bases SQLite.
 
-use jdr_core::{AccessCode, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate};
+use jdr_core::{AccessCode, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate, UserId};
 use jdr_db::{Database, DbError};
+
+/// Base en mémoire et compte du MJ.
+async fn setup() -> (Database, UserId) {
+    let db = Database::in_memory().await.unwrap();
+    let gm = db.ensure_gm_account().await.unwrap().id;
+    (db, gm)
+}
 
 fn draft(name: &str) -> CampaignDraft {
     CampaignDraft {
@@ -13,10 +20,10 @@ fn draft(name: &str) -> CampaignDraft {
 
 #[tokio::test]
 async fn creates_and_reads_back_a_campaign() {
-    let db = Database::in_memory().await.unwrap();
+    let (db, gm) = setup().await;
 
     let created = db
-        .create_campaign(&draft("Les Terres d'Émeraude"))
+        .create_campaign(&draft("Les Terres d'Émeraude"), gm)
         .await
         .unwrap();
     assert_eq!(created.name, "Les Terres d'Émeraude");
@@ -36,10 +43,10 @@ async fn creates_and_reads_back_a_campaign() {
 
 #[tokio::test]
 async fn lists_most_recently_updated_first() {
-    let db = Database::in_memory().await.unwrap();
-    let first = db.create_campaign(&draft("Première")).await.unwrap();
+    let (db, gm) = setup().await;
+    let first = db.create_campaign(&draft("Première"), gm).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let second = db.create_campaign(&draft("Seconde")).await.unwrap();
+    let second = db.create_campaign(&draft("Seconde"), gm).await.unwrap();
 
     let names: Vec<_> = db
         .campaigns()
@@ -76,8 +83,8 @@ async fn lists_most_recently_updated_first() {
 
 #[tokio::test]
 async fn update_changes_fields_but_keeps_identity_and_code() {
-    let db = Database::in_memory().await.unwrap();
-    let created = db.create_campaign(&draft("Avant")).await.unwrap();
+    let (db, gm) = setup().await;
+    let created = db.create_campaign(&draft("Avant"), gm).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 
     let updated = db
@@ -105,9 +112,9 @@ async fn update_changes_fields_but_keeps_identity_and_code() {
 
 #[tokio::test]
 async fn delete_removes_only_the_target() {
-    let db = Database::in_memory().await.unwrap();
-    let kept = db.create_campaign(&draft("À garder")).await.unwrap();
-    let removed = db.create_campaign(&draft("À supprimer")).await.unwrap();
+    let (db, gm) = setup().await;
+    let kept = db.create_campaign(&draft("À garder"), gm).await.unwrap();
+    let removed = db.create_campaign(&draft("À supprimer"), gm).await.unwrap();
 
     db.delete_campaign(removed.id).await.unwrap();
 
@@ -120,7 +127,7 @@ async fn delete_removes_only_the_target() {
 
 #[tokio::test]
 async fn missing_campaigns_are_reported_as_not_found() {
-    let db = Database::in_memory().await.unwrap();
+    let (db, _gm) = setup().await;
     let unknown = CampaignId::new();
     let update = CampaignUpdate {
         name: "x".into(),
@@ -147,11 +154,11 @@ async fn missing_campaigns_are_reported_as_not_found() {
 
 #[tokio::test]
 async fn access_codes_are_unique_across_campaigns() {
-    let db = Database::in_memory().await.unwrap();
+    let (db, gm) = setup().await;
     let mut codes = std::collections::HashSet::new();
     for i in 0..50 {
         let campaign = db
-            .create_campaign(&draft(&format!("Campagne {i}")))
+            .create_campaign(&draft(&format!("Campagne {i}")), gm)
             .await
             .unwrap();
         assert!(codes.insert(campaign.access_code), "code d'accès en double");
@@ -165,7 +172,8 @@ async fn data_survives_closing_and_reopening_the_file() {
 
     let created = {
         let db = Database::open(&path).await.unwrap();
-        let created = db.create_campaign(&draft("Persistante")).await.unwrap();
+        let gm = db.ensure_gm_account().await.unwrap().id;
+        let created = db.create_campaign(&draft("Persistante"), gm).await.unwrap();
         db.close().await;
         created
     };
@@ -174,4 +182,16 @@ async fn data_survives_closing_and_reopening_the_file() {
     let db = Database::open(&path).await.unwrap();
     assert_eq!(db.campaigns().await.unwrap(), vec![created]);
     db.close().await;
+}
+
+#[tokio::test]
+async fn campaigns_belong_to_their_game_master() {
+    let (db, gm) = setup().await;
+    let player = db.create_player("Aria").await.unwrap();
+    let campaign = db.create_campaign(&draft("À moi"), gm).await.unwrap();
+
+    assert!(db.is_campaign_gm(campaign.id, gm).await.unwrap());
+    assert!(!db.is_campaign_gm(campaign.id, player.id).await.unwrap());
+    assert_eq!(db.campaigns_of_gm(gm).await.unwrap(), vec![campaign]);
+    assert!(db.campaigns_of_gm(player.id).await.unwrap().is_empty());
 }

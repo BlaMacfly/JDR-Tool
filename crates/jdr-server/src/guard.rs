@@ -20,7 +20,9 @@ pub enum HostPolicy {
     /// vers 127.0.0.1 (« DNS rebinding », bloqué par l'en-tête `Host`), soit en
     /// envoyant directement des requêtes à 127.0.0.1 (bloqué par `Origin`).
     LoopbackOnly,
-    /// Serveur exposé volontairement sur le réseau.
+    /// Serveur exposé sur le réseau : tout nom d'hôte est accepté, mais une
+    /// requête émise par une page web doit venir d'une page de ce même serveur
+    /// (même origine).
     Any,
 }
 
@@ -29,11 +31,31 @@ pub async fn check_origin(
     request: Request,
     next: Next,
 ) -> Response {
-    if policy == HostPolicy::LoopbackOnly && !is_local_request(request.headers()) {
-        return AppError::Forbidden("Ce serveur n'accepte que les connexions locales.")
-            .into_response();
+    let headers = request.headers();
+    match policy {
+        HostPolicy::LoopbackOnly if !is_local_request(headers) => {
+            AppError::Forbidden("Ce serveur n'accepte que les connexions locales.").into_response()
+        }
+        HostPolicy::Any if !is_same_origin(headers) => AppError::Forbidden(
+            "Requête refusée : elle provient d'une page web étrangère à ce serveur.",
+        )
+        .into_response(),
+        _ => next.run(request).await,
     }
-    next.run(request).await
+}
+
+/// Une requête portant un en-tête `Origin` doit venir d'une page servie par
+/// ce même serveur. Sans cet en-tête (client autre qu'un navigateur, simple
+/// navigation), il n'y a pas de page tierce en jeu.
+fn is_same_origin(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(ORIGIN) else {
+        return true;
+    };
+    let host = headers.get(HOST).and_then(|value| value.to_str().ok());
+    match (origin.to_str().ok().and_then(origin_authority), host) {
+        (Some(origin), Some(host)) => origin.eq_ignore_ascii_case(host),
+        _ => false,
+    }
 }
 
 fn is_local_request(headers: &HeaderMap) -> bool {
@@ -57,7 +79,7 @@ fn is_local_request(headers: &HeaderMap) -> bool {
 }
 
 /// Retire le port d'un en-tête `Host` (`127.0.0.1:7878`, `[::1]:7878`, `localhost`).
-fn host_without_port(host: &str) -> &str {
+pub(crate) fn host_without_port(host: &str) -> &str {
     if let Some(rest) = host.strip_prefix('[') {
         // Adresse IPv6 entre crochets.
         return rest.split_once(']').map_or(host, |(address, _)| address);
@@ -68,16 +90,21 @@ fn host_without_port(host: &str) -> &str {
 /// Nom d'hôte d'un en-tête `Origin` (`http://127.0.0.1:7878`). Les origines
 /// opaques (`null`) ou sans schéma HTTP n'en ont pas.
 fn origin_host(origin: &str) -> Option<&str> {
+    origin_authority(origin).map(host_without_port)
+}
+
+/// Nom d'hôte et port d'un en-tête `Origin` (`127.0.0.1:7878`).
+fn origin_authority(origin: &str) -> Option<&str> {
     let authority = origin
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://"))?;
-    if authority.contains(['/', '@', '?', '#']) {
+    if authority.is_empty() || authority.contains(['/', '@', '?', '#']) {
         return None;
     }
-    Some(host_without_port(authority))
+    Some(authority)
 }
 
-fn is_loopback_name(host: &str) -> bool {
+pub(crate) fn is_loopback_name(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
 }
 
@@ -114,5 +141,35 @@ mod tests {
         assert_eq!(origin_host("file://"), None);
         assert_eq!(origin_host("http://localhost@evil.example"), None);
         assert_eq!(origin_host("http://localhost/x"), None);
+    }
+
+    #[test]
+    fn same_origin_compares_host_and_port() {
+        let headers = |host: &str, origin: Option<&str>| {
+            let mut headers = HeaderMap::new();
+            headers.insert(HOST, host.parse().unwrap());
+            if let Some(origin) = origin {
+                headers.insert(ORIGIN, origin.parse().unwrap());
+            }
+            headers
+        };
+        assert!(is_same_origin(&headers("jdr.example.org", None)));
+        assert!(is_same_origin(&headers(
+            "jdr.example.org",
+            Some("https://jdr.example.org")
+        )));
+        assert!(is_same_origin(&headers(
+            "192.168.1.10:7878",
+            Some("http://192.168.1.10:7878")
+        )));
+        assert!(!is_same_origin(&headers(
+            "192.168.1.10:7878",
+            Some("http://192.168.1.10:8080")
+        )));
+        assert!(!is_same_origin(&headers(
+            "jdr.example.org",
+            Some("https://evil.example")
+        )));
+        assert!(!is_same_origin(&headers("jdr.example.org", Some("null"))));
     }
 }

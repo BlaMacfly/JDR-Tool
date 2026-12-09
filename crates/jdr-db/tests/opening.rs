@@ -63,7 +63,8 @@ async fn simultaneous_first_openings_all_succeed() {
         }
 
         for (index, db) in databases.iter().enumerate() {
-            db.create_campaign(&draft(&format!("Campagne {index}")))
+            let gm = db.ensure_gm_account().await.unwrap().id;
+            db.create_campaign(&draft(&format!("Campagne {index}")), gm)
                 .await
                 .unwrap();
         }
@@ -85,11 +86,12 @@ async fn concurrent_requests_share_an_existing_database() {
 
     for round in 0..20 {
         let db = Arc::new(Database::open(&path).await.unwrap());
+        let gm = db.ensure_gm_account().await.unwrap().id;
         let tasks: Vec<_> = (0..16)
             .map(|task| {
                 let db = Arc::clone(&db);
                 tokio::spawn(async move {
-                    db.create_campaign(&draft(&format!("Campagne {round}-{task}")))
+                    db.create_campaign(&draft(&format!("Campagne {round}-{task}")), gm)
                         .await
                         .unwrap();
                     db.campaigns().await.unwrap().len()

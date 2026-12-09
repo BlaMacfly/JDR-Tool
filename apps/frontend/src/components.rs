@@ -28,18 +28,22 @@ pub fn TextField(
     errors: RwSignal<Vec<FieldError>>,
     #[prop(optional)] placeholder: &'static str,
     #[prop(optional)] hint: &'static str,
+    /// Type du champ (`text` par défaut, `password`…).
+    #[prop(default = "text")]
+    input_type: &'static str,
+    #[prop(default = "off")] autocomplete: &'static str,
 ) -> impl IntoView {
     let error = error_for(errors, name);
     view! {
         <label class="field">
             <span class="field-label">{label}</span>
             <input
-                type="text"
+                type=input_type
                 class="input"
                 class:invalid=move || error().is_some()
                 name=name
                 placeholder=placeholder
-                autocomplete="off"
+                autocomplete=autocomplete
                 bind:value=value
             />
             {(!hint.is_empty()).then(|| view! { <span class="field-hint">{hint}</span> })}

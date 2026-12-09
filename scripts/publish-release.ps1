@@ -344,15 +344,19 @@ function Assert-ServerWorks {
         if ($wasm.RawContentLength -lt 100000) {
             throw "Le fichier WebAssembly servi est anormalement petit ($($wasm.RawContentLength) octets)."
         }
+        # Sur la machine du serveur, la session du MJ s'ouvre sans mot de passe.
+        $null = Invoke-WebRequest -Uri "$base/api/auth/gm/local" -Method Post -ContentType 'application/json' `
+            -Body '{}' -UseBasicParsing -SessionVariable 'gm'
         $body = [System.Text.Encoding]::UTF8.GetBytes((@{ name = $campaign } | ConvertTo-Json))
-        $null = Invoke-RestMethod -Uri "$base/api/campaigns" -Method Post -ContentType 'application/json' -Body $body
+        $null = Invoke-RestMethod -Uri "$base/api/campaigns" -Method Post -ContentType 'application/json' `
+            -Body $body -WebSession $gm
     } finally {
         Stop-Server $process
     }
 
     $process = Start-Server
     try {
-        $campaigns = Invoke-RestMethod -Uri "$base/api/campaigns"
+        $campaigns = Invoke-RestMethod -Uri "$base/api/campaigns" -WebSession $gm
         $names = @($campaigns | ForEach-Object { $_.name })
         if ($names -notcontains $campaign) {
             throw 'La campagne enregistrée a disparu après le redémarrage du serveur.'

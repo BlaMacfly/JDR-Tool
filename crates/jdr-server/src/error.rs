@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jdr_core::ValidationErrors;
+use jdr_core::{FieldError, ValidationErrors};
 use jdr_db::DbError;
 use jdr_shared::{ApiError, ErrorCode};
 
@@ -18,9 +18,18 @@ pub enum AppError {
     #[error("{0}")]
     NotFound(&'static str),
     #[error("{0}")]
+    Unauthorized(&'static str),
+    #[error("{0}")]
     Forbidden(&'static str),
+    #[error("{0}")]
+    Conflict(String),
+    #[error("{0}")]
+    TooManyRequests(String),
     #[error(transparent)]
     Database(DbError),
+    /// Échec inattendu côté serveur ; le détail ne va qu'aux journaux.
+    #[error("{0}")]
+    Internal(String),
 }
 
 impl AppError {
@@ -31,6 +40,22 @@ impl AppError {
             other => Self::Database(other),
         }
     }
+}
+
+impl From<DbError> for AppError {
+    fn from(error: DbError) -> Self {
+        Self::Database(error)
+    }
+}
+
+/// Erreur de validation portant sur un seul champ.
+pub fn field_error(field: &str, message: &str) -> AppError {
+    AppError::Validation(ValidationErrors {
+        fields: vec![FieldError {
+            field: field.to_owned(),
+            message: message.to_owned(),
+        }],
+    })
 }
 
 impl From<JsonRejection> for AppError {
@@ -66,29 +91,51 @@ impl IntoResponse for AppError {
                     fields: vec![],
                 },
             ),
-            Self::Forbidden(message) => (
-                StatusCode::FORBIDDEN,
-                ApiError {
-                    code: ErrorCode::Forbidden,
-                    message: message.into(),
-                    fields: vec![],
-                },
+            Self::Unauthorized(message) => simple(
+                StatusCode::UNAUTHORIZED,
+                ErrorCode::Unauthorized,
+                message.into(),
+            ),
+            Self::Forbidden(message) => {
+                simple(StatusCode::FORBIDDEN, ErrorCode::Forbidden, message.into())
+            }
+            Self::Conflict(message) => simple(StatusCode::CONFLICT, ErrorCode::Conflict, message),
+            Self::TooManyRequests(message) => simple(
+                StatusCode::TOO_MANY_REQUESTS,
+                ErrorCode::TooManyRequests,
+                message,
             ),
             Self::Database(error) => {
                 // Le détail reste dans les journaux : il n'a pas à être montré
                 // aux clients.
                 tracing::error!(%error, "erreur de base de données");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ApiError {
-                        code: ErrorCode::Internal,
-                        message: "Erreur interne du serveur. Consultez ses journaux.".into(),
-                        fields: vec![],
-                    },
-                )
+                internal()
+            }
+            Self::Internal(detail) => {
+                tracing::error!(%detail, "erreur interne");
+                internal()
             }
         };
 
         (status, Json(body)).into_response()
     }
+}
+
+fn simple(status: StatusCode, code: ErrorCode, message: String) -> (StatusCode, ApiError) {
+    (
+        status,
+        ApiError {
+            code,
+            message,
+            fields: vec![],
+        },
+    )
+}
+
+fn internal() -> (StatusCode, ApiError) {
+    simple(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::Internal,
+        "Erreur interne du serveur. Consultez ses journaux.".into(),
+    )
 }

@@ -8,11 +8,22 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
 use crate::api::{self, ClientError, Load};
+use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
 
 #[component]
 pub fn CampaignPage() -> impl IntoView {
+    view! {
+        <RequireGm>
+            <CampaignLoader />
+        </RequireGm>
+    }
+}
+
+#[component]
+fn CampaignLoader() -> impl IntoView {
+    let auth = use_auth();
     let params = use_params_map();
     let campaign = RwSignal::new(Load::<Campaign>::Loading);
 
@@ -21,7 +32,11 @@ pub fn CampaignPage() -> impl IntoView {
         let id = params.read().get("id").unwrap_or_default();
         campaign.set(Load::Loading);
         spawn_local(async move {
-            campaign.set(api::get(&routes::campaign(&id)).await.into());
+            let result = api::get(&routes::campaign(&id)).await;
+            if let Err(error) = &result {
+                auth.handle(error);
+            }
+            campaign.set(result.into());
         });
     });
 

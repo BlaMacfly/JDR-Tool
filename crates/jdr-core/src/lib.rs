@@ -8,9 +8,11 @@
 pub mod access_code;
 pub mod campaign;
 pub mod id;
+pub mod user;
 pub mod validation;
 
 pub use access_code::{AccessCode, AccessCodeError};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
-pub use id::CampaignId;
+pub use id::{AssetId, BackupId, CampaignId, CharacterId, GameSessionId, LogEntryId, UserId};
+pub use user::{Role, User};
 pub use validation::{FieldError, ValidationErrors};

@@ -66,7 +66,7 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 - Chaque migration est accompagnée d'un test qui ouvre une base, la ferme et la
   rouvre (`data_survives_closing_and_reopening_the_file`).
 
-## Schéma actuel (phase 1)
+## Schéma actuel
 
 ### `campaigns`
 
@@ -89,6 +89,50 @@ ambiguïté de lecture (ni `0`/`O`, ni `1`/`I`/`L`), soit environ 8,5 × 10¹¹
 combinaisons. L'unicité est garantie par la base ; en cas de collision le serveur
 retire un code.
 
+### `users`
+
+Personnes connues du serveur.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `display_name` | TEXT | non vide | nom affiché (60 caractères max., sans caractère de contrôle) |
+| `role` | TEXT | `gm` \| `player` | maître du jeu ou joueur |
+| `password_hash` | TEXT | facultatif | empreinte Argon2id (format PHC) ; seul le MJ en a une, s'il a défini un mot de passe |
+| `created_at` | TEXT | | date de création |
+
+Le compte du MJ est créé au premier démarrage du serveur ; les campagnes qui
+n'avaient pas de MJ (bases de la phase 1) lui sont alors rattachées.
+
+### `auth_sessions`
+
+Sessions de connexion. Le jeton remis au navigateur n'est **jamais** stocké.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `user_id` | TEXT | → `users`, cascade | titulaire |
+| `token_hash` | TEXT | unique | empreinte SHA-256 du jeton, en hexadécimal |
+| `lifetime_secs` | INTEGER | > 0 | durée de vie sans activité |
+| `created_at`, `last_seen_at` | TEXT | | ouverture, dernière utilisation (rafraîchie au plus toutes les 5 minutes) |
+| `expires_at` | TEXT | indexée | expiration, repoussée à chaque utilisation |
+
+### `campaign_members`
+
+Appartenance d'une personne à une campagne.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne |
+| `user_id` | TEXT | → `users`, cascade | personne |
+| `role` | TEXT | `gm` \| `player` | rôle dans cette campagne |
+| `status` | TEXT | `pending` \| `approved` \| `refused` \| `banned` | état de la demande |
+| `requested_at` | TEXT | | date de la demande |
+| `decided_at` | TEXT | facultatif | date de la décision du MJ |
+| `last_seen_at` | TEXT | facultatif | dernière visite du joueur |
+
+Clé primaire : (`campaign_id`, `user_id`).
+
 ## Modèle prévu
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
@@ -98,9 +142,6 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
 | Table | Contenu |
 |---|---|
-| `users` | identité d'une personne sur ce serveur : nom affiché, rôle global, empreinte du secret |
-| `auth_tokens` | jetons de session (empreinte uniquement, expiration, dernier usage) |
-| `campaign_members` | appartenance d'un utilisateur à une campagne, rôle (`gm`, `player`), état (`pending`, `approved`, `banned`) |
 | `game_sessions` | séances de jeu d'une campagne : ouverte/fermée/en pause, dates |
 | `change_log` | historique des modifications importantes : qui, quand, quoi (entité, action, avant/après en JSON) |
 | `assets` | fichiers importés (illustrations, portraits, cartes) : empreinte, type, taille, chemin |

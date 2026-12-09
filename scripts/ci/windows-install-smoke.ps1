@@ -115,11 +115,24 @@ function Invoke-AndWait {
 # Lit une réponse JSON du serveur embarqué. Windows PowerShell décode mal
 # l'UTF-8 quand la réponse n'annonce pas son encodage : on le fait soi-même.
 function Get-Json {
-    param([Parameter(Mandatory)][string]$Uri)
-    $response = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 5
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Microsoft.PowerShell.Commands.WebRequestSession]$Session
+    )
+    $options = @{ Uri = $Uri; UseBasicParsing = $true; TimeoutSec = 5 }
+    if ($Session) { $options.WebSession = $Session }
+    $response = Invoke-WebRequest @options
     $response.RawContentStream.Position = 0
     $text = [System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray())
     ConvertFrom-Json -InputObject $text
+}
+
+# Ouvre la session du MJ, comme le fait la fenêtre : sur la machine qui
+# exécute le serveur, la connexion locale ne demande pas de mot de passe.
+function Open-GmSession {
+    $null = Invoke-WebRequest -Uri "$api/auth/gm/local" -Method Post -ContentType 'application/json' `
+        -Body '{}' -UseBasicParsing -TimeoutSec 5 -SessionVariable 'gmSession'
+    $gmSession
 }
 
 # Demande à WebView2, par la stratégie de la machine, d'ouvrir son port de
@@ -387,7 +400,8 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "Le parcours dans la fenêtre a échoué (code $LASTEXITCODE)."
     }
-    $names = @(Get-Json -Uri "$api/campaigns" | ForEach-Object { $_.name })
+    $gm = Open-GmSession
+    $names = @(Get-Json -Uri "$api/campaigns" -Session $gm | ForEach-Object { $_.name })
     if ($names -notcontains $campaign) {
         throw "La campagne créée dans la fenêtre n'est pas enregistrée : $($names -join ', ')"
     }
@@ -397,7 +411,8 @@ try {
 
     Write-Step 'Second lancement'
     $app = Start-Application -Path $exe
-    $names = @(Get-Json -Uri "$api/campaigns" | ForEach-Object { $_.name })
+    # La session ouverte au premier lancement est toujours valable.
+    $names = @(Get-Json -Uri "$api/campaigns" -Session $gm | ForEach-Object { $_.name })
     if ($names -notcontains $campaign) {
         throw 'La campagne a disparu entre deux lancements.'
     }

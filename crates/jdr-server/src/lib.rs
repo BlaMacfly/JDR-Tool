@@ -8,9 +8,11 @@
 //!
 //! L'interface est donc toujours un client HTTP du serveur, quelle que soit la
 //! plateforme : il n'existe qu'un seul chemin d'accès aux données, et c'est le
-//! serveur qui valide tout.
+//! serveur qui valide tout — y compris qui a le droit de faire quoi.
 
+pub mod admin;
 mod api;
+pub mod auth;
 mod error;
 mod guard;
 mod web;
@@ -30,7 +32,7 @@ pub use error::AppError;
 pub use guard::HostPolicy;
 
 /// Nom du fichier SQLite dans le dossier de données.
-const DATABASE_FILE: &str = "jdr-tool.db";
+pub(crate) const DATABASE_FILE: &str = "jdr-tool.db";
 
 /// Délai laissé aux requêtes en cours pour se terminer à l'arrêt.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
@@ -39,6 +41,20 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub db: Database,
+    /// Autorise le MJ à se connecter sans mot de passe depuis la machine qui
+    /// exécute le serveur (voir [`ServerConfig::local_gm_login`]).
+    pub local_gm_login: bool,
+    pub(crate) limits: auth::Limits,
+}
+
+impl AppState {
+    pub fn new(db: Database, local_gm_login: bool) -> Self {
+        Self {
+            db,
+            local_gm_login,
+            limits: auth::Limits::default(),
+        }
+    }
 }
 
 /// Paramètres de démarrage du serveur.
@@ -46,22 +62,17 @@ pub struct AppState {
 pub struct ServerConfig {
     /// Adresse d'écoute. Le port `0` laisse le système en choisir un libre.
     pub bind: SocketAddr,
-    /// Dossier où sont stockées la base de données et, plus tard, les images.
+    /// Dossier où sont stockées la base de données et les fichiers importés.
     pub data_dir: PathBuf,
-    /// Autorise l'écoute sur une adresse non locale. Tant que l'authentification
-    /// n'existe pas (phase 2), toute personne atteignant le serveur dispose des
-    /// droits du MJ : ce réglage doit rester désactivé hors réseau de confiance.
-    pub allow_remote: bool,
+    /// Le MJ peut se connecter sans mot de passe depuis la machine qui exécute
+    /// le serveur. Vrai pour l'application de bureau ; à désactiver pour un
+    /// serveur placé derrière un relais inverse (nginx, Caddy…) installé sur la
+    /// même machine, où toutes les requêtes paraissent locales.
+    pub local_gm_login: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
-    #[error(
-        "écoute sur {0} refusée : l'authentification n'est pas encore en place, \
-         le serveur n'accepte par défaut que les adresses locales (127.0.0.1). \
-         Utilisez --unsafe-allow-remote sur un réseau de confiance uniquement."
-    )]
-    RemoteBindRefused(SocketAddr),
     #[error("impossible d'écouter sur {addr} : {source}")]
     Bind {
         addr: SocketAddr,
@@ -129,6 +140,9 @@ pub fn default_data_dir() -> Option<PathBuf> {
 }
 
 /// Construit le routeur complet : API, interface web et garde-fous.
+///
+/// Les gestionnaires lisent l'adresse de l'appelant : le routeur doit être
+/// servi avec `into_make_service_with_connect_info::<SocketAddr>()`.
 pub fn router(state: AppState, policy: HostPolicy) -> Router {
     Router::new()
         .nest("/api", api::router())
@@ -150,9 +164,6 @@ pub fn local_router(state: AppState) -> Router {
 /// de fond.
 pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
     let is_local = config.bind.ip().is_loopback();
-    if !is_local && !config.allow_remote {
-        return Err(StartError::RemoteBindRefused(config.bind));
-    }
 
     // On réserve le port avant de toucher aux données : si l'adresse est déjà
     // prise, rien n'a été créé ni ouvert.
@@ -168,17 +179,30 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         source,
     })?;
     let db = Database::open(&config.data_dir.join(DATABASE_FILE)).await?;
+    let gm = db.ensure_gm_account().await?;
+    let purged = db.purge_expired_sessions().await?;
+    if purged > 0 {
+        tracing::info!(purged, "sessions expirées supprimées");
+    }
 
     let policy = if is_local {
         HostPolicy::LoopbackOnly
     } else {
         tracing::warn!(
-            "écoute sur {addr} SANS authentification : toute personne atteignant ce \
-             serveur a les droits du MJ"
+            "écoute sur {addr}, accessible depuis le réseau. Les échanges ne sont pas \
+             chiffrés : pour un accès par Internet, placez le serveur derrière un relais \
+             HTTPS."
         );
+        if db.password_hash(gm.id).await?.is_none() {
+            tracing::warn!(
+                "le MJ n'a pas de mot de passe : il ne peut se connecter que depuis cette \
+                 machine. Pour administrer à distance : jdr-server set-gm-password"
+            );
+        }
         HostPolicy::Any
     };
-    let app = router(AppState { db: db.clone() }, policy);
+    let app = router(AppState::new(db.clone(), config.local_gm_login), policy)
+        .into_make_service_with_connect_info::<SocketAddr>();
 
     let (shutdown, shutdown_signal) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {

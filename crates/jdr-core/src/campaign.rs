@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::access_code::AccessCode;
 use crate::id::CampaignId;
-use crate::validation::{Collector, ValidationErrors};
+use crate::validation::{Collector, ValidationErrors, collapse_spaces};
 
 pub const NAME_MAX_CHARS: usize = 120;
 pub const UNIVERSE_MAX_CHARS: usize = 120;
@@ -129,11 +129,6 @@ impl CampaignUpdate {
             status: self.status,
         })
     }
-}
-
-/// Supprime les espaces en début et fin et réduit les suites d'espaces à un seul.
-fn collapse_spaces(input: &str) -> String {
-    input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

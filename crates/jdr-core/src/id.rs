@@ -57,6 +57,36 @@ typed_id!(
     CampaignId
 );
 
+typed_id!(
+    /// Identifiant d'une personne connue du serveur (MJ ou joueur).
+    UserId
+);
+
+typed_id!(
+    /// Identifiant d'une séance de jeu.
+    GameSessionId
+);
+
+typed_id!(
+    /// Identifiant d'un personnage.
+    CharacterId
+);
+
+typed_id!(
+    /// Identifiant d'un fichier importé (illustration, portrait…).
+    AssetId
+);
+
+typed_id!(
+    /// Identifiant d'une sauvegarde de campagne.
+    BackupId
+);
+
+typed_id!(
+    /// Identifiant d'une entrée de l'historique des modifications.
+    LogEntryId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

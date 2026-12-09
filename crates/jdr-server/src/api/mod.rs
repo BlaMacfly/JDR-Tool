@@ -1,0 +1,59 @@
+//! API HTTP (`/api/...`).
+//!
+//! Chaque route déclare qui peut l'appeler par les extracteurs qu'elle
+//! demande : [`Gm`](crate::auth::Gm) pour le maître du jeu,
+//! [`Player`](crate::auth::Player) pour un joueur, aucun pour les routes
+//! publiques (santé du serveur, recherche d'une campagne par son code,
+//! connexion). Les droits sont ainsi vérifiés par le serveur à chaque requête,
+//! quelle que soit l'interface qui l'émet.
+
+mod auth;
+mod campaigns;
+mod join;
+
+use axum::extract::FromRequest;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use jdr_shared::Health;
+use serde::Serialize;
+
+use crate::AppState;
+use crate::error::AppError;
+
+/// Extracteur JSON dont les refus suivent le format d'erreur de l'API.
+///
+/// Il exige l'en-tête `Content-Type: application/json` : c'est ce qui empêche
+/// une page d'un autre site d'écrire sur le serveur au moyen d'un simple
+/// formulaire.
+#[derive(FromRequest)]
+#[from_request(via(Json), rejection(AppError))]
+pub(crate) struct ApiJson<T>(pub T);
+
+impl<T: Serialize> IntoResponse for ApiJson<T> {
+    fn into_response(self) -> Response {
+        Json(self.0).into_response()
+    }
+}
+
+pub(crate) type ApiResult<T> = Result<T, AppError>;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/health", get(health))
+        .merge(auth::routes())
+        .merge(campaigns::routes())
+        .merge(join::routes())
+        .fallback(unknown_route)
+}
+
+async fn unknown_route() -> AppError {
+    AppError::NotFound("Cette route de l'API n'existe pas.")
+}
+
+async fn health() -> ApiJson<Health> {
+    ApiJson(Health {
+        name: "JDR Tool".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+    })
+}

@@ -71,6 +71,13 @@ impl Collector {
         }
     }
 
+    /// Refuse les caractères de contrôle (sauts de ligne compris).
+    pub(crate) fn no_control(&mut self, field: &str, value: &str) {
+        if value.chars().any(char::is_control) {
+            self.push(field, "Ce texte contient des caractères non autorisés.");
+        }
+    }
+
     pub(crate) fn finish(self) -> Result<(), ValidationErrors> {
         if self.fields.is_empty() {
             Ok(())
@@ -80,4 +87,9 @@ impl Collector {
             })
         }
     }
+}
+
+/// Supprime les espaces en début et fin et réduit les suites d'espaces à un seul.
+pub(crate) fn collapse_spaces(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
 }

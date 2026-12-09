@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 
-use jdr_server::{ServerConfig, StartError};
+use jdr_server::ServerConfig;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -15,19 +15,27 @@ async fn http(addr: SocketAddr, request: &str) -> String {
     response
 }
 
-#[tokio::test]
-async fn refuses_remote_bind_without_explicit_opt_in() {
-    let dir = tempfile::tempdir().unwrap();
-    let result = jdr_server::start(ServerConfig {
-        bind: "0.0.0.0:0".parse().unwrap(),
-        data_dir: dir.path().to_path_buf(),
-        allow_remote: false,
-    })
-    .await;
+/// Requête POST JSON, avec un éventuel cookie.
+async fn post(addr: SocketAddr, host: &str, path: &str, body: &str, cookie: &str) -> String {
+    http(
+        addr,
+        &format!(
+            "POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n\
+             Cookie: {cookie}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+    .await
+}
 
-    assert!(matches!(result, Err(StartError::RemoteBindRefused(_))));
-    // Refusé avant toute création de fichier.
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+/// Valeur `nom=valeur` du cookie de session posé par la réponse.
+fn session_cookie(response: &str) -> String {
+    response
+        .lines()
+        .find_map(|line| line.strip_prefix("set-cookie: "))
+        .and_then(|value| value.split(';').next())
+        .unwrap_or_else(|| panic!("aucun cookie posé : {response}"))
+        .to_owned()
 }
 
 #[tokio::test]
@@ -36,36 +44,122 @@ async fn serves_over_tcp_and_persists_across_restarts() {
     let config = ServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: dir.path().join("donnees"),
-        allow_remote: false,
+        local_gm_login: true,
     };
 
-    // Premier lancement : création d'une campagne.
+    // Premier lancement : le MJ se connecte (adresse réellement locale) et crée
+    // une campagne.
     let server = jdr_server::start(config.clone()).await.unwrap();
     let addr = server.addr();
     assert_ne!(addr.port(), 0);
 
-    let body = r#"{"name":"Persistante"}"#;
-    let response = http(
+    let host = addr.to_string();
+    let response = post(addr, &host, "/api/auth/gm/local", "{}", "").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let cookie = session_cookie(&response);
+
+    let response = post(
         addr,
-        &format!(
-            "POST /api/campaigns HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        ),
+        &host,
+        "/api/campaigns",
+        r#"{"name":"Persistante"}"#,
+        &cookie,
     )
     .await;
     assert!(response.starts_with("HTTP/1.1 201"), "{response}");
     server.stop().await;
 
-    // Second lancement sur le même dossier : la campagne est toujours là.
+    // Second lancement sur le même dossier : la campagne et la session du MJ
+    // sont toujours là.
     let server = jdr_server::start(config).await.unwrap();
     let addr = server.addr();
     let response = http(
         addr,
-        &format!("GET /api/campaigns HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        &format!(
+            "GET /api/campaigns HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\
+             Connection: close\r\n\r\n"
+        ),
     )
     .await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.contains("Persistante"), "{response}");
     server.stop().await;
+}
+
+#[tokio::test]
+async fn network_server_keeps_gm_routes_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    // Ouvert au réseau, connexion locale du MJ désactivée (cas d'un serveur
+    // derrière un relais inverse).
+    let server = jdr_server::start(ServerConfig {
+        bind: "0.0.0.0:0".parse().unwrap(),
+        data_dir: dir.path().to_path_buf(),
+        local_gm_login: false,
+    })
+    .await
+    .unwrap();
+    let addr: SocketAddr = ([127, 0, 0, 1], server.addr().port()).into();
+    let host = "jdr.example.org";
+
+    let response = http(
+        addr,
+        &format!("GET /api/health HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    let response = post(addr, host, "/api/campaigns", r#"{"name":"Intruse"}"#, "").await;
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+
+    let response = post(addr, "127.0.0.1", "/api/auth/gm/local", "{}", "").await;
+    assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn gm_password_can_be_set_from_the_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    jdr_server::admin::set_gm_password(dir.path(), Some("court"))
+        .await
+        .unwrap_err();
+    jdr_server::admin::set_gm_password(dir.path(), Some("la tour sombre veille"))
+        .await
+        .unwrap();
+
+    let server = jdr_server::start(ServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        data_dir: dir.path().to_path_buf(),
+        local_gm_login: false,
+    })
+    .await
+    .unwrap();
+    let addr = server.addr();
+    let host = addr.to_string();
+
+    let response = post(
+        addr,
+        &host,
+        "/api/auth/gm/login",
+        r#"{"password":"la tour sombre veille"}"#,
+        "",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let cookie = session_cookie(&response);
+    let response = http(
+        addr,
+        &format!(
+            "GET /api/campaigns HTTP/1.1\r\nHost: {host}\r\nCookie: {cookie}\r\n\
+             Connection: close\r\n\r\n"
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    server.stop().await;
+
+    // Suppression : la connexion par mot de passe redevient impossible.
+    jdr_server::admin::set_gm_password(dir.path(), None)
+        .await
+        .unwrap();
 }

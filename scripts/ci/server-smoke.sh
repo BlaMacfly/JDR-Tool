@@ -52,15 +52,26 @@ size="$(curl -fsS "$base$wasm" | wc -c)"
 echo "$wasm : $size octets"
 [ "$size" -gt 100000 ]
 
-echo "== Création d'une campagne"
-curl -fsS -X POST -H 'Content-Type: application/json' \
+echo "== Routes du MJ fermées sans session"
+status="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/campaigns")"
+if [ "$status" != 401 ]; then
+    echo "Statut inattendu sans session : $status" >&2
+    exit 1
+fi
+
+echo "== Connexion locale du MJ, création d'une campagne"
+jar="$(mktemp)"
+curl -fsS -c "$jar" -X POST -H 'Content-Type: application/json' -d '{}' \
+    "$base/api/auth/gm/local" > /dev/null
+curl -fsS -b "$jar" -X POST -H 'Content-Type: application/json' \
     -d '{"name":"Campagne du serveur autonome"}' "$base/api/campaigns"
 echo
 
-echo "== Redémarrage, puis relecture"
+echo "== Redémarrage, puis relecture (la session du MJ survit)"
 stop
 start
-curl -fsS "$base/api/campaigns" | grep -q 'Campagne du serveur autonome'
+curl -fsS -b "$jar" "$base/api/campaigns" | grep -q 'Campagne du serveur autonome'
 stop
+rm -f "$jar"
 
 echo "Essai du serveur réussi."
