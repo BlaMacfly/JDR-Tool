@@ -1,7 +1,7 @@
 //! Binaire `jdr-server` : lance le serveur JDR Tool en ligne de commande.
 
 use std::io::{BufRead, IsTerminal};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -30,6 +30,13 @@ struct Cli {
     /// derrière un relais inverse (nginx, Caddy…) installé sur la même machine.
     #[arg(long, env = "JDR_LOCAL_GM_LOGIN")]
     local_gm_login: Option<bool>,
+
+    /// Adresse sur laquelle s'ouvre le partage sur le réseau, quand le MJ
+    /// l'active depuis ses réglages : toutes les cartes réseau par défaut
+    /// (`0.0.0.0`), ou une seule (l'adresse Hamachi de cette machine, par
+    /// exemple).
+    #[arg(long, env = "JDR_SHARE_IP", default_value_t = jdr_server::SHARE_ON_ALL_INTERFACES)]
+    share_ip: IpAddr,
 }
 
 #[derive(Debug, Subcommand)]
@@ -126,6 +133,7 @@ async fn main() -> ExitCode {
         local_gm_login: cli
             .local_gm_login
             .unwrap_or_else(|| cli.bind.ip().is_loopback()),
+        share_ip: cli.share_ip,
     })
     .await
     {
@@ -137,6 +145,28 @@ async fn main() -> ExitCode {
     };
 
     println!("JDR Tool est prêt : {}", server.url());
+    let network = server.network_status().await;
+    match network.mode {
+        jdr_shared::NetworkMode::Shared => {
+            println!("Partagé sur le réseau (port {}) :", network.port);
+            for address in &network.addresses {
+                if address.interface.is_empty() {
+                    println!("  {} ({})", address.url, address.label);
+                } else {
+                    println!(
+                        "  {} ({}, {})",
+                        address.url, address.label, address.interface
+                    );
+                }
+            }
+        }
+        jdr_shared::NetworkMode::Local => {
+            if let Some(problem) = &network.problem {
+                println!("Partage sur le réseau impossible : {problem}");
+            }
+        }
+        jdr_shared::NetworkMode::Exposed => {}
+    }
     println!("Ctrl+C pour arrêter.");
 
     if let Err(error) = tokio::signal::ctrl_c().await {

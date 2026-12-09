@@ -31,6 +31,7 @@ argon2 = "0.6.0"
 rand = "0.10"
 rpassword = "7.5.5"
 imagesize = { version = "0.15.0", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+if-addrs = "0.16.0"
 
 # `directories` ne connaît pas Android, où le dossier de données est fourni par
 # le système à l'application.

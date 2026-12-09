@@ -41,8 +41,8 @@ d'abonnement, pas de serveur central.
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Factions, politique, monde vivant |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | Magie et moteur de règles personnalisables |
 | Personnages : fiche, portrait, attribution, transfert entre campagnes | Jeu en temps réel, connexion sans redirection de port |
-| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | Ouverture au réseau local depuis l'application de bureau |
-| Application Windows et Linux, préversion Android, serveur avec interface web | |
+| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | PostgreSQL pour les serveurs à nombreux joueurs |
+| Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) | |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 [feuille de route](docs/ROADMAP.md).
@@ -93,6 +93,15 @@ de l'utilisateur (`%APPDATA%\JDR Tool\data` sous Windows,
 `~/.local/share/jdrtool` sous Linux) ; sous Android, dans le stockage privé de
 l'application, que la désinstallation efface.
 
+**Jouer à plusieurs.** Dans l'espace MJ, *Réglages* → *Partage sur le réseau* :
+JDR Tool s'ouvre alors aux appareils de votre réseau (même box, même Wi-Fi),
+sur le port 17879 par défaut, et le lien d'invitation de chaque campagne
+utilise l'adresse de cet ordinateur sur le réseau. Vos joueurs n'ont qu'à
+l'ouvrir dans leur navigateur. Pour jouer à distance sans toucher à votre box,
+rejoignez un même réseau privé virtuel (Hamachi, ZeroTier, Tailscale) : son
+adresse apparaît dans la liste. À la première ouverture, le pare-feu de Windows
+demande l'autorisation ; le choix est retenu d'un lancement à l'autre.
+
 ### Serveur et navigateur
 
 ```
@@ -106,6 +115,7 @@ puis ouvrez <http://127.0.0.1:7878> dans un navigateur.
 | `--bind <adresse:port>` | `JDR_BIND` | adresse d'écoute (défaut `127.0.0.1:7878` : cette machine seulement ; `0.0.0.0:7878` : tout le réseau) |
 | `--data-dir <dossier>` | `JDR_DATA_DIR` | dossier de données |
 | `--local-gm-login <true\|false>` | `JDR_LOCAL_GM_LOGIN` | connexion du MJ sans mot de passe depuis la machine du serveur (par défaut : seulement si l'écoute est locale) |
+| `--share-ip <adresse>` | `JDR_SHARE_IP` | adresse du partage sur le réseau, quand le MJ l'active dans ses réglages (défaut `0.0.0.0` : toutes les cartes ; ou l'adresse Hamachi seule, par exemple) |
 
 Sur la machine qui l'exécute, l'espace du maître du jeu s'ouvre sans mot de
 passe. Pour l'administrer depuis un autre appareil, définissez un mot de passe

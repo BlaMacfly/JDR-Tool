@@ -80,6 +80,7 @@ async fn start_local_server(data_dir: PathBuf) -> Result<RunningServer, String> 
         bind: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
         data_dir: data_dir.clone(),
         local_gm_login: true,
+        share_ip: jdr_server::SHARE_ON_ALL_INTERFACES,
     };
 
     match jdr_server::start(config(PREFERRED_PORT)).await {
@@ -140,7 +141,20 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Bureau : une seule instance. Un second lancement (double-clic sur le
+    // raccourci alors que l'application est ouverte) ramène la fenêtre déjà
+    // ouverte au lieu de démarrer un second serveur ; le plugin doit être
+    // enregistré le premier.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    }));
+    builder
         .setup(setup)
         .build(tauri::generate_context!())
         .expect("échec de l'initialisation de l'application")

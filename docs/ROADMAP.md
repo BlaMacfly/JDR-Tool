@@ -102,8 +102,11 @@ l'application complète).
 - ✅ Identités : compte MJ (connexion locale ou par mot de passe), identités de
   joueurs, jetons de session
 - ✅ Séparation MJ/joueur appliquée par le serveur, avec tests de permissions
-- 🚧 Ouverture du serveur au réseau une fois l'authentification en place :
-  faite pour `jdr-server` ; reste l'ouverture depuis l'application de bureau
+- ✅ Ouverture du serveur au réseau une fois l'authentification en place :
+  `jdr-server --bind`, et partage sur le réseau local depuis les réglages du MJ
+  (seconde écoute, port réglable, choix retenu, adresses du réseau local et des
+  réseaux privés virtuels — Hamachi, ZeroTier, Tailscale — proposées aux
+  joueurs et utilisées par les liens d'invitation)
 - ✅ Rejoindre une campagne par code ou lien d'invitation : demande, accord ou
   refus du MJ, règles d'accès (sur accord, ouverte, fermée), code renouvelable
 - ✅ Gestion des joueurs : accepter, refuser, retirer, exclure et lever
@@ -127,7 +130,8 @@ l'application complète).
   sauvegarde faite juste avant
 - ✅ Export et import d'une campagne : un fichier JSON avec images, format
   documenté et versionné ([EXPORT_FORMAT.md](EXPORT_FORMAT.md))
-- ⬜ Instance unique de l'application de bureau
+- ✅ Instance unique de l'application de bureau : un second lancement ramène
+  la fenêtre ouverte
 
 ## Phase 3 — Personnages ⬜
 

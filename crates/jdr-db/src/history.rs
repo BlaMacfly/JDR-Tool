@@ -194,12 +194,14 @@ impl Database {
     }
 
     /// Date du changement le plus récent inscrit dans l'historique (toutes
-    /// campagnes confondues), sans compter la création ou la suppression de
-    /// sauvegardes, qui ne changent pas les données.
+    /// campagnes confondues), sans compter ce qui ne change pas les données :
+    /// création ou suppression de sauvegardes, ouverture ou fermeture du partage
+    /// sur le réseau.
     pub async fn last_change_at(&self) -> DbResult<Option<DateTime<Utc>>> {
         let latest: Option<String> = sqlx::query_scalar(
             "SELECT max(created_at) FROM change_log \
-             WHERE action NOT IN ('backup_created', 'backup_deleted')",
+             WHERE action NOT IN \
+             ('backup_created', 'backup_deleted', 'network_opened', 'network_closed')",
         )
         .fetch_one(&self.pool)
         .await?;

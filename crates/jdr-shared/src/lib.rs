@@ -33,6 +33,7 @@ pub mod routes {
     pub const CAMPAIGN_IMPORT: &str = "/api/campaigns/import";
     pub const SERVER_HISTORY: &str = "/api/history";
     pub const BACKUPS: &str = "/api/backups";
+    pub const NETWORK: &str = "/api/network";
 
     pub fn campaign_export(id: impl std::fmt::Display) -> String {
         format!("/api/campaigns/{id}/export")
@@ -595,4 +596,69 @@ pub struct BackupOverview {
     pub automatic_every_hours: u32,
     /// Nombre de sauvegardes automatiques gardées.
     pub automatic_kept: u32,
+}
+
+/// Port proposé pour partager sur le réseau local un serveur qui n'écoute que
+/// sur sa machine (application de bureau).
+pub const NETWORK_DEFAULT_PORT: u16 = 17879;
+/// Ports qu'il est possible de choisir pour le partage (au-dessous, ils sont
+/// réservés au système).
+pub const NETWORK_PORT_MIN: u16 = 1024;
+
+/// Comment les autres appareils peuvent joindre le serveur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkMode {
+    /// Seulement depuis la machine du serveur.
+    Local,
+    /// Partagé sur le réseau par une seconde écoute, que le MJ ouvre ou ferme.
+    Shared,
+    /// Le serveur écoute déjà sur le réseau (`jdr-server --bind 0.0.0.0:…`) :
+    /// il n'y a rien à régler.
+    Exposed,
+}
+
+/// Nature d'une adresse où le serveur est joignable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressKind {
+    /// Réseau local (box, Wi-Fi) : l'adresse à donner aux joueurs présents.
+    Local,
+    /// Réseau privé virtuel (Hamachi, ZeroTier, Tailscale) : pour des joueurs
+    /// à distance qui l'ont rejoint aussi.
+    Vpn,
+    /// Autre carte (machines virtuelles, adresse publique…).
+    Other,
+}
+
+/// Adresse à laquelle les joueurs peuvent joindre le serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkAddress {
+    /// Adresse complète, à ouvrir dans un navigateur : `http://192.168.1.20:17879`.
+    pub url: String,
+    /// Nom de la carte réseau, tel que le système le donne.
+    pub interface: String,
+    pub kind: AddressKind,
+    /// Libellé : « Réseau local », « Hamachi », « Machine virtuelle »…
+    pub label: String,
+}
+
+/// État du partage du serveur sur le réseau.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkStatus {
+    pub mode: NetworkMode,
+    /// Port du partage (choisi par le MJ), ou de l'écoute en mode `Exposed`.
+    pub port: u16,
+    /// Adresses où le serveur est joignable ; vide en mode `Local`. Les
+    /// adresses de réseau local d'abord.
+    pub addresses: Vec<NetworkAddress>,
+    /// Le partage est demandé mais n'a pas pu s'ouvrir (port déjà pris…).
+    pub problem: Option<String>,
+}
+
+/// Ouverture ou fermeture du partage sur le réseau.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkUpdate {
+    pub enabled: bool,
+    pub port: u16,
 }

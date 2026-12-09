@@ -4,7 +4,8 @@
 //! * **local** : l'application native (bureau, Android) démarre ce serveur sur
 //!   `127.0.0.1` et affiche son interface dans une fenêtre ;
 //! * **hébergé par le MJ** et **serveur distant** : le binaire `jdr-server`
-//!   l'expose sur le réseau.
+//!   l'expose sur le réseau ; l'application de bureau peut aussi se partager
+//!   sur le réseau local par une seconde écoute (module [`network`]).
 //!
 //! L'interface est donc toujours un client HTTP du serveur, quelle que soit la
 //! plateforme : il n'existe qu'un seul chemin d'accès aux données, et c'est le
@@ -17,9 +18,10 @@ pub mod backups;
 mod error;
 mod guard;
 mod images;
+pub mod network;
 mod web;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,6 +29,7 @@ use std::time::Duration;
 use axum::Router;
 use backups::Backups;
 use jdr_db::{Database, NewChange};
+use network::Network;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -49,15 +52,17 @@ pub struct AppState {
     /// exécute le serveur (voir [`ServerConfig::local_gm_login`]).
     pub local_gm_login: bool,
     pub backups: Arc<Backups>,
+    pub network: Arc<Network>,
     pub(crate) limits: auth::Limits,
 }
 
 impl AppState {
-    pub fn new(db: Database, local_gm_login: bool, backups: Backups) -> Self {
+    pub fn new(db: Database, local_gm_login: bool, backups: Backups, network: Network) -> Self {
         Self {
             db,
             local_gm_login,
             backups: Arc::new(backups),
+            network: Arc::new(network),
             limits: auth::Limits::default(),
         }
     }
@@ -86,7 +91,14 @@ pub struct ServerConfig {
     /// serveur placé derrière un relais inverse (nginx, Caddy…) installé sur la
     /// même machine, où toutes les requêtes paraissent locales.
     pub local_gm_login: bool,
+    /// Adresse sur laquelle s'ouvre le partage sur le réseau (module
+    /// [`network`]) : [`SHARE_ON_ALL_INTERFACES`] en temps normal. Les tests
+    /// utilisent la machine locale, pour ne rien ouvrir au réseau.
+    pub share_ip: IpAddr,
 }
+
+/// Partage ouvert sur toutes les cartes réseau.
+pub const SHARE_ON_ALL_INTERFACES: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -104,15 +116,59 @@ pub enum StartError {
     Database(#[from] jdr_db::DbError),
 }
 
+/// Une écoute servie en tâche de fond, que l'on peut arrêter.
+#[derive(Debug)]
+pub(crate) struct Serving {
+    shutdown: oneshot::Sender<()>,
+    task: JoinHandle<()>,
+}
+
+impl Serving {
+    pub(crate) fn spawn(listener: TcpListener, app: Router) -> Self {
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        let (shutdown, shutdown_signal) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let served = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = shutdown_signal.await;
+                })
+                .await;
+            if let Err(error) = served {
+                tracing::error!(%error, "le serveur s'est arrêté sur une erreur");
+            }
+        });
+        Self { shutdown, task }
+    }
+
+    /// Cesse d'accepter des connexions et laisse [`SHUTDOWN_GRACE`] aux
+    /// requêtes en cours ; passé ce délai (connexion laissée ouverte par un
+    /// client, par exemple) elles sont interrompues, pour que la fermeture ne
+    /// reste pas bloquée.
+    pub(crate) async fn stop(mut self) {
+        let _ = self.shutdown.send(());
+        match tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::error!(%error, "la tâche du serveur s'est terminée anormalement");
+            }
+            Err(_) => {
+                tracing::warn!("des connexions sont restées ouvertes : arrêt forcé");
+                self.task.abort();
+                let _ = self.task.await;
+            }
+        }
+    }
+}
+
 /// Serveur en cours d'exécution.
 #[derive(Debug)]
 pub struct RunningServer {
     addr: SocketAddr,
-    shutdown: oneshot::Sender<()>,
-    task: JoinHandle<()>,
+    serving: Serving,
     automatic_backups: JoinHandle<()>,
     db: Database,
     backups: Arc<Backups>,
+    network: Arc<Network>,
 }
 
 impl RunningServer {
@@ -126,26 +182,20 @@ impl RunningServer {
         format!("http://{}", self.addr)
     }
 
-    /// Arrête le serveur, fait une sauvegarde automatique si des changements ont
-    /// eu lieu depuis la dernière, puis ferme la base de données.
+    /// État du partage sur le réseau.
+    pub async fn network_status(&self) -> jdr_shared::NetworkStatus {
+        self.network.status().await
+    }
+
+    /// Arrête le serveur (et son partage sur le réseau), fait une sauvegarde
+    /// automatique si des changements ont eu lieu depuis la dernière, puis
+    /// ferme la base de données.
     ///
-    /// Les requêtes en cours ont [`SHUTDOWN_GRACE`] pour se terminer ; passé ce
-    /// délai (connexion laissée ouverte par un client, par exemple) elles sont
-    /// interrompues, pour que la fermeture de l'application ne reste pas bloquée.
-    pub async fn stop(mut self) {
+    /// Les requêtes en cours ont [`SHUTDOWN_GRACE`] pour se terminer.
+    pub async fn stop(self) {
         self.automatic_backups.abort();
-        let _ = self.shutdown.send(());
-        match tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::error!(%error, "la tâche du serveur s'est terminée anormalement");
-            }
-            Err(_) => {
-                tracing::warn!("des connexions sont restées ouvertes : arrêt forcé");
-                self.task.abort();
-                let _ = self.task.await;
-            }
-        }
+        self.network.shutdown().await;
+        self.serving.stop().await;
         backups::run_automatic(&self.db, &self.backups, Duration::ZERO).await;
         self.db.close().await;
     }
@@ -225,7 +275,12 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
     };
     let backups = Backups::new(config.data_dir.join(backups::BACKUP_DIR));
     backups.clean_up();
-    let state = AppState::new(db.clone(), config.local_gm_login, backups);
+    let network = Network::new(
+        config.data_dir.join(network::SETTINGS_FILE),
+        addr,
+        config.share_ip,
+    );
+    let state = AppState::new(db.clone(), config.local_gm_login, backups, network);
     let backups = state.backups.clone();
     let automatic_backups = tokio::spawn({
         let db = db.clone();
@@ -239,27 +294,17 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
             }
         }
     });
-    let app = router(state, policy).into_make_service_with_connect_info::<SocketAddr>();
-
-    let (shutdown, shutdown_signal) = oneshot::channel::<()>();
-    let task = tokio::spawn(async move {
-        let served = axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_signal.await;
-            })
-            .await;
-        if let Err(error) = served {
-            tracing::error!(%error, "le serveur s'est arrêté sur une erreur");
-        }
-    });
+    state.network.resume(&state).await;
+    let network = state.network.clone();
+    let serving = Serving::spawn(listener, router(state, policy));
 
     tracing::info!("JDR Tool écoute sur http://{addr}");
     Ok(RunningServer {
         addr,
-        shutdown,
-        task,
+        serving,
         automatic_backups,
         db,
         backups,
+        network,
     })
 }

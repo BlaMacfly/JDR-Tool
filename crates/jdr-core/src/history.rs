@@ -91,6 +91,8 @@ actions! {
     BackupCreated => "backup_created", "sauvegarde créée";
     BackupRestored => "backup_restored", "sauvegarde restaurée";
     BackupDeleted => "backup_deleted", "sauvegarde supprimée";
+    NetworkOpened => "network_opened", "partage sur le réseau ouvert";
+    NetworkClosed => "network_closed", "partage sur le réseau fermé";
 }
 
 /// Une entrée de l'historique.

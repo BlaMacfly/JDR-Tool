@@ -4,9 +4,10 @@ use jdr_core::{
     Campaign, CampaignAccess, CampaignId, CampaignStatus, JoinPolicy, Member, MembershipStatus,
     UserId,
 };
-use jdr_shared::{Empty, LoginCode, MemberDecision, routes};
+use jdr_shared::{Empty, LoginCode, MemberDecision, NetworkStatus, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos_router::components::A;
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::{Auth, use_auth};
@@ -361,8 +362,33 @@ pub fn InvitePanel(campaign: CampaignId, initial_code: String) -> impl IntoView 
     let copy_state = RwSignal::new(CopyState::Idle);
     let confirming = RwSignal::new(false);
     let failure = RwSignal::new(None::<ClientError>);
-    let link = move || format!("{}/joueur?code={}", js::page_origin(), code.get());
     let local_only = js::page_is_loopback();
+    // Sur la machine du serveur, l'adresse de la page ne sert à rien aux
+    // joueurs : les liens utilisent les adresses du partage sur le réseau.
+    let network = RwSignal::new(None::<NetworkStatus>);
+    if local_only {
+        spawn_local(async move {
+            if let Ok(status) = api::get::<NetworkStatus>(routes::NETWORK).await {
+                network.set(Some(status));
+            }
+        });
+    }
+    // Adresses où joindre le serveur, avec leur libellé ; la première sert au
+    // lien principal.
+    let origins = move || -> Vec<(String, String)> {
+        network.with(|status| match status {
+            Some(status) if !status.addresses.is_empty() => status
+                .addresses
+                .iter()
+                .map(|address| (address.url.clone(), address.label.clone()))
+                .collect(),
+            _ => vec![(js::page_origin(), String::new())],
+        })
+    };
+    let shared =
+        move || network.with(|status| status.as_ref().is_some_and(|s| !s.addresses.is_empty()));
+    let link_for = move |origin: &str| format!("{origin}/joueur?code={}", code.get());
+    let link = move || link_for(&origins()[0].0);
 
     let copy = move |text: String| {
         spawn_local(async move {
@@ -397,12 +423,56 @@ pub fn InvitePanel(campaign: CampaignId, initial_code: String) -> impl IntoView 
             <p class="access-code">{move || code.get()}</p>
             <p class="muted">"Le code d'accès, à transmettre à vos joueurs, ou ce lien :"</p>
             <p class="invite-link">{link}</p>
-            {local_only.then(|| view! {
-                <p class="field-hint">
-                    "Ce lien désigne cet ordinateur : sur un autre appareil, remplacez son "
-                    "début par l'adresse de cette machine sur votre réseau."
-                </p>
-            })}
+            {move || {
+                if !local_only {
+                    return ().into_any();
+                }
+                if !shared() {
+                    return view! {
+                        <p class="field-hint">
+                            "Ce lien ne fonctionne que sur cet ordinateur. Pour que vos joueurs "
+                            "vous rejoignent depuis leurs appareils, ouvrez le partage sur le "
+                            "réseau dans les "
+                            <A href="/mj/reglages">"Réglages"</A>
+                            "."
+                        </p>
+                    }
+                    .into_any();
+                }
+                let all = origins();
+                let first_label = all[0].1.clone();
+                let others: Vec<_> = all.into_iter().skip(1).collect();
+                view! {
+                    <p class="field-hint">
+                        {format!("Lien pour le réseau « {first_label} ».")}
+                    </p>
+                    {(!others.is_empty()).then(|| view! {
+                        <p class="muted">"Pour les joueurs d'un autre réseau :"</p>
+                        <ul class="invite-others">
+                            {others
+                                .into_iter()
+                                .map(|(origin, label)| {
+                                    let other = link_for(&origin);
+                                    view! {
+                                        <li>
+                                            <span class="address-meta">{label}</span>
+                                            <span class="invite-link">{other.clone()}</span>
+                                            <button
+                                                type="button"
+                                                class="button button-small"
+                                                on:click=move |_| copy(other.clone())
+                                            >
+                                                "Copier"
+                                            </button>
+                                        </li>
+                                    }
+                                })
+                                .collect_view()}
+                        </ul>
+                    })}
+                }
+                .into_any()
+            }}
             <div class="form-actions">
                 <button type="button" class="button" on:click=move |_| copy(code.get_untracked())>
                     "Copier le code"

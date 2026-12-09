@@ -1,15 +1,20 @@
-//! Réglages du maître du jeu : nom affiché, mot de passe, session.
+//! Réglages du maître du jeu : nom affiché, partage sur le réseau, mot de
+//! passe, session.
 
 use jdr_core::user::check_new_password;
 use jdr_core::{FieldError, Role, User};
-use jdr_shared::{DisplayNameRequest, GmPasswordChange, GmPasswordRemoval, LogoutRequest, routes};
+use jdr_shared::{
+    DisplayNameRequest, GmPasswordChange, GmPasswordRemoval, LogoutRequest, NETWORK_PORT_MIN,
+    NetworkAddress, NetworkMode, NetworkStatus, NetworkUpdate, routes,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
 
 use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
-use crate::components::{ErrorNotice, TextField};
+use crate::components::{ErrorNotice, Loading, TextField};
+use crate::js;
 
 #[component]
 pub fn GmSettingsPage() -> impl IntoView {
@@ -48,6 +53,7 @@ fn GmSettings() -> impl IntoView {
                 </div>
             </header>
             <NamePanel initial=name.unwrap_or_default() />
+            <NetworkPanel password_set=password_set />
             <PasswordPanel password_set=password_set />
             <Show when=move || !local.get()>
                 <LogoutPanel />
@@ -104,6 +110,241 @@ fn NamePanel(initial: String) -> impl IntoView {
             </div>
         </form>
     }
+}
+
+/// Partage du serveur sur le réseau local, pour que les joueurs rejoignent
+/// depuis leurs appareils.
+#[component]
+fn NetworkPanel(password_set: Memo<bool>) -> impl IntoView {
+    let auth = use_auth();
+    let status = RwSignal::new(Load::<NetworkStatus>::Loading);
+    let port = RwSignal::new(String::new());
+    let errors = RwSignal::new(Vec::<FieldError>::new());
+    let failure = RwSignal::new(None::<ClientError>);
+    let busy = RwSignal::new(false);
+
+    let show = move |loaded: NetworkStatus| {
+        port.set(loaded.port.to_string());
+        status.set(Load::Ready(loaded));
+    };
+    spawn_local(async move {
+        match api::get::<NetworkStatus>(routes::NETWORK).await {
+            Ok(loaded) => show(loaded),
+            Err(error) => {
+                auth.handle(&error);
+                status.set(Load::Failed(error));
+            }
+        }
+    });
+
+    let apply = move |enabled: bool| {
+        if busy.get_untracked() {
+            return;
+        }
+        failure.set(None);
+        let Ok(port_number) = port.get_untracked().trim().parse::<u16>() else {
+            errors.set(vec![FieldError {
+                field: "port".into(),
+                message: format!("Un nombre entre {NETWORK_PORT_MIN} et 65535."),
+            }]);
+            return;
+        };
+        errors.set(vec![]);
+        busy.set(true);
+        let request = NetworkUpdate {
+            enabled,
+            port: port_number,
+        };
+        spawn_local(async move {
+            match api::put::<_, NetworkStatus>(routes::NETWORK, &request).await {
+                Ok(updated) => show(updated),
+                Err(error) => {
+                    auth.handle(&error);
+                    errors.set(error.fields.clone());
+                    if error.fields.is_empty() {
+                        failure.set(Some(error));
+                    }
+                }
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <div class="panel">
+            <h2>"Partage sur le réseau"</h2>
+            {move || match status.get() {
+                Load::Loading => view! { <Loading /> }.into_any(),
+                Load::Failed(error) => view! { <ErrorNotice error=error /> }.into_any(),
+                Load::Ready(current) => {
+                    let shared = current.mode == NetworkMode::Shared;
+                    let shared_port = current.port;
+                    match current.mode {
+                        NetworkMode::Exposed => view! {
+                            <p>
+                                {format!(
+                                    "Ce serveur écoute déjà sur le réseau (port {}) : vos joueurs                                      le rejoignent à l'une de ces adresses.",
+                                    current.port
+                                )}
+                            </p>
+                            <AddressList addresses=current.addresses />
+                        }
+                        .into_any(),
+                        NetworkMode::Local | NetworkMode::Shared => view! {
+                            {if shared {
+                                view! {
+                                    <p class="notice notice-info" role="status">
+                                        {format!("Partagé sur le réseau, port {shared_port}.")}
+                                    </p>
+                                    <p class="muted">
+                                        "Donnez à vos joueurs l'adresse de leur réseau, ou plus "
+                                        "simplement le lien d'invitation d'une campagne : il "
+                                        "l'utilise déjà."
+                                    </p>
+                                    <AddressList addresses=current.addresses />
+                                }
+                                .into_any()
+                            } else {
+                                view! {
+                                    <p class="muted">
+                                        "Pour l'instant, JDR Tool ne s'ouvre que sur cet ordinateur. "
+                                        "Partagez-le pour que vos joueurs le rejoignent depuis leurs "
+                                        "appareils : même box ou même Wi-Fi, ou réseau privé "
+                                        "virtuel (Hamachi, ZeroTier, Tailscale) pour jouer à "
+                                        "distance."
+                                    </p>
+                                    {current.problem.map(|problem| view! {
+                                        <p class="notice notice-error" role="alert">
+                                            "Le partage n'a pas pu se rouvrir : "{problem}
+                                        </p>
+                                    })}
+                                }
+                                .into_any()
+                            }}
+                            <TextField
+                                label="Port"
+                                name="port"
+                                value=port
+                                errors=errors
+                                input_type="number"
+                                hint="17879 convient presque toujours. À changer seulement s'il est déjà pris."
+                            />
+                            {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+                            <div class="form-actions">
+                                {if shared {
+                                    view! {
+                                        <Show when=move || port.get().trim() != shared_port.to_string()>
+                                            <button
+                                                type="button"
+                                                class="button button-primary"
+                                                disabled=move || busy.get()
+                                                on:click=move |_| apply(true)
+                                            >
+                                                "Changer de port"
+                                            </button>
+                                        </Show>
+                                        <button
+                                            type="button"
+                                            class="button"
+                                            disabled=move || busy.get()
+                                            on:click=move |_| apply(false)
+                                        >
+                                            "Arrêter le partage"
+                                        </button>
+                                    }
+                                    .into_any()
+                                } else {
+                                    view! {
+                                        <button
+                                            type="button"
+                                            class="button button-primary"
+                                            disabled=move || busy.get()
+                                            on:click=move |_| apply(true)
+                                        >
+                                            {move || if busy.get() { "Ouverture…" } else { "Partager sur le réseau" }}
+                                        </button>
+                                    }
+                                    .into_any()
+                                }}
+                            </div>
+                            <p class="field-hint">
+                                "À la première ouverture, le pare-feu de Windows demande "
+                                "l'autorisation : acceptez au moins pour les réseaux privés. Les "
+                                "échanges ne sont pas chiffrés : ne partagez que sur un réseau de "
+                                "confiance. "
+                                {move || if password_set.get() {
+                                    "Avec votre mot de passe, l'espace MJ s'ouvre aussi depuis les \
+                                     autres appareils du réseau."
+                                } else {
+                                    "Votre espace MJ, lui, reste réservé à cet ordinateur tant que \
+                                     vous n'avez pas défini de mot de passe."
+                                }}
+                            </p>
+                        }
+                        .into_any(),
+                    }
+                }
+            }}
+        </div>
+    }
+}
+
+/// Adresses où le serveur est joignable, avec un bouton pour copier chacune.
+#[component]
+fn AddressList(addresses: Vec<NetworkAddress>) -> impl IntoView {
+    if addresses.is_empty() {
+        return view! {
+            <p class="muted">
+                "Aucune carte réseau n'a été trouvée : vérifiez que l'ordinateur est connecté."
+            </p>
+        }
+        .into_any();
+    }
+    let copied = RwSignal::new(None::<String>);
+    view! {
+        <ul class="address-list">
+            {addresses
+                .into_iter()
+                .map(|address| {
+                    let url = address.url.clone();
+                    let marker = url.clone();
+                    view! {
+                        <li class="address">
+                            <div class="address-who">
+                                <span class="address-url">{address.url.clone()}</span>
+                                <span class="address-meta">
+                                    {address.label}
+                                    {(!address.interface.is_empty())
+                                        .then(|| format!(" · {}", address.interface))}
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                class="button button-small"
+                                on:click=move |_| {
+                                    let url = url.clone();
+                                    spawn_local(async move {
+                                        if js::copy_text(&url).await.is_ok() {
+                                            copied.set(Some(url));
+                                        }
+                                    });
+                                }
+                            >
+                                {move || {
+                                    if copied.get().as_deref() == Some(marker.as_str()) {
+                                        "Copiée"
+                                    } else {
+                                        "Copier"
+                                    }
+                                }}
+                            </button>
+                        </li>
+                    }
+                })
+                .collect_view()}
+        </ul>
+    }
+    .into_any()
 }
 
 #[component]

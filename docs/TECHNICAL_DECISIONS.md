@@ -19,8 +19,9 @@ Sommaire :
 11. [Historique noté à côté des modifications](#11-historique-noté-à-côté-des-modifications)
 12. [Sauvegarde à chaud, restauration sans arrêt](#12-sauvegarde-à-chaud-restauration-sans-arrêt)
 13. [Export de campagne en un fichier JSON](#13-export-de-campagne-en-un-fichier-json)
-14. [Décisions ouvertes](#14-décisions-ouvertes)
-15. [Risques techniques identifiés](#15-risques-techniques-identifiés)
+14. [Partage sur le réseau par une seconde écoute](#14-partage-sur-le-réseau-par-une-seconde-écoute)
+15. [Décisions ouvertes](#15-décisions-ouvertes)
+16. [Risques techniques identifiés](#16-risques-techniques-identifiés)
 
 ---
 
@@ -419,7 +420,45 @@ une **nouvelle** campagne. Format : [EXPORT_FORMAT.md](EXPORT_FORMAT.md).
 **Ce que ça coûte.** Le base64 grossit les images d'un tiers ; l'import est
 limité à 200 Mo.
 
-## 14. Décisions ouvertes
+## 14. Partage sur le réseau par une seconde écoute
+
+**Décision.** L'application de bureau garde son écoute locale
+(`127.0.0.1:17878`) et, quand le MJ le demande, ouvre **à côté** une seconde
+écoute sur toutes les cartes réseau (`0.0.0.0:17879` par défaut), servie par le
+même routeur avec la politique d'un serveur exposé (`HostPolicy::Any`). Le choix
+est enregistré dans `reseau.json`, hors de la base.
+
+**Pourquoi.**
+
+- *Rien ne change pour la fenêtre du MJ* : son adresse, ses cookies et sa
+  connexion sans mot de passe restent ceux de l'écoute locale ; ouvrir ou
+  fermer le partage ne recharge rien.
+- *Les garde-fous sont ceux, déjà testés, d'un serveur exposé* : même origine
+  obligatoire pour les pages, connexion du MJ sans mot de passe refusée à qui
+  vient du réseau.
+- *Ouvrir et fermer sans redémarrer* : le nouveau port est réservé avant de
+  fermer l'ancien, un échec laisse le partage en cours intact.
+- *Hors de la base* : restaurer une sauvegarde ne doit pas ouvrir ou fermer le
+  réseau.
+- *Les réseaux privés virtuels suffisent pour jouer à distance aujourd'hui* :
+  Hamachi, ZeroTier ou Tailscale ajoutent une carte réseau ; son adresse est
+  reconnue et proposée aux joueurs. La connexion sans rien installer reste
+  l'objet de la phase 7.
+
+**Écarté.**
+
+- *Basculer l'écoute principale sur `0.0.0.0`* : il aurait fallu redémarrer le
+  serveur, changer l'adresse de la fenêtre, et décider requête par requête si
+  elle est locale.
+- *Découvrir l'adresse principale par une socket UDP « connectée »* : simple,
+  mais une socket de plus, que le pare-feu de Windows peut signaler ; le
+  classement par nom et par plage d'adresses suffit.
+
+**Ce que ça coûte.** Deux ports au lieu d'un, et une demande du pare-feu à la
+première ouverture. Les tests n'écoutent jamais sur le réseau (`share_ip` sur
+la machine locale), pour ne pas déclencher cette demande à chaque compilation.
+
+## 15. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -472,7 +511,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 15. Risques techniques identifiés
+## 16. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

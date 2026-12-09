@@ -87,7 +87,7 @@ de protocole casse la compilation de l'interface au lieu de casser à l'exécuti
 | Mode | Qui lance le serveur | Écoute | Données |
 |---|---|---|---|
 | **Local** | l'application native | `127.0.0.1:17878` (port de repli attribué par le système) | dossier de données de l'utilisateur |
-| **Hébergé par le MJ** *(phases 2 et 7)* | l'application native ou `jdr-server` sur le poste du MJ | réseau local ou Internet | poste du MJ |
+| **Hébergé par le MJ** | l'application native ou `jdr-server` sur le poste du MJ | en plus de l'écoute locale, partage sur le réseau (`0.0.0.0:17879` par défaut) ouvert depuis les réglages du MJ ; Internet sans réglage de la box : phase 7 | poste du MJ |
 | **Serveur distant** *(phases 2 et 7)* | `jdr-server` sur un VPS | Internet | serveur du MJ |
 
 Dans les trois cas le MJ garde ses données : il n'y a aucun service central, et
@@ -96,6 +96,16 @@ la base est un simple fichier SQLite (PostgreSQL en option pour un serveur).
 Le serveur écoute par défaut sur la machine locale. Ouvert au réseau
 (`--bind 0.0.0.0:7878`), il exige une identité pour toute route qui n'est pas
 publique : voir [Sécurité](#sécurité).
+
+**Partage sur le réseau.** L'application de bureau (ou `jdr-server` en écoute
+locale) peut ouvrir, à la demande du MJ, une **seconde écoute** sur toutes les
+cartes réseau (module `jdr-server::network`). Elle sert la même application,
+avec les garde-fous d'un serveur exposé ; l'écoute locale et la fenêtre de
+l'application ne changent pas. Le choix (ouvert ou non, port) est gardé dans
+`reseau.json` et rétabli au lancement suivant ; si le port a été pris
+entre-temps, le serveur démarre quand même et le signale dans les réglages. Les
+adresses proposées aux joueurs viennent de la liste des cartes réseau, classées
+(réseau local, Hamachi, ZeroTier, Tailscale, machines virtuelles).
 
 ### Dossier de données
 
@@ -106,8 +116,8 @@ publique : voir [Sécurité](#sécurité).
 | Android | dossier privé de l'application (`…/data/`) |
 
 Il contient `jdr-tool.db` (la base), `jdr-tool.log` (journal de l'application
-native) et le dossier `sauvegardes` (copies complètes de la base, voir
-[DATABASE.md](DATABASE.md#sauvegardes)). L'application de bureau et le binaire
+native), `reseau.json` (partage sur le réseau) et le dossier `sauvegardes`
+(copies complètes de la base, voir [DATABASE.md](DATABASE.md#sauvegardes)). L'application de bureau et le binaire
 `jdr-server` utilisent le même dossier par défaut : ils partagent donc les
 mêmes campagnes et les mêmes sauvegardes.
 
@@ -149,6 +159,7 @@ Exemple : le MJ crée une campagne.
 | Image vue par qui ne devrait pas | une image n'est servie qu'au MJ de sa campagne, ou à un joueur dont la vue de la campagne la montre (`PlayerCampaignView::images`) : même règle que l'affichage, donc pas de second jeu de droits à tenir à jour ; une image interdite répond « introuvable » ; cache du navigateur `private` |
 | Fichier piégé envoyé comme image | format reconnu dans le contenu (PNG, JPEG, WebP, GIF ; jamais SVG ni HTML), servi avec ce type et `nosniff` ; 10 Mo et 8 192 pixels de côté au plus, refus avant de tout lire si le corps dépasse ; type déclaré obligatoirement « image », donc soumis au contrôle préalable du navigateur comme le JSON |
 | Joueur qui agit sur le personnage d'un autre | le serveur vérifie à chaque requête que le personnage lui est confié et que le MJ permet l'action (choisir, rendre, modifier) ; attribution réservée aux joueurs acceptés, vérifiée dans la requête même |
+| Partage sur le réseau ouvert par mégarde ou détourné | fermé par défaut ; ouvert, déplacé ou fermé par le MJ seul, inscrit au journal du serveur ; la seconde écoute applique les garde-fous d'un serveur exposé (même origine obligatoire, connexion du MJ sans mot de passe impossible depuis le réseau) ; l'espace MJ n'y est accessible qu'avec le mot de passe du MJ ; échanges non chiffrés, à réserver à un réseau de confiance (rappelé dans l'interface) |
 | Accès aux sauvegardes et au journal du serveur | liste, création, téléchargement, restauration et suppression réservés au MJ du serveur ; un fichier n'est désigné que par un nom de la forme exacte `jdr-tool-AAAAMMJJ-HHMMSS-mmm-<origine>.db` (lettres, chiffres, tirets, points), donc jamais hors du dossier ; téléchargement non mis en cache (`no-store`) |
 | Restauration d'un fichier inadapté ou piégé | fichier ouvert en lecture seule et vérifié avant toute écriture (SQLite intègre, migrations toutes connues avec la même empreinte) ; copie migrée à part, puis remplacement en une transaction ; sauvegarde de l'état actuel faite avant |
 | Fichier d'import piégé ou incohérent | 200 Mo au plus, refusé avant lecture complète ; en-tête et version vérifiés ; textes revalidés par `jdr-core` comme à la saisie ; images décodées et contrôlées comme un envoi d'image, empreinte recalculée ; écriture en une transaction ; type JSON obligatoire, donc soumis au contrôle préalable du navigateur |

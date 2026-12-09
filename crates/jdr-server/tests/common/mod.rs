@@ -16,6 +16,7 @@ use http_body_util::BodyExt;
 use jdr_core::{Campaign, User};
 use jdr_db::Database;
 use jdr_server::backups::Backups;
+use jdr_server::network::{Network, SETTINGS_FILE};
 use jdr_server::{AppState, HostPolicy};
 use jdr_shared::Me;
 use serde::de::DeserializeOwned;
@@ -80,8 +81,13 @@ impl TestServer {
             .unwrap();
         db.ensure_gm_account().await.unwrap();
         let backups = Backups::new(dir.path().join("sauvegardes"));
+        let network = Network::new(
+            dir.path().join(SETTINGS_FILE),
+            "127.0.0.1:0".parse().unwrap(),
+            "127.0.0.1".parse().unwrap(),
+        );
         Self {
-            state: AppState::new(db, enabled, backups),
+            state: AppState::new(db, enabled, backups, network),
             dir: Arc::new(dir),
         }
     }

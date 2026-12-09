@@ -16,6 +16,7 @@ mod history;
 mod images;
 mod join;
 mod members;
+mod network;
 mod player;
 mod sessions;
 
@@ -58,6 +59,7 @@ pub fn router() -> Router<AppState> {
         .merge(images::routes())
         .merge(join::routes())
         .merge(members::routes())
+        .merge(network::routes())
         .merge(player::routes())
         .merge(sessions::routes())
         .fallback(unknown_route)
