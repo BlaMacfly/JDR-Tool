@@ -16,6 +16,7 @@ mod dice;
 mod exchange;
 mod history;
 mod images;
+mod items;
 mod join;
 mod members;
 mod network;
@@ -54,6 +55,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
         .merge(abilities::routes())
+        .merge(items::routes())
         .merge(auth::routes())
         .merge(backups::routes())
         .merge(campaigns::routes())

@@ -63,6 +63,11 @@ actions! {
     AbilityCreated => "ability_created", "compétence ou capacité créée";
     AbilityUpdated => "ability_updated", "compétence ou capacité modifiée";
     AbilityDeleted => "ability_deleted", "compétence ou capacité supprimée";
+    ItemCreated => "item_created", "objet créé";
+    ItemUpdated => "item_updated", "objet modifié";
+    ItemDeleted => "item_deleted", "objet supprimé";
+    ItemGiven => "item_given", "objet donné à";
+    EquipmentSlotsChanged => "equipment_slots_changed", "emplacements d'équipement modifiés";
     AccessCodeRenewed => "access_code_renewed", "code d'accès renouvelé";
     IllustrationChanged => "illustration_changed", "illustration changée";
     IllustrationRemoved => "illustration_removed", "illustration retirée";
@@ -82,6 +87,7 @@ actions! {
     CharacterUpdated => "character_updated", "fiche modifiée";
     CharacterStatsChanged => "character_stats_changed", "statistiques modifiées";
     CharacterAbilitiesChanged => "character_abilities_changed", "compétences et capacités modifiées";
+    CharacterInventoryChanged => "character_inventory_changed", "inventaire modifié";
     CharacterAssigned => "character_assigned", "confié à";
     CharacterUnassigned => "character_unassigned", "redevenu libre";
     CharacterClaimed => "character_claimed", "choisi par";

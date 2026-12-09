@@ -14,6 +14,7 @@ pub mod export;
 pub mod history;
 pub mod id;
 pub mod image;
+pub mod inventory;
 pub mod membership;
 pub mod session;
 pub mod sheet;
@@ -31,10 +32,15 @@ pub use dice::{DicePreset, DiceRoll, DiceRules, RollDraft, RollVisibility};
 pub use export::{CampaignExport, ImportError};
 pub use history::{ChangeAction, ChangeEntry};
 pub use id::{
-    AbilityId, AssetId, BackupId, CampaignId, CharacterId, DiceRollId, GameSessionId, LogEntryId,
-    RankId, RankScaleId, StatId, UserId,
+    AbilityId, AssetId, BackupId, CampaignId, CharacterId, DiceRollId, EquipmentSlotId,
+    GameSessionId, InventoryEntryId, ItemId, LogEntryId, RankId, RankScaleId, StatId, UserId,
 };
 pub use image::{ImageError, ImageFormat, ImageInfo};
+pub use inventory::{
+    EquipmentSlot, InventoryEntry, InventoryEntryDraft, InventoryLine, ItemCategory,
+    ItemDefinition, ItemDraft, Measure, PlayerInventoryEntry, Rarity, SlotDraft, SlotsDraft,
+    StatModifier,
+};
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
 pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};

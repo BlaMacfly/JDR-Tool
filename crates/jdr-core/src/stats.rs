@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::inventory::StatBonus;
 use crate::validation::{Collector, collapse_spaces};
 use crate::{RankId, RankScaleId, StatId, ValidationErrors};
 
@@ -145,19 +146,37 @@ impl StatSheet {
     /// Ce que le joueur voit des statistiques d'un personnage : le rang de
     /// chacune, sans les valeurs internes.
     pub fn lines(&self, values: &[CharacterStat]) -> Vec<StatLine> {
+        self.lines_with(values, &[])
+    }
+
+    /// Même chose, avec les rangs gagnés ou perdus par l'équipement (sans
+    /// sortir de l'échelle). Une statistique non évaluée le reste.
+    pub fn lines_with(&self, values: &[CharacterStat], bonuses: &[StatBonus]) -> Vec<StatLine> {
         let by_stat: HashMap<StatId, &CharacterStat> =
             values.iter().map(|value| (value.stat, value)).collect();
         self.stats
             .iter()
             .map(|stat| {
+                let bonus = bonuses
+                    .iter()
+                    .find(|bonus| bonus.stat == stat.id && bonus.ranks != 0);
+                let shift = bonus.map_or(0, |bonus| bonus.ranks);
                 let rank = by_stat
                     .get(&stat.id)
                     .and_then(|value| value.rank)
-                    .and_then(|rank| self.badge(stat.scale, rank));
+                    .and_then(|rank| {
+                        let scale = self.scale(stat.scale)?;
+                        let (position, _) = scale.rank(rank)?;
+                        let last = scale.ranks.len().checked_sub(1)? as i64;
+                        let shifted = (position as i64 + i64::from(shift)).clamp(0, last);
+                        self.badge(stat.scale, scale.ranks[shifted as usize].id)
+                    });
                 StatLine {
                     name: stat.name.clone(),
                     description: stat.description.clone(),
                     rank,
+                    bonus: shift,
+                    bonus_sources: bonus.map(|bonus| bonus.sources.clone()).unwrap_or_default(),
                 }
             })
             .collect()
@@ -182,8 +201,15 @@ pub struct CharacterStat {
 pub struct StatLine {
     pub name: String,
     pub description: String,
-    /// `None` : pas encore évaluée par le MJ.
+    /// `None` : pas encore évaluée par le MJ. Équipement compris.
     pub rank: Option<RankBadge>,
+    /// Rangs gagnés (ou perdus) grâce à l'équipement, déjà comptés dans
+    /// `rank`.
+    #[serde(default)]
+    pub bonus: i32,
+    /// Les objets qui donnent ce bonus.
+    #[serde(default)]
+    pub bonus_sources: Vec<String>,
 }
 
 /// Un rang tel qu'on l'affiche : nom, couleur, icône, et sa place dans

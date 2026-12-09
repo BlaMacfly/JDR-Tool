@@ -24,8 +24,9 @@ Sommaire :
 16. [Statistiques qualitatives en tables, valeurs internes cachées](#16-statistiques-qualitatives-en-tables-valeurs-internes-cachées)
 17. [Fiche du personnage en JSON, champs ouverts un à un](#17-fiche-du-personnage-en-json-champs-ouverts-un-à-un)
 18. [Compétences : un catalogue, des maîtrises en tables](#18-compétences--un-catalogue-des-maîtrises-en-tables)
-19. [Décisions ouvertes](#19-décisions-ouvertes)
-20. [Risques techniques identifiés](#20-risques-techniques-identifiés)
+19. [Objets : un catalogue, des inventaires ordonnés, des effets calculés](#19-objets--un-catalogue-des-inventaires-ordonnés-des-effets-calculés)
+20. [Décisions ouvertes](#20-décisions-ouvertes)
+21. [Risques techniques identifiés](#21-risques-techniques-identifiés)
 
 ---
 
@@ -626,7 +627,64 @@ capacités ouvertes, garde les autres et ne touche jamais à la maîtrise.
 **Ce que ça coûte.** Deux tables, une migration sans données à convertir.
 L'export devra transporter catalogue et maîtrises (fin de la phase 3).
 
-## 19. Décisions ouvertes
+## 19. Objets : un catalogue, des inventaires ordonnés, des effets calculés
+
+**Décision.** Comme les compétences, les objets sont décrits une fois dans un
+catalogue de la campagne (`item_definitions`), avec les emplacements où ils
+s'équipent (`item_slots`), leurs effets sur les statistiques
+(`item_modifiers`) et les capacités qu'ils confèrent (`item_grants`).
+L'inventaire d'un personnage est une liste ordonnée d'entrées
+(`inventory_entries`) : un objet, une quantité, une note et, si l'entrée est
+équipée, un emplacement. Les emplacements sont des lignes de la campagne
+(`equipment_slots`) que le MJ façonne. Les effets de l'équipement ne sont
+jamais écrits : le serveur les calcule à chaque lecture de la fiche
+(`equipment_effects`, puis `lines_with` et `granted_lines`). Poids et valeur
+sont des entiers en centièmes (`Measure`).
+
+**Pourquoi.**
+
+- *Un catalogue* : pour les raisons de la décision 18. Une « Potion de soins »
+  se décrit une fois, se renomme partout, se compte (« détenue par
+  3 personnages ») avant d'être supprimée.
+- *Des entrées plutôt qu'un compteur par objet* : deux épées identiques
+  peuvent être l'une en main, l'autre au fond du sac, chacune avec sa note ;
+  l'ordre est celui que le joueur choisit.
+- *L'emplacement dans l'entrée* : une entrée n'est équipée qu'à un endroit ;
+  une colonne facultative suffit, et supprimer un emplacement (mise à `NULL`)
+  renvoie naturellement ses objets dans les possessions.
+- *Des effets calculés* : un « rang effectif » stocké devrait être recalculé à
+  chaque changement d'objet, d'échelle, d'emplacement ou d'inventaire, avec le
+  risque d'oublier un cas. Le calcul est pur (`jdr-core`), testé, et ne touche
+  pas au rang saisi par le MJ : retirer l'objet rend exactement le rang
+  d'avant.
+- *Des centièmes entiers* : en virgule flottante, 0,1 + 0,2 ne fait pas 0,3 ;
+  des entiers donnent des totaux exacts, et deux décimales suffisent pour un
+  poids ou un prix.
+- *Le serveur rapproche ce qu'envoie le joueur de la base*, comme pour la
+  fiche et les compétences (décisions 17 et 18) : il ne peut ni gagner un
+  exemplaire, ni se défaire d'un objet de quête, ni équiper un objet où il ne
+  va pas, quel que soit le client.
+
+**Écarté.**
+
+- *L'inventaire en JSON dans la fiche* : impossible de compter les détenteurs
+  d'un objet, de garantir qu'un emplacement existe, ou de retirer un objet
+  supprimé de tous les inventaires.
+- *Des emplacements fixés dans le code* : le cahier des charges veut des
+  emplacements personnalisables ; huit sont proposés, le MJ en fait ce qu'il
+  veut.
+- *Montrer aux joueurs la valeur interne d'un effet* : même règle que pour les
+  statistiques (décision 16) ; ils lisent « Force +1 rang ».
+- *Des effets conditionnels (« +2 la nuit »)* : ils relèvent du moteur de
+  règles (phase 6) ; d'ici là, le champ « Effets » les décrit en texte.
+
+**Ce que ça coûte.** Six tables, et une migration qui crée aussi les
+emplacements par défaut des campagnes existantes. Le transfert d'un personnage
+recopie les objets que la campagne d'arrivée ne connaît pas, illustration
+comprise. L'export devra transporter catalogue, emplacements et inventaires
+(fin de la phase 3).
+
+## 20. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -679,7 +737,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 20. Risques techniques identifiés
+## 21. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

@@ -14,6 +14,7 @@ use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading, Portrait, TextArea, TextField};
 use crate::pages::abilities::CharacterAbilitiesEditor;
+use crate::pages::inventory::CharacterInventoryEditor;
 use crate::pages::members::MembersFeed;
 use crate::pages::sheet::{SheetEditor, SheetInputs, every_field};
 use crate::pages::stats::CharacterStatsEditor;
@@ -584,6 +585,7 @@ fn CharacterEditor(
 
             <CharacterStatsEditor campaign=campaign character=id />
             <CharacterAbilitiesEditor campaign=campaign character=id />
+            <CharacterInventoryEditor campaign=campaign character=id />
 
             <div class="panel">
                 <h2>"Déplacer ou supprimer"</h2>

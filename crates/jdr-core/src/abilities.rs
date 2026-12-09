@@ -181,6 +181,9 @@ pub struct AbilityLine {
     pub note: String,
     /// Le joueur peut la prendre ou la retirer lui-même.
     pub open_to_players: bool,
+    /// Conférée par ces objets équipés (le personnage ne l'a pas en propre).
+    #[serde(default)]
+    pub granted_by: Vec<String>,
 }
 
 impl AbilityLine {
@@ -195,6 +198,7 @@ impl AbilityLine {
             rank: None,
             note: String::new(),
             open_to_players: definition.open_to_players,
+            granted_by: Vec::new(),
         }
     }
 }

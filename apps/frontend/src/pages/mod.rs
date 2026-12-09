@@ -6,6 +6,8 @@ pub mod dice;
 pub mod gm;
 pub mod history;
 pub mod home;
+pub mod inventory;
+pub mod items;
 pub mod members;
 pub mod player;
 pub mod player_campaign;

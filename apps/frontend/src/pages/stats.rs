@@ -91,7 +91,19 @@ pub fn StatList(stats: Vec<StatLine>) -> impl IntoView {
                     let label = format!("Rang {} sur {}", badge.position, badge.out_of);
                     view! {
                         <li class="stat-line">
-                            <span class="stat-name" title=line.description>{line.name}</span>
+                            <span class="stat-name" title=line.description>
+                                {line.name}
+                                {(line.bonus != 0).then(|| view! {
+                                    <span class="stat-bonus">
+                                        {format!(
+                                            "{} {} ({})",
+                                            jdr_core::inventory::signed(line.bonus),
+                                            if line.bonus.unsigned_abs() > 1 { "rangs" } else { "rang" },
+                                            line.bonus_sources.join(", "),
+                                        )}
+                                    </span>
+                                })}
+                            </span>
                             <RankBadgeView badge=badge />
                             <span class="rank-meter" role="img" aria-label=label.clone() title=label>
                                 <span

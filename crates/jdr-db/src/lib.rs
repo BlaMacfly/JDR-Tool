@@ -16,6 +16,7 @@ mod convert;
 mod dice;
 mod export;
 mod history;
+mod inventory;
 mod members;
 mod sessions;
 mod stats;

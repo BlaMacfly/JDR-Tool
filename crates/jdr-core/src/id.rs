@@ -112,6 +112,21 @@ typed_id!(
     AbilityId
 );
 
+typed_id!(
+    /// Identifiant d'un objet du catalogue d'une campagne.
+    ItemId
+);
+
+typed_id!(
+    /// Identifiant d'un emplacement d'équipement.
+    EquipmentSlotId
+);
+
+typed_id!(
+    /// Identifiant d'une entrée de l'inventaire d'un personnage.
+    InventoryEntryId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

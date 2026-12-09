@@ -2299,7 +2299,701 @@ textarea.input {
     accent-color: var(--gold-500);
 }
 
+/* Objets, équipement et inventaire */
+
+.item-group,
+.item-catalog,
+.item-editor,
+.give-form,
+.inventory-board,
+.inventory-add,
+.equipment-effects,
+.character-inventory,
+.slot-rows {
+    align-self: stretch;
+}
+
+.item-group + .item-group {
+    margin-top: 1rem;
+}
+
+.item-group h3,
+.inventory-bag-head h4,
+.equipment-effects h4 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gold-400);
+}
+
+.item-group h3 {
+    margin-bottom: 0.5rem;
+}
+
+.item-catalog,
+.inventory-list,
+.slot-rows,
+.modifier-rows,
+.equipment-slot-items {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.item-catalog,
+.modifier-rows {
+    gap: 0.5rem;
+}
+
+.modifier-rows:empty {
+    display: none;
+}
+
+.item-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+}
+
+.item-summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.9rem;
+}
+
+.item-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.item-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.6rem;
+}
+
+.item-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.item-meta {
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.item-description {
+    margin: 0.2rem 0 0;
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.item-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.4rem;
+}
+
+.item-effect-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    margin: 0.15rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.88rem;
+    color: var(--verdant);
+}
+
+.item-effect-lines li::before {
+    content: "\2726\00a0";
+    color: var(--gold-500);
+}
+
+.item-thumb {
+    flex: none;
+    width: 2.4rem;
+    height: 2.4rem;
+    border: 1px solid var(--border-gold);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    object-fit: cover;
+}
+
+.item-thumb-large {
+    width: 3.6rem;
+    height: 3.6rem;
+}
+
+.item-thumb-empty {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 30% 25%, var(--gold-900), var(--surface-sunken));
+    color: var(--gold-400);
+    font-size: 1.1rem;
+    line-height: 1;
+}
+
+.item-thumb-large.item-thumb-empty {
+    font-size: 1.6rem;
+}
+
+.rarity {
+    display: inline-block;
+    padding: 0.05rem 0.5rem;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.rarity-common {
+    color: #a9a6b6;
+}
+
+.rarity-uncommon {
+    color: var(--verdant);
+}
+
+.rarity-rare {
+    color: #6ea8ff;
+}
+
+.rarity-epic {
+    color: #b39bff;
+}
+
+.rarity-legendary {
+    color: var(--gold-400);
+}
+
+.rarity-unique {
+    color: var(--ember);
+}
+
+.item-search {
+    max-width: 22rem;
+}
+
+.item-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+
+.item-editor-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.8rem 1rem;
+}
+
+.item-editor-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.8rem 1rem;
+}
+
+textarea.input.item-short-text {
+    min-height: 3.8rem;
+}
+
+.item-image-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.8rem;
+}
+
+.item-fieldset {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0.7rem 0.9rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+}
+
+.item-fieldset legend {
+    padding: 0 0.4rem;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gold-400);
+}
+
+.item-fieldset .field-hint {
+    margin: 0;
+}
+
+.item-slot-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    gap: 0.35rem 0.8rem;
+}
+
+.modifier-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.modifier-row select {
+    flex: 1 1 10rem;
+    width: auto;
+}
+
+.modifier-row .modifier-number {
+    flex: 0 1 8rem;
+    width: 8rem;
+}
+
+.modifier-error {
+    flex-basis: 100%;
+}
+
+.item-grant-add {
+    max-width: 24rem;
+}
+
+.chip-removable {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding-right: 0.3rem;
+}
+
+.chip-remove {
+    padding: 0 0.25rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.chip-remove:hover,
+.chip-remove:focus-visible {
+    background: rgba(240, 207, 138, 0.15);
+    outline: none;
+}
+
+.icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.1rem;
+    min-height: 2.1rem;
+    padding: 0 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface);
+    color: var(--ink-soft);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled),
+.icon-button:focus-visible {
+    border-color: var(--gold-500);
+    color: var(--gold-300);
+    outline: none;
+}
+
+.icon-button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.give-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.6rem 0.9rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px dashed var(--border-gold);
+    border-radius: var(--radius-small);
+}
+
+.give-form .field {
+    flex: 1 1 12rem;
+}
+
+.give-form .give-quantity {
+    flex: 0 1 7rem;
+}
+
+.slot-rows {
+    gap: 0.45rem;
+}
+
+.slot-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 3.3rem auto;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.slot-row .input {
+    padding: 0.45rem 0.5rem;
+    font-size: 0.95rem;
+}
+
+.slot-row .slot-capacity {
+    padding-right: 0.2rem;
+}
+
+.slot-row-actions {
+    display: flex;
+    gap: 0.2rem;
+}
+
+.slot-row-actions .icon-button {
+    min-width: 1.75rem;
+    min-height: 2.1rem;
+    padding: 0 0.3rem;
+}
+
+.slot-row-error {
+    grid-column: 1 / -1;
+}
+
+.inventory-board {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.equipment-slots {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr));
+    gap: 0.6rem;
+}
+
+.equipment-slot {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    min-height: 4.6rem;
+    padding: 0.55rem 0.65rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+    transition: border-color 120ms ease, background 120ms ease;
+}
+
+.equipment-slot-filled {
+    border-style: solid;
+    border-color: var(--border-gold);
+}
+
+.equipment-slot-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-family: var(--font-display);
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--gold-400);
+}
+
+.equipment-slot-count {
+    font-family: var(--font-body);
+    letter-spacing: 0;
+    color: var(--ink-faint);
+}
+
+.equipment-slot-empty {
+    font-size: 0.85rem;
+    font-style: italic;
+    color: var(--ink-faint);
+}
+
+.equipment-slot-items {
+    gap: 0.3rem;
+}
+
+.slot-item {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-width: 0;
+    font-size: 0.9rem;
+}
+
+.slot-item .item-thumb {
+    width: 1.8rem;
+    height: 1.8rem;
+    font-size: 0.9rem;
+}
+
+.slot-item-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.slot-item .icon-button {
+    min-width: 1.7rem;
+    min-height: 1.7rem;
+    font-size: 0.75rem;
+}
+
+.slot-item[draggable="true"],
+.inventory-row[draggable="true"] {
+    cursor: grab;
+}
+
+.inventory-dragging .equipment-slot.drop-allowed {
+    border-color: var(--gold-500);
+    background: rgba(200, 148, 58, 0.08);
+}
+
+.equipment-slot.drop-over {
+    border-style: solid;
+    border-color: var(--gold-300);
+    background: rgba(200, 148, 58, 0.16);
+}
+
+.inventory-bag {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    border-radius: var(--radius-small);
+}
+
+.inventory-bag.drop-over {
+    outline: 1px dashed var(--gold-500);
+    outline-offset: 4px;
+}
+
+.inventory-bag-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.3rem 1rem;
+}
+
+.inventory-totals {
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.inventory-list {
+    gap: 0.45rem;
+}
+
+.inventory-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+}
+
+.inventory-row-equipped {
+    border-left: 3px solid var(--gold-500);
+}
+
+.inventory-row.drop-over {
+    box-shadow: 0 -3px 0 var(--gold-400);
+}
+
+.inventory-row.dragging {
+    opacity: 0.45;
+}
+
+.inventory-row-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.7rem;
+}
+
+.drag-handle {
+    color: var(--ink-faint);
+    font-size: 1.1rem;
+    user-select: none;
+}
+
+.inventory-row-title {
+    display: flex;
+    flex: 1 1 11rem;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+}
+
+.item-toggle {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.item-toggle:hover,
+.item-toggle:focus-visible {
+    color: var(--gold-300);
+    text-decoration: underline;
+    outline: none;
+}
+
+.inventory-row-meta {
+    font-size: 0.82rem;
+    color: var(--ink-faint);
+}
+
+.inventory-quantity {
+    font-weight: 600;
+    color: var(--gold-300);
+}
+
+.inventory-row .inventory-quantity-input {
+    width: 5.2rem;
+    padding: 0.35rem 0.5rem;
+}
+
+.inventory-row .inventory-slot-select {
+    width: auto;
+    max-width: 15rem;
+    padding: 0.35rem 0.5rem;
+}
+
+.slot-badge {
+    padding: 0.1rem 0.55rem;
+    border: 1px solid var(--border-gold);
+    border-radius: 999px;
+    background: var(--gold-900);
+    color: var(--gold-300);
+    font-size: 0.8rem;
+}
+
+.inventory-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.inventory-kept {
+    font-size: 0.8rem;
+    font-style: italic;
+    color: var(--ink-faint);
+}
+
+.inventory-row .inventory-note {
+    padding: 0.35rem 0.6rem;
+    font-size: 0.9rem;
+}
+
+.inventory-note-text {
+    margin: 0;
+    font-size: 0.9rem;
+    font-style: italic;
+    color: var(--gold-300);
+}
+
+.item-details {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid var(--border);
+}
+
+.item-details p {
+    margin: 0;
+}
+
+.item-detail-text {
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+
+.item-detail-text strong {
+    color: var(--ink);
+}
+
+.equipment-effects {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--border-gold);
+    border-radius: var(--radius-small);
+    background: rgba(200, 148, 58, 0.06);
+}
+
+.inventory-add {
+    max-width: 24rem;
+}
+
+.character-inventory {
+    margin-top: 1rem;
+}
+
+.character-inventory h3 {
+    margin: 0 0 0.6rem;
+}
+
+.stat-bonus {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--verdant);
+}
+
+.ability-granted {
+    margin: 0.2rem 0 0;
+    font-size: 0.85rem;
+    color: var(--verdant);
+}
+
 @media (max-width: 820px) {
+    .item-summary {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .item-actions {
+        grid-column: 1 / -1;
+        justify-content: flex-start;
+    }
+
     .ability-entry-fields {
         grid-template-columns: 1fr;
     }

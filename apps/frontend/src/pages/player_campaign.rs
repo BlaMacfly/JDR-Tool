@@ -22,6 +22,7 @@ use crate::components::{
 use crate::js;
 use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
+use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
 use crate::pages::stats::StatList;
 
@@ -348,20 +349,47 @@ fn MyCharacter(
         data.with(|d| d.as_ref().map(|d| d.editable_fields).unwrap_or_default())
     });
     let opens = move |field: SheetField| editable.with(|fields| fields.contains(field));
-    // La fiche elle-même a des champs ouverts (le portrait et les compétences
-    // se changent à part).
+    // La fiche elle-même a des champs ouverts (le portrait, les compétences
+    // et l'inventaire se changent à part).
     let edits_sheet = move || {
         can_edit.get()
             && editable.with(|fields| {
-                fields
-                    .iter()
-                    .any(|field| !matches!(field, SheetField::Portrait | SheetField::Abilities))
+                fields.iter().any(|field| {
+                    !matches!(
+                        field,
+                        SheetField::Portrait | SheetField::Abilities | SheetField::Inventory
+                    )
+                })
             })
     };
     let abilities = Memo::new(move |_| {
         character.with(|c| c.as_ref().map(|c| c.abilities.clone()).unwrap_or_default())
     });
+    // Celles que l'équipement confère s'affichent avec les siennes.
+    let granted = Memo::new(move |_| {
+        character.with(|c| {
+            c.as_ref()
+                .map(|c| c.granted_abilities.clone())
+                .unwrap_or_default()
+        })
+    });
+    let shown_abilities = Signal::derive(move || {
+        let mut all = abilities.get();
+        all.extend(granted.get());
+        all
+    });
     let choosing = RwSignal::new(false);
+    let inventory = Memo::new(move |_| {
+        character.with(|c| c.as_ref().map(|c| c.inventory.clone()).unwrap_or_default())
+    });
+    let equipment_slots = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .map(|d| d.equipment_slots.clone())
+                .unwrap_or_default()
+        })
+    });
+    let arranging = RwSignal::new(false);
 
     let editing = RwSignal::new(false);
     let releasing = RwSignal::new(false);
@@ -556,16 +584,18 @@ fn MyCharacter(
                     {move || view! { <StatList stats=stats.get() /> }}
                 </section>
             </Show>
-            <Show when=move || !abilities.with(Vec::is_empty) || opens(SheetField::Abilities)>
+            <Show when=move || {
+                !shown_abilities.with(Vec::is_empty) || opens(SheetField::Abilities)
+            }>
                 <section class="character-abilities" aria-label="Compétences et capacités">
                     <h3>"Compétences et capacités"</h3>
                     <Show
                         when=move || choosing.get()
                         fallback=move || view! {
-                            <Show when=move || abilities.with(Vec::is_empty)>
+                            <Show when=move || shown_abilities.with(Vec::is_empty)>
                                 <p class="muted">"Aucune pour l'instant."</p>
                             </Show>
-                            <AbilityList abilities=abilities />
+                            <AbilityList abilities=shown_abilities />
                             <Show when=move || opens(SheetField::Abilities)>
                                 <div class="form-actions">
                                     <button type="button" class="button" on:click=move |_| choosing.set(true)>
@@ -594,6 +624,41 @@ fn MyCharacter(
                                     }
                                 />
                             }
+                        }}
+                    </Show>
+                </section>
+            </Show>
+            <Show when=move || !inventory.with(Vec::is_empty)>
+                <section class="character-inventory" aria-label="Inventaire et équipement">
+                    <h3>"Inventaire et équipement"</h3>
+                    <Show
+                        when=move || arranging.get()
+                        fallback=move || view! {
+                            {move || view! {
+                                <InventoryView lines=inventory.get() slots=equipment_slots.get() />
+                            }}
+                            <Show when=move || opens(SheetField::Inventory)>
+                                <div class="form-actions">
+                                    <button type="button" class="button" on:click=move |_| arranging.set(true)>
+                                        "Ranger mon inventaire"
+                                    </button>
+                                </div>
+                            </Show>
+                        }
+                    >
+                        {move || view! {
+                            <PlayerInventoryEditor
+                                campaign=campaign
+                                character=id
+                                lines=inventory.get_untracked()
+                                slots=equipment_slots.get_untracked()
+                                on_done=move |changed| {
+                                    arranging.set(false);
+                                    if changed {
+                                        on_changed();
+                                    }
+                                }
+                            />
                         }}
                     </Show>
                 </section>

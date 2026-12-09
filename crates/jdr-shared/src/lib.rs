@@ -9,9 +9,10 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use jdr_core::{
     AbilityDefinition, AbilityId, AbilityLine, AssetId, Campaign, CampaignId, CampaignStatus,
-    ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, FieldError, GameSession,
-    GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId,
-    Role, RollVisibility, SheetFields, StatId, StatLine, StatSheet, User, UserId,
+    ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, EquipmentSlot,
+    EquipmentSlotId, FieldError, GameSession, GameSessionStatus, InventoryLine, ItemDefinition,
+    ItemId, JoinPolicy, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId, Role,
+    RollVisibility, SheetFields, StatDefinition, StatId, StatLine, StatSheet, User, UserId,
 };
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
@@ -215,6 +216,47 @@ pub mod routes {
         format!("{CAMPAIGNS}/{id}/characters/{character}/abilities")
     }
 
+    /// Catalogue d'objets (`GET`, `POST`).
+    pub fn campaign_items(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/items")
+    }
+
+    /// Un objet du catalogue (`PUT`, `DELETE`).
+    pub fn campaign_item(id: impl std::fmt::Display, item: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/items/{item}")
+    }
+
+    /// Illustration d'un objet (`PUT` avec l'image, `DELETE`).
+    pub fn campaign_item_image(id: impl std::fmt::Display, item: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/items/{item}/image")
+    }
+
+    /// Donner un objet à un personnage (`POST`).
+    pub fn campaign_item_give(id: impl std::fmt::Display, item: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/items/{item}/give")
+    }
+
+    /// Emplacements d'équipement de la campagne (`PUT`).
+    pub fn campaign_equipment_slots(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/equipment-slots")
+    }
+
+    /// Inventaire d'un personnage, vu par le MJ (`GET`, `PUT`).
+    pub fn campaign_character_inventory(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/inventory")
+    }
+
+    /// Inventaire rangé par le joueur (`PUT`).
+    pub fn player_character_inventory(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/inventory")
+    }
+
     /// Compétences et capacités choisies par le joueur (`PUT`).
     pub fn player_character_abilities(
         id: impl std::fmt::Display,
@@ -364,6 +406,9 @@ pub struct PlayerCampaignView {
     /// ouvre ce champ.
     #[serde(default)]
     pub ability_choices: Vec<AbilityLine>,
+    /// Les emplacements d'équipement de la campagne.
+    #[serde(default)]
+    pub equipment_slots: Vec<EquipmentSlot>,
 }
 
 impl PlayerCampaignView {
@@ -377,10 +422,16 @@ impl PlayerCampaignView {
             .flat_map(|member| &member.characters)
             .chain(self.available_characters.iter().flatten())
             .filter_map(|card| card.portrait);
+        let items = self
+            .my_characters
+            .iter()
+            .flat_map(|c| &c.inventory)
+            .filter_map(|line| line.item.image);
         self.illustration
             .into_iter()
             .chain(self.my_characters.iter().filter_map(|c| c.portrait))
             .chain(cards)
+            .chain(items)
             .collect()
     }
 }
@@ -445,6 +496,12 @@ pub struct OwnCharacter {
     /// Ses compétences et capacités, avec leur maîtrise.
     #[serde(default)]
     pub abilities: Vec<AbilityLine>,
+    /// Celles que lui confère son équipement, sans qu'il les ait en propre.
+    #[serde(default)]
+    pub granted_abilities: Vec<AbilityLine>,
+    /// Son inventaire, dans son ordre, avec les objets équipés.
+    #[serde(default)]
+    pub inventory: Vec<InventoryLine>,
 }
 
 impl From<Character> for OwnCharacter {
@@ -459,6 +516,8 @@ impl From<Character> for OwnCharacter {
             sheet: character.sheet,
             stats: Vec::new(),
             abilities: Vec::new(),
+            granted_abilities: Vec::new(),
+            inventory: Vec::new(),
         }
     }
 }
@@ -486,6 +545,35 @@ pub struct AbilityCatalogView {
     pub abilities: Vec<AbilityDefinition>,
     #[serde(default)]
     pub usage: HashMap<AbilityId, u32>,
+}
+
+/// Catalogue d'objets et emplacements d'équipement, vus par le MJ, avec ce
+/// qu'il faut pour décrire leurs effets (statistiques, capacités) et le
+/// nombre de personnages qui possèdent chaque objet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemCatalogView {
+    pub items: Vec<ItemDefinition>,
+    pub slots: Vec<EquipmentSlot>,
+    #[serde(default)]
+    pub usage: HashMap<ItemId, u32>,
+    /// Objets équipés à chaque emplacement, tous personnages confondus.
+    #[serde(default)]
+    pub slot_usage: HashMap<EquipmentSlotId, u32>,
+    #[serde(default)]
+    pub stats: Vec<StatDefinition>,
+    #[serde(default)]
+    pub abilities: Vec<AbilityDefinition>,
+    /// La campagne tient des valeurs internes (système hybride) : les effets
+    /// des objets peuvent en ajouter.
+    #[serde(default)]
+    pub internal_values: bool,
+}
+
+/// Donner des exemplaires d'un objet à un personnage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GiveItem {
+    pub character: CharacterId,
+    pub quantity: u32,
 }
 
 /// Un joueur du groupe et ses personnages.

@@ -1,5 +1,6 @@
 //! Fiche d'une campagne côté MJ, en onglets : informations, illustration et
-//! export, joueurs et invitation, personnages, séances, dés, historique.
+//! export, joueurs et invitation, personnages, statistiques, compétences,
+//! objets, séances, dés, historique.
 
 use jdr_core::{AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError};
 use jdr_shared::{Empty, routes};
@@ -16,6 +17,7 @@ use crate::pages::abilities::AbilitiesPanel;
 use crate::pages::characters::CharactersPanel;
 use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
+use crate::pages::items::ItemsPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::sessions::SessionsPanel;
 use crate::pages::stats::StatsPanel;
@@ -28,18 +30,20 @@ enum Tab {
     Characters,
     Stats,
     Abilities,
+    Items,
     Sessions,
     Dice,
     History,
 }
 
 impl Tab {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
         Self::Stats,
         Self::Abilities,
+        Self::Items,
         Self::Sessions,
         Self::Dice,
         Self::History,
@@ -52,6 +56,7 @@ impl Tab {
             Self::Characters => "personnages",
             Self::Stats => "statistiques",
             Self::Abilities => "competences",
+            Self::Items => "objets",
             Self::Sessions => "seances",
             Self::Dice => "des",
             Self::History => "historique",
@@ -65,6 +70,7 @@ impl Tab {
             Self::Characters => "Personnages",
             Self::Stats => "Statistiques",
             Self::Abilities => "Compétences",
+            Self::Items => "Objets",
             Self::Sessions => "Séances",
             Self::Dice => "Dés",
             Self::History => "Historique",
@@ -357,6 +363,13 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             <AbilitiesPanel
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Abilities)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Items>
+            <ItemsPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Items)
             />
         </div>
 

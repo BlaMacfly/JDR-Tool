@@ -21,6 +21,7 @@ use crate::campaigns::{
 use crate::characters::sheet_json;
 use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
 use crate::history::{NewChange, insert_change, known_actions};
+use crate::inventory::seed_default_slots;
 use crate::stats::seed_default_sheet;
 use crate::{Database, DbError, DbResult};
 
@@ -374,6 +375,7 @@ impl Database {
         // Le format d'export ne porte pas encore les statistiques : la
         // campagne importée reçoit celles par défaut.
         seed_default_sheet(&mut tx, id).await?;
+        seed_default_slots(&mut tx, id).await?;
         record_import(&mut tx, id, gm, &source.name, &now).await?;
 
         tx.commit().await?;

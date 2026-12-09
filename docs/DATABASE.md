@@ -414,6 +414,92 @@ Une statistique se lit dans une **échelle de rangs** définie par le MJ
 - **Export** : pas encore transporté (prévu à la fin de la phase 3, avec les
   statistiques).
 
+### Inventaire et équipement : `equipment_slots`, `item_definitions`, `item_slots`, `item_modifiers`, `item_grants`, `inventory_entries`
+
+`equipment_slots` — emplacements d'équipement de la campagne, dans l'ordre
+d'affichage :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 (v4 pour ceux que la migration a créés) |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée avec `position` | campagne |
+| `position` | INTEGER | | rang d'affichage |
+| `name` | TEXT | non vide | nom (40 caractères max., unique dans la campagne sans tenir compte de la casse) |
+| `capacity` | INTEGER | 1 à 10, défaut 1 | objets équipés à la fois |
+| `created_at`, `updated_at` | TEXT | | création, dernière modification |
+
+`item_definitions` — catalogue d'objets de la campagne :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée | campagne |
+| `category` | TEXT | `weapon` \| `armor` \| `accessory` \| `consumable` \| `resource` \| `quest` \| `magic` \| `material` \| `misc` | arme, armure, accessoire, consommable, ressource, objet de quête, objet magique, matériau, divers |
+| `name` | TEXT | non vide | nom (80 caractères max.) |
+| `description` | TEXT | défaut `''` | description (4 000 caractères max.) |
+| `image_id` | TEXT | → `assets`, mise à `NULL`, indexée, facultatif | illustration |
+| `rarity` | TEXT | `common` \| `uncommon` \| `rare` \| `epic` \| `legendary` \| `unique`, défaut `common` | rareté |
+| `weight`, `value` | INTEGER | facultatifs, 0 à 100 000 000 000 | poids et valeur d'un exemplaire, **en centièmes** (1,5 → 150) |
+| `properties` | TEXT | tableau JSON, défaut `[]` | propriétés courtes (« Tranchant », 20 au plus, 40 caractères chacune) |
+| `effects`, `conditions` | TEXT | défaut `''` | effets et conditions d'utilisation, en texte (2 000 caractères max.) |
+| `created_at`, `updated_at` | TEXT | | création, dernière modification |
+
+Liens d'un objet, supprimés avec lui :
+
+| Table | Colonnes | Description |
+|---|---|---|
+| `item_slots` | `item_id`, `slot_id` (→ `equipment_slots`, cascade, indexée) | emplacements où il s'équipe ; aucun : il ne s'équipe pas |
+| `item_modifiers` | `item_id`, `stat_id` (→ `stat_definitions`, cascade, indexée), `position`, `ranks` (±10), `value` (±1 000 000) | effet sur une statistique tant qu'il est équipé : rangs gagnés ou perdus, valeur interne ajoutée |
+| `item_grants` | `item_id`, `ability_id` (→ `ability_definitions`, cascade, indexée), `position` | capacités conférées tant qu'il est équipé |
+
+`inventory_entries` — inventaire de chaque personnage, dans l'ordre choisi :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `character_id` | TEXT | → `characters`, cascade, indexée avec `position` | personnage |
+| `item_id` | TEXT | → `item_definitions`, cascade, indexée | objet |
+| `position` | INTEGER | | rang dans l'inventaire |
+| `quantity` | INTEGER | 1 à 1 000 000 | exemplaires |
+| `note` | TEXT | défaut `''` | note (500 caractères max.) |
+| `slot_id` | TEXT | → `equipment_slots`, mise à `NULL`, indexée, facultatif | emplacement où l'entrée est équipée ; `NULL` : dans les possessions |
+| `updated_at` | TEXT | | dernière modification |
+
+- **Limites** : 1 000 objets par campagne, 200 entrées par inventaire,
+  30 emplacements, 20 effets sur les statistiques et 20 capacités conférées
+  par objet (`jdr-core`, `inventory.rs`).
+- **Emplacements par défaut** : Tête, Torse, Jambes, Pieds, Mains, Main
+  principale, Main secondaire (un objet chacun) et Accessoires (quatre), créés
+  avec chaque campagne, et par la migration pour les campagnes existantes. Le
+  MJ les renomme, les réordonne, en ajoute ou en retire.
+- **Équipement** : une entrée ne s'équipe qu'à un emplacement que son objet
+  accepte, dans la limite de sa capacité. Quand le MJ retire un emplacement,
+  réduit sa capacité ou change les emplacements d'un objet, les entrées qui
+  n'y ont plus leur place retournent dans les possessions, les premières de
+  l'inventaire gardant la leur.
+- **Effets** : tant qu'il est équipé, un objet déplace le rang d'une
+  statistique dans son échelle (sans en dépasser les extrémités ; une
+  statistique non évaluée le reste), ajoute sa valeur interne et confère ses
+  capacités au personnage qui ne les a pas déjà. Une entrée compte une fois,
+  quelle que soit sa quantité. Rien de tout cela n'est écrit : les effets sont
+  recalculés à chaque lecture (`equipment_effects`), et le rang saisi par le
+  MJ ne change pas.
+- **Joueurs** : ils voient leur inventaire (illustrations comprises), les
+  emplacements et l'effet de leur équipement sur les rangs, jamais les valeurs
+  internes ni la valeur interne d'un effet. Si le MJ leur ouvre le champ
+  `inventory`, ils réordonnent, équipent, annotent, utilisent ou jettent ; le
+  serveur rapproche leur liste de la base (`merge_player_inventory`) : jamais
+  plus d'exemplaires qu'avant, jamais un objet de quête en moins.
+- **Don** : donner un objet ajoute les exemplaires à une entrée du même objet,
+  non équipée et sans note, sinon crée une entrée en fin d'inventaire.
+- **Transfert** : chaque objet est retrouvé dans la campagne d'arrivée par sa
+  catégorie et son nom (sans tenir compte de la casse), ou y est recopié avec
+  son illustration, ses emplacements, effets et capacités retrouvés par leur
+  nom ; l'entrée reste équipée si l'emplacement du même nom l'accepte. Les
+  objets qui ne trouvent pas de place dans un catalogue plein sont laissés.
+- **Export** : pas encore transporté (prévu à la fin de la phase 3, avec les
+  statistiques et les compétences).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -437,7 +523,8 @@ pour la règle des sauvegardes automatiques.
   de ses personnages et de ses séances ; changements d'état ; arrivées, départs,
   refus et exclusions de joueurs ; attribution, choix et transfert de
   personnages ; images ; code d'accès ; règles de lancer ; échelles de rangs
-  et statistiques, rangs des personnages ; export et import ;
+  et statistiques, rangs des personnages ; compétences et capacités ; objets,
+  emplacements, dons et inventaires ; export et import ;
   sauvegardes et restaurations. Les codes d'action et leurs libellés sont dans
   `jdr-core::history`.
 - **Ce qui ne l'est pas** : le contenu des textes (une description modifiée est
@@ -460,8 +547,6 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
 | Table | Contenu |
 |---|---|
-| `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |
-| `equipment_slots`, `equipped_items` | emplacements définis par le MJ et objets équipés |
 | `journal_entries` | notes du joueur et publications du MJ, visibilité privée/publique |
 
 ### Phase 4 — univers et cartes

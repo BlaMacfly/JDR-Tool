@@ -824,6 +824,11 @@ pub fn AbilityList(#[prop(into)] abilities: Signal<Vec<AbilityLine>>) -> impl In
                                             {(!line.note.is_empty()).then(|| view! {
                                                 <p class="ability-note-text">{line.note.clone()}</p>
                                             })}
+                                            {(!line.granted_by.is_empty()).then(|| view! {
+                                                <p class="ability-granted">
+                                                    {format!("Conférée par l'équipement : {}", line.granted_by.join(", "))}
+                                                </p>
+                                            })}
                                         </li>
                                     }).collect_view()}
                                 </ul>

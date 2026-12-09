@@ -148,8 +148,15 @@ l'application complète).
   jamais montrée aux joueurs)
 - ✅ Champs modifiables par le joueur, au choix du MJ, champ par champ ; le
   serveur ignore tout le reste
-- ⬜ Inventaire (catégories, glisser-déposer) et équipement (emplacements
-  personnalisables, effets sur les statistiques)
+- ✅ Inventaire et équipement : catalogue d'objets de la campagne (neuf
+  catégories, rareté, illustration, poids, valeur, propriétés, effets,
+  conditions), dons aux personnages ; emplacements personnalisables (huit par
+  défaut, capacité de chacun) ; tableau d'inventaire avec glisser-déposer
+  (et boutons au clavier ou au doigt), totaux de poids et de valeur ; effets
+  de l'équipement sur les rangs des statistiques et capacités conférées,
+  calculés sans toucher aux rangs saisis ; le joueur range son inventaire si
+  le MJ le permet (jamais d'exemplaire en plus, jamais un objet de quête en
+  moins)
 - ✅ Compétences et capacités : catalogue de la campagne (compétences, passifs,
   capacités actives, talents, techniques, pouvoirs, aptitudes raciales et de
   classe), maîtrise lue dans une échelle de rangs, valeur interne facultative ;

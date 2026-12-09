@@ -36,11 +36,11 @@ d'abonnement, pas de serveur central.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Inventaire, équipement, journal |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Journal personnel et publications du MJ |
 | Compte du MJ, identités de joueurs sans mot de passe | Univers, cartes imbriquées, brouillard de guerre |
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Factions, politique, monde vivant |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | Magie et moteur de règles personnalisables |
-| Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) | Jeu en temps réel, connexion sans redirection de port |
+| Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) | Jeu en temps réel, connexion sans redirection de port |
 | Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | PostgreSQL pour les serveurs à nombreux joueurs |
 | Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) | |
 

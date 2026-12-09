@@ -8,6 +8,7 @@ use sqlx::SqliteConnection;
 use crate::abilities::carry_abilities_over;
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
+use crate::inventory::carry_inventory_over;
 use crate::stats::carry_stats_over;
 use crate::{Database, DbError, DbResult};
 
@@ -421,6 +422,7 @@ impl Database {
         .await?;
         carry_stats_over(&mut tx, id, from, to).await?;
         carry_abilities_over(&mut tx, id, from, to).await?;
+        carry_inventory_over(&mut tx, id, from, to).await?;
         tx.commit().await?;
         self.character(to, id).await
     }

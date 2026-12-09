@@ -8,10 +8,13 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use jdr_core::abilities::{ability_lines, merge_player_abilities};
+use jdr_core::inventory::{
+    check_inventory, equipment_effects, granted_lines, inventory_lines, merge_player_inventory,
+};
 use jdr_core::{
     AbilityDefinition, AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterId,
-    CharacterProfile, MembershipStatus, PlayerAbility, SheetField, SheetFields, StatSheet, User,
-    UserId,
+    CharacterProfile, EquipmentSlot, InventoryEntryDraft, ItemDefinition, MembershipStatus,
+    PlayerAbility, PlayerInventoryEntry, SheetField, SheetFields, StatSheet, User, UserId,
 };
 use jdr_db::NewChange;
 use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
@@ -39,6 +42,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/player/campaigns/{id}/characters/{character}/abilities",
             put(choose_abilities),
+        )
+        .route(
+            "/player/campaigns/{id}/characters/{character}/inventory",
+            put(arrange_inventory),
         )
         .route(
             "/player/campaigns/{id}/characters/{character}/claim",
@@ -88,6 +95,7 @@ pub(crate) async fn player_view(
         can_edit_characters: false,
         editable_fields: SheetFields::empty(),
         ability_choices: Vec::new(),
+        equipment_slots: Vec::new(),
     };
     if !detail || membership != MembershipStatus::Approved {
         return Ok(view);
@@ -122,14 +130,18 @@ pub(crate) async fn player_view(
             .map(AbilityLine::of)
             .collect();
     }
+    view.equipment_slots = rules.slots;
     Ok(view)
 }
 
-/// Ce qu'il faut pour montrer un personnage à son joueur : les statistiques
-/// et le catalogue des compétences de la campagne.
+/// Ce qu'il faut pour montrer un personnage à son joueur : les statistiques,
+/// le catalogue des compétences, celui des objets et les emplacements
+/// d'équipement de la campagne.
 struct CharacterRules {
     sheet: StatSheet,
     catalog: Vec<AbilityDefinition>,
+    items: Vec<ItemDefinition>,
+    slots: Vec<EquipmentSlot>,
 }
 
 impl CharacterRules {
@@ -137,12 +149,15 @@ impl CharacterRules {
         Ok(Self {
             sheet: state.db.stat_sheet(campaign).await?,
             catalog: state.db.abilities(campaign).await?,
+            items: state.db.items(campaign).await?,
+            slots: state.db.equipment_slots(campaign).await?,
         })
     }
 
     /// Un personnage tel que le voit son joueur : sa fiche, le rang de chacune
-    /// de ses statistiques, ses compétences et leur maîtrise ; jamais les notes
-    /// du MJ ni les valeurs internes.
+    /// de ses statistiques (équipement compris), ses compétences et leur
+    /// maîtrise, son inventaire ; jamais les notes du MJ ni les valeurs
+    /// internes.
     async fn own_character(
         &self,
         state: &AppState,
@@ -156,9 +171,22 @@ impl CharacterRules {
             .db
             .character_abilities(character.campaign_id, character.id)
             .await?;
+        let inventory = state
+            .db
+            .inventory(character.campaign_id, character.id)
+            .await?;
+        let effects = equipment_effects(
+            &self.items,
+            inventory
+                .iter()
+                .filter(|entry| entry.slot.is_some())
+                .map(|entry| entry.item),
+        );
         let mut own = OwnCharacter::from(character);
-        own.stats = self.sheet.lines(&values);
+        own.stats = self.sheet.lines_with(&values, &effects.stats);
         own.abilities = ability_lines(&self.catalog, &self.sheet, &abilities);
+        own.granted_abilities = granted_lines(&self.catalog, &abilities, &effects);
+        own.inventory = inventory_lines(&self.items, &self.sheet.stats, &self.catalog, &inventory);
         Ok(own)
     }
 }
@@ -499,6 +527,46 @@ async fn choose_abilities(
             &character.name,
         ))
         .await;
+    Ok(ApiJson(own_character(&state, character).await?))
+}
+
+async fn arrange_inventory(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(proposed): ApiJson<Vec<PlayerInventoryEntry>>,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    let (character, fields) = editable_character(&state, &player, &id, &character).await?;
+    if !fields.contains(SheetField::Inventory) {
+        return Err(AppError::Forbidden(
+            "Le maître du jeu ne permet pas aux joueurs de ranger leur inventaire.",
+        ));
+    }
+    let items = state.db.items(character.campaign_id).await?;
+    let slots = state.db.equipment_slots(character.campaign_id).await?;
+    let current = state
+        .db
+        .inventory(character.campaign_id, character.id)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    let merged = merge_player_inventory(&items, &current, proposed)?;
+    check_inventory(&items, &slots, &merged)?;
+    let unchanged: Vec<InventoryEntryDraft> = current.iter().map(Into::into).collect();
+    if merged != unchanged {
+        state
+            .db
+            .set_inventory(character.campaign_id, character.id, &merged)
+            .await
+            .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+        state
+            .record(NewChange::in_campaign(
+                character.campaign_id,
+                &player,
+                ChangeAction::CharacterInventoryChanged,
+                &character.name,
+            ))
+            .await;
+    }
     Ok(ApiJson(own_character(&state, character).await?))
 }
 
