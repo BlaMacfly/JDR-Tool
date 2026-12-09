@@ -461,41 +461,41 @@ try {
         } else {
             $create = @('--verify-tag', '--title', "JDR Tool $version")
         }
-        Invoke-Tool gh (@(
-                'release', 'create', $label, '--repo', $Repository, '--draft', '--notes-file', $notesPath
-            ) + $create + $assets)
-
-        Write-Step 'Contrôle des fichiers reçus par GitHub'
-        $release = Get-GitHubRelease
-        if (-not $release) {
-            throw "Le brouillon $label est introuvable sur GitHub."
-        }
-        $received = @($release.assets)
-        if ($received.Count -ne $names.Count) {
-            throw "GitHub a reçu $($received.Count) fichiers ; $($names.Count) étaient attendus."
-        }
-        foreach ($name in $names) {
-            $asset = $received | Where-Object { $_.name -eq $name } | Select-Object -First 1
-            if (-not $asset) {
-                throw "GitHub n'a pas reçu $name."
-            }
-            $local = Get-Sha256 -Path (Join-Path $outDir $name)
-            $digest = $asset.PSObject.Properties['digest']
-            if (-not $digest -or -not $digest.Value) {
-                throw "GitHub n'indique pas la somme de contrôle de $name : contrôle impossible."
-            }
-            if ($digest.Value -ne "sha256:$local") {
-                throw "$name : GitHub a reçu un fichier différent ($($digest.Value))."
-            }
-            Write-Host "Identique : $name"
-        }
-
-        Write-Step 'Essai des fichiers déposés'
-        # Le workflow reprend le brouillon tel que GitHub le servira. Il est lancé
-        # sur la branche principale : un outil de contrôle, pas une partie de la
-        # version, que l'on peut donc corriger sans toucher au tag.
-        $workflow = 'verify-release.yml'
         try {
+            Invoke-Tool gh (@(
+                    'release', 'create', $label, '--repo', $Repository, '--draft', '--notes-file', $notesPath
+                ) + $create + $assets)
+
+            Write-Step 'Contrôle des fichiers reçus par GitHub'
+            $release = Get-GitHubRelease
+            if (-not $release) {
+                throw "Le brouillon $label est introuvable sur GitHub."
+            }
+            $received = @($release.assets)
+            if ($received.Count -ne $names.Count) {
+                throw "GitHub a reçu $($received.Count) fichiers ; $($names.Count) étaient attendus."
+            }
+            foreach ($name in $names) {
+                $asset = $received | Where-Object { $_.name -eq $name } | Select-Object -First 1
+                if (-not $asset) {
+                    throw "GitHub n'a pas reçu $name."
+                }
+                $local = Get-Sha256 -Path (Join-Path $outDir $name)
+                $digest = $asset.PSObject.Properties['digest']
+                if (-not $digest -or -not $digest.Value) {
+                    throw "GitHub n'indique pas la somme de contrôle de $name : contrôle impossible."
+                }
+                if ($digest.Value -ne "sha256:$local") {
+                    throw "$name : GitHub a reçu un fichier différent ($($digest.Value))."
+                }
+                Write-Host "Identique : $name"
+            }
+
+            Write-Step 'Essai des fichiers déposés'
+            # Le workflow reprend le brouillon tel que GitHub le servira. Il est lancé
+            # sur la branche principale : un outil de contrôle, pas une partie de la
+            # version, que l'on peut donc corriger sans toucher au tag.
+            $workflow = 'verify-release.yml'
             $previousRun = Get-LatestRunId -Workflow $workflow
             Invoke-Tool gh @('workflow', 'run', $workflow, '--repo', $Repository, '-f', "tag=$label")
             $verification = [long]0
@@ -517,8 +517,9 @@ try {
                 throw "La vérification des fichiers déposés a échoué ($verificationUrl). Rien n'a été publié."
             }
         } finally {
-            if ($Rehearsal) {
-                # Réussie ou non, une répétition ne laisse rien derrière elle.
+            # Réussie ou non, une répétition ne laisse rien derrière elle : ni
+            # après l'essai, ni après un dépôt ou un contrôle qui échoue.
+            if ($Rehearsal -and (Get-GitHubRelease)) {
                 Invoke-Tool gh @('release', 'delete', $label, '--repo', $Repository, '--yes')
                 Write-Host "Brouillon $label supprimé."
             }

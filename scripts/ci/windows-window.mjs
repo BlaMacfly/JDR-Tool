@@ -5,6 +5,9 @@
 //
 // L'application doit avoir été lancée avec
 //   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port>
+// ou, si elle tourne avec des droits élevés, avec la stratégie de la machine
+// équivalente : WebView2 ignore alors la variable (windows-install-smoke.ps1
+// s'en charge).
 //
 // Usage : node windows-window.mjs <port> <dossier de sortie> <nom de campagne>
 import fs from 'node:fs';
@@ -20,17 +23,21 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // La fenêtre met un moment à apparaître, surtout au premier lancement.
 let page;
+let lastState = "le moteur d'affichage n'a jamais répondu";
 for (let attempt = 0; attempt < 240 && !page; attempt++) {
     try {
         const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
         page = targets.find((target) => target.type === 'page');
-    } catch {
-        /* le moteur d'affichage n'écoute pas encore */
+        lastState = `pages annoncées par le moteur d'affichage : ${JSON.stringify(
+            targets.map((target) => ({ type: target.type, url: target.url })),
+        )}`;
+    } catch (error) {
+        lastState = `le moteur d'affichage ne répond pas sur le port ${port} (${error.cause?.code ?? error.message})`;
     }
     if (!page) await sleep(500);
 }
 if (!page) {
-    console.error("La fenêtre de l'application n'est pas apparue.");
+    console.error(`La fenêtre de l'application n'est pas apparue : ${lastState}.`);
     process.exit(1);
 }
 

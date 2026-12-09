@@ -25,6 +25,13 @@
     l'utilisateur ne sont jamais touchées. Le script refuse de tourner si
     JDR Tool est déjà installé.
 
+    La fenêtre est pilotée par le port de débogage de son moteur d'affichage
+    (WebView2), demandé par une variable d'environnement. Quand l'essai tourne
+    avec des droits élevés (c'est le cas dans l'intégration continue, et le
+    .msi l'exige), WebView2 ignore cette variable : l'essai écrit alors, le
+    temps du premier lancement, la stratégie équivalente de la machine (HKLM)
+    pour jdr-tool.exe, puis la retire.
+
 .EXAMPLE
     .\scripts\ci\windows-install-smoke.ps1 -Installer JDR-Tool_0.1.0_windows_x64-setup.exe -OutDir essai
 #>
@@ -56,6 +63,16 @@ $publisher = 'BlaMacfly'
 $api = 'http://127.0.0.1:17878/api'
 $debugPort = 9340
 $campaign = 'Campagne créée dans la fenêtre Windows'
+# Pour un programme lancé avec des droits élevés, WebView2 ignore la variable
+# d'environnement qui ouvre son port de pilotage, comme les réglages de
+# l'utilisateur : seule la stratégie de la machine est écoutée.
+$policyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+$policyName = 'jdr-tool.exe'
+# Clés de registre créées par l'essai, de la plus profonde à la plus haute.
+$policyKeysCreated = @()
+$policyValueSet = $false
+$identity = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+$administrator = $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
 function Write-Step {
     param([string]$Message)
@@ -105,6 +122,46 @@ function Get-Json {
     ConvertFrom-Json -InputObject $text
 }
 
+# Demande à WebView2, par la stratégie de la machine, d'ouvrir son port de
+# pilotage pour jdr-tool.exe.
+function Set-MachinePolicy {
+    $missing = @()
+    $path = $policyKey
+    while (-not (Test-Path -LiteralPath $path)) {
+        $missing += $path
+        $path = Split-Path -Parent $path
+    }
+    if ($missing.Count -eq 0) {
+        if ($null -ne (Get-Item -LiteralPath $policyKey).GetValue($policyName)) {
+            throw "Une stratégie WebView2 existe déjà pour $policyName : l'essai n'y touche pas."
+        }
+    } else {
+        # -Force crée aussi les clés intermédiaires. Sur une clé existante, il
+        # en effacerait les valeurs : il n'est employé que si elle manque.
+        $null = New-Item -Path $policyKey -Force
+        $script:policyKeysCreated = $missing
+    }
+    Set-ItemProperty -LiteralPath $policyKey -Name $policyName -Value "--remote-debugging-port=$debugPort"
+    $script:policyValueSet = $true
+}
+
+# Retire la stratégie posée par l'essai, et les clés qu'il a créées si elles
+# sont restées vides.
+function Remove-MachinePolicy {
+    if ($script:policyValueSet) {
+        Remove-ItemProperty -LiteralPath $policyKey -Name $policyName -ErrorAction SilentlyContinue
+        $script:policyValueSet = $false
+    }
+    foreach ($key in $script:policyKeysCreated) {
+        if (-not (Test-Path -LiteralPath $key)) { continue }
+        $item = Get-Item -LiteralPath $key
+        if ($item.SubKeyCount -eq 0 -and $item.ValueCount -eq 0) {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $script:policyKeysCreated = @()
+}
+
 function Start-Application {
     param(
         [Parameter(Mandatory)][string]$Path,
@@ -112,8 +169,13 @@ function Start-Application {
     )
     if ($Debuggable) {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$debugPort"
+        if ($administrator) {
+            Set-MachinePolicy
+            Write-Host 'Droits élevés : port de pilotage demandé par la stratégie de la machine.'
+        }
     } else {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $null
+        Remove-MachinePolicy
     }
     $process = Start-Process -FilePath $Path -PassThru
     $null = $process.Handle
@@ -159,6 +221,64 @@ function Stop-Application {
     Write-Host 'Fermeture propre (code 0).'
 }
 
+# Après un échec : ce que l'on peut savoir de l'application et de la machine,
+# pour comprendre sans avoir à relancer l'essai.
+function Write-Diagnostics {
+    param($Process)
+    Write-Step 'Diagnostic'
+    try {
+        Write-Host "Session         : $((Get-Process -Id $PID).SessionId) ; interactive : $([Environment]::UserInteractive)"
+        if ($Process) {
+            $Process.Refresh()
+            if ($Process.HasExited) {
+                Write-Host "Application     : arrêtée (code $($Process.ExitCode))"
+            } else {
+                Write-Host "Application     : en cours ; fenêtre $($Process.MainWindowHandle) « $($Process.MainWindowTitle) » ; répond : $($Process.Responding)"
+            }
+        } else {
+            Write-Host 'Application     : non lancée'
+        }
+        $runtime = Get-ItemProperty -ErrorAction SilentlyContinue -Path @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+            'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+        ) | Select-Object -First 1
+        Write-Host "WebView2        : $(if ($runtime) { $runtime.pv } else { 'introuvable' })"
+        $profile = Join-Path $env:LOCALAPPDATA 'io.github.blamacfly.jdrtool'
+        Write-Host "Profil WebView2 : $profile ; présent : $(Test-Path -LiteralPath $profile)"
+        Get-CimInstance -ClassName Win32_Process -Filter "Name = 'jdr-tool.exe' OR Name = 'msedgewebview2.exe'" | ForEach-Object {
+            $line = "$($_.CommandLine)"
+            if ($line.Length -gt 260) { $line = $line.Substring(0, 260) + '…' }
+            Write-Host "Processus       : $($_.ProcessId) (parent $($_.ParentProcessId), session $($_.SessionId)) $line"
+        }
+        Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+            Where-Object { $_.LocalPort -in 17878, $debugPort } |
+            ForEach-Object { Write-Host "Port à l'écoute : $($_.LocalAddress):$($_.LocalPort) (processus $($_.OwningProcess))" }
+        Write-Host "Stratégie       : $(if ($script:policyValueSet) { 'posée pour ' + $policyName } else { 'non posée' })"
+        Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{ LogName = 'Application'; StartTime = $started; Level = 1, 2, 3 } |
+            Where-Object { $_.Message -match 'jdr-tool|msedgewebview2|WebView2' } |
+            Select-Object -First 5 |
+            ForEach-Object { Write-Host "Journal Windows : $($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) : $((($_.Message -split '\r?\n') | Select-Object -First 8) -join ' | ')" }
+
+        # L'écran n'est photographié que dans l'intégration continue : ailleurs,
+        # c'est le bureau de quelqu'un.
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $bounds = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bitmap = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $capture = Join-Path $OutDir 'ecran-echec.png'
+            $bitmap.Save($capture, [System.Drawing.Imaging.ImageFormat]::Png)
+            $graphics.Dispose()
+            $bitmap.Dispose()
+            Write-Host "Écran           : $($bounds.Width) x $($bounds.Height), capture dans $capture"
+        }
+    } catch {
+        Write-Host "Diagnostic incomplet : $($_.Exception.Message)"
+    }
+}
+
 $found = @(Resolve-Path -Path $Installer)
 if ($found.Count -ne 1) {
     throw "Un seul installeur était attendu pour « $Installer » ; trouvé : $($found.Count)."
@@ -181,6 +301,7 @@ $previousBrowserArguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
 $app = $null
 $installed = $false
 $location = $null
+$started = Get-Date
 # L'installeur .exe retient le dossier d'installation choisi, pour le proposer
 # de nouveau plus tard ; son désinstalleur le conserve. L'essai remet ce
 # réglage dans son état d'origine.
@@ -198,8 +319,7 @@ try {
     if (@(Get-InstalledEntry).Count -gt 0) {
         throw "$productName est déjà installé sur cette machine : l'essai ne touche pas à une installation existante."
     }
-    $identity = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-    $administrator = $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    Write-Host "Droits élevés : $(if ($administrator) { 'oui' } else { 'non' })"
     if ($kind -eq '.msi' -and -not $administrator) {
         throw 'Le MSI installe pour toute la machine : il faut les droits d''administrateur.'
     }
@@ -284,12 +404,16 @@ try {
     Write-Host "Campagne retrouvée : $campaign"
     Stop-Application -Process $app
     $app = $null
+} catch {
+    Write-Diagnostics -Process $app
+    throw
 } finally {
     if ($app -and -not $app.HasExited) {
         $app.Kill()
     }
     $env:JDR_DATA_DIR = $previousDataDir
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousBrowserArguments
+    Remove-MachinePolicy
     $logFile = Join-Path $dataDir 'jdr-tool.log'
     if (Test-Path -LiteralPath $logFile) {
         Copy-Item -LiteralPath $logFile -Destination (Join-Path $OutDir 'jdr-tool.log')
