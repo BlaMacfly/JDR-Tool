@@ -1,6 +1,8 @@
 # Feuille de route
 
-État au **9 décembre 2026** — version **0.1.0**.
+État au **9 décembre 2026** — en développement, aucune version publiée.
+La première version publiée sera l'application complète : toutes les phases
+ci-dessous réalisées et vérifiées.
 
 Légende : ✅ fait et vérifié · 🚧 en cours · ⬜ à faire.
 Une case n'est cochée que lorsque la fonctionnalité a été **vérifiée en
@@ -8,7 +10,7 @@ conditions réelles**, pas seulement compilée.
 
 ## Où en est le projet
 
-JDR Tool est au tout début de son développement. La version 0.1.0 pose les
+JDR Tool est au début de son développement. La phase 1 a posé les
 fondations : architecture, base de données, serveur, interface, application
 native, chaîne de publication. Elle permet de **créer et gérer des campagnes**
 et de **vérifier un code d'accès** côté joueur. Tout le reste du cahier des
@@ -62,7 +64,7 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 
 44 tests automatisés (`cargo test`).
 
-### Limites connues de la version 0.1.0
+### Limites connues à la fin de la phase 1
 
 - **Pas de comptes ni de permissions.** L'utilisateur local est le MJ. C'est
   pourquoi le serveur n'écoute que sur la machine locale : **le jeu à plusieurs
@@ -81,15 +83,17 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 
 ### État par plateforme
 
-| Plateforme | État en 0.1.0 |
+| Plateforme | État à la fin de la phase 1 |
 |---|---|
 | Windows (application) | vérifiée : installeurs essayés sur une machine vierge et sous Windows 11 ; Windows 10 non essayé |
 | Navigateur (via `jdr-server`) | vérifié à la main dans un navigateur Chromium ; Firefox et Safari non essayés |
 | Linux (application, `jdr-server`) | paquets installés et essayés sous Debian 12 et 13, Ubuntu 24.04 et 26.04, Fedora 45 et Arch Linux, dans des conteneurs avec affichage virtuel ; pas encore sur un vrai bureau |
 | Android | préversion, pour un usage seul sur l'appareil : essayée sur émulateurs Android 14 et 16, pas encore sur un appareil réel |
 
-Le détail de ce qui a été essayé, et de ce qui ne l'a pas été, est dans les
-[notes de version](releases/v0.1.0.md).
+Le détail de ce qui a été essayé à la fin de la phase 1, et de ce qui ne l'a
+pas été, est dans [releases/v0.1.0.md](releases/v0.1.0.md) (version préparée et
+vérifiée, mais retirée de la publication : la première version publiée sera
+l'application complète).
 
 ## Phase 2 — Campagnes et utilisateurs ⬜
 

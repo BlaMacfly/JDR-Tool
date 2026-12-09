@@ -7,7 +7,6 @@
 **Plateforme universelle de création d'univers et de gestion de jeux de rôle**
 
 [![CI](https://github.com/BlaMacfly/JDR-Tool/actions/workflows/ci.yml/badge.svg)](https://github.com/BlaMacfly/JDR-Tool/actions/workflows/ci.yml)
-[![Dernière version](https://img.shields.io/github/v/release/BlaMacfly/JDR-Tool?label=version&color=c8943a)](https://github.com/BlaMacfly/JDR-Tool/releases/latest)
 ![Plateformes](https://img.shields.io/badge/plateformes-Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20Web-8f84ff)
 ![Rust](https://img.shields.io/badge/Rust-2024-e0b35a?logo=rust)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-6aa36f)](LICENSE)
@@ -29,9 +28,11 @@ d'abonnement, pas de serveur central.
 
 ## État du projet
 
-> **Version 0.1.0 — les fondations.** Le projet débute : cette version pose
-> l'architecture et permet de créer et gérer des campagnes. Le jeu à plusieurs,
-> les personnages, les cartes et le reste arrivent phase par phase.
+> **En développement — aucune version publiée.** Les fondations sont posées
+> (architecture, base de données, serveur, interface, application installable) et
+> permettent de créer et gérer des campagnes. Le reste du cahier des charges est
+> en cours de réalisation, phase par phase. La première version publiée sera
+> l'application complète.
 
 | Aujourd'hui | À venir |
 |---|---|
@@ -61,8 +62,9 @@ Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 
 ## Télécharger
 
-Les fichiers sont sur la page des
-[versions publiées](https://github.com/BlaMacfly/JDR-Tool/releases/latest).
+Aucune version n'est encore publiée : la première sera l'application complète.
+D'ici là, JDR Tool se construit à partir des sources (voir plus bas). Elle sera
+livrée sous cette forme :
 
 | Plateforme | Fichier | Remarques |
 |---|---|---|
@@ -74,13 +76,11 @@ Les fichiers sont sur la page des
 | **Android** 7+ | `JDR-Tool_…_android.apk` | préversion, pour un usage seul sur l'appareil |
 | **Web / serveur** | `jdr-server_…_windows_x64.zip`, `jdr-server_…_linux_x86_64.tar.gz` | serveur autonome avec l'interface web intégrée |
 
-Chaque fichier est essayé avant d'être publié — installé, lancé, utilisé ; les
-notes de chaque version disent sur quels systèmes, et ce qui n'a pas été essayé.
-
-### Vérifier un téléchargement
-
-Tous les fichiers publiés sont signés numériquement. Le certificat, son
-empreinte et la marche à suivre sont dans [docs/signing](docs/signing/README.md).
+Chaque fichier sera essayé avant d'être publié — installé, lancé, utilisé ; les
+notes de version diront sur quels systèmes, et ce qui n'a pas été essayé. Tous
+les fichiers publiés seront signés numériquement : le certificat, son empreinte
+et la marche à suivre pour vérifier un téléchargement sont dans
+[docs/signing](docs/signing/README.md).
 
 ## Utiliser
 
@@ -185,8 +185,7 @@ Développé par **BlaMacfly**.
 
 JDR Tool est distribué sous [licence MIT](LICENSE) : vous pouvez l'utiliser, le
 modifier et le redistribuer librement, à condition de conserver la mention de
-copyright et le texte de la licence. Elle vaut pour toutes les versions publiées,
-y compris la 0.1.0, parue avant l'ajout du fichier `LICENSE`.
+copyright et le texte de la licence.
 
 La police des titres, [Cinzel](https://github.com/NDISCOVER/Cinzel), est
 distribuée sous licence SIL Open Font License 1.1.
