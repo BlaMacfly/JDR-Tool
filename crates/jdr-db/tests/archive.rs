@@ -54,6 +54,7 @@ fn character(name: &str) -> CharacterDraft {
             name: name.into(),
             concept: "Rôdeuse".into(),
             description: "Venue du nord.".into(),
+            ..CharacterProfile::default()
         },
         gm_notes: "Elle trahira le groupe.".into(),
     }

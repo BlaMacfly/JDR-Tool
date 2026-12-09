@@ -2,7 +2,7 @@
 
 use jdr_core::{
     AccessCode, CampaignAccess, CampaignDraft, CampaignId, CampaignStatus, CampaignUpdate,
-    JoinPolicy, UserId,
+    JoinPolicy, SheetField, UserId,
 };
 use jdr_db::{Database, DbError};
 
@@ -129,6 +129,7 @@ async fn access_rules_have_safe_defaults_and_can_change() {
         players_see_party: false,
         players_choose_characters: true,
         players_edit_characters: true,
+        player_fields: [SheetField::Race, SheetField::Health].into_iter().collect(),
     };
     let updated = db
         .update_campaign_access(created.id, &access)

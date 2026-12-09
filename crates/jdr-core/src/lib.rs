@@ -15,6 +15,7 @@ pub mod id;
 pub mod image;
 pub mod membership;
 pub mod session;
+pub mod sheet;
 pub mod stats;
 pub mod user;
 pub mod validation;
@@ -32,6 +33,7 @@ pub use id::{
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
+pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};
 pub use stats::{
     CharacterStat, Rank, RankBadge, RankDraft, RankScale, RankScaleDraft, StatDefinition,
     StatDraft, StatLine, StatSheet, StatsDraft,

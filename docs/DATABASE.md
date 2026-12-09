@@ -82,7 +82,8 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 | `join_policy` | TEXT | `approval` \| `open` \| `closed`, défaut `approval` | effet du code d'accès : demande soumise au MJ, entrée directe, ou plus d'entrée |
 | `players_see_party` | INTEGER | 0 ou 1, défaut 1 | les joueurs acceptés voient le groupe et ses personnages |
 | `players_choose_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur sans personnage peut en choisir un libre |
-| `players_edit_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur peut modifier la présentation de son personnage (jamais les notes du MJ) |
+| `players_edit_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur peut modifier son personnage, dans la limite de `player_fields` (jamais les notes du MJ ni les statistiques) |
+| `player_fields` | TEXT | JSON, défaut `["name","concept","description","portrait"]` | champs de la fiche que le joueur peut modifier (codes de `SheetField`) ; un code inconnu est ignoré |
 | `illustration_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | illustration de la campagne |
 | `dice_rules` | TEXT | JSON, défaut `'{}'` | règles de lancer (`DiceRules`) : lancers prédéfinis, lancers privés des joueurs permis ou non ; `{}` donne les valeurs par défaut |
 | `internal_values` | INTEGER | 0 ou 1, défaut 0 | système hybride : une valeur chiffrée accompagne les rangs (voir `ranks`, `character_stats`) |
@@ -228,6 +229,7 @@ Personnages d'une campagne.
 | `description` | TEXT | défaut `''` | présentation, visible par le joueur du personnage (5 000 caractères max.) |
 | `gm_notes` | TEXT | défaut `''` | notes du MJ, jamais montrées aux joueurs (5 000 caractères max.) |
 | `portrait_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | portrait |
+| `sheet` | TEXT | JSON, défaut `'{}'` | reste de la fiche (`CharacterSheet`) : identité détaillée, progression, état ; `{}` donne une fiche vide |
 | `owner_id` | TEXT | → `users`, mise à `NULL`, indexée | joueur à qui le personnage est confié |
 | `created_at`, `updated_at` | TEXT | | création, dernière modification |
 
@@ -239,6 +241,26 @@ permet) ne prend qu'un personnage libre, et seulement s'il n'en a pas déjà un.
 Un transfert vers une autre campagne du même MJ emporte le portrait ; le
 personnage reste confié à son joueur si celui-ci est accepté dans la campagne
 d'arrivée, sinon il y devient libre.
+
+**Fiche** (`sheet`) : 24 champs répartis en trois parties.
+
+| Partie | Champs |
+|---|---|
+| Identité | prénom, surnom, race, espèce, classe, profession, origine, âge, sexe (une ligne, 120 caractères max.) ; description physique et histoire personnelle (5 000 caractères max.) |
+| Progression | niveau (0 à 10 000), rang général, expérience (0 à 10¹²), titres (liste), réputation (500 caractères max.) |
+| État | santé, fatigue (une ligne) ; blessures (2 000 caractères max.) ; états physiques, états mentaux, effets temporaires, malédictions, bénédictions (listes) |
+
+Une liste compte au plus 30 éléments de 80 caractères ; les doublons (sans
+tenir compte de la casse) et les éléments vides sont retirés. Tout est validé
+par `jdr-core` (`CharacterSheet::normalized`), les erreurs étant nommées
+`sheet.<champ>`. Le tout est rangé en JSON : aucun de ces champs n'est
+référencé ni cherché par la base, et la fiche s'enrichira sans migration
+(TECHNICAL_DECISIONS.md, décision 17).
+
+Quand le joueur modifie son personnage, le serveur ne retient que les champs
+que le MJ lui ouvre (`player_fields`, et seulement si
+`players_edit_characters`) : les autres gardent leur valeur, quoi qu'envoie le
+client. Changer le portrait exige que `portrait` soit ouvert.
 
 ### `dice_rolls`
 
@@ -394,7 +416,6 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
 | Table | Contenu |
 |---|---|
-| `characters` (compléments) | progression, état, catégorie (PJ, PNJ, créature, boss…) |
 | `skills`, `character_skills` | compétences et capacités, rang de maîtrise |
 | `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |
 | `equipment_slots`, `equipped_items` | emplacements définis par le MJ et objets équipés |

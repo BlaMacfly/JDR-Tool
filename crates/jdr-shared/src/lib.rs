@@ -8,9 +8,10 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use jdr_core::{
-    AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId, DiceRollId,
-    FieldError, GameSession, GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus,
-    PlayerCounts, RankId, Role, RollVisibility, StatId, StatLine, StatSheet, User, UserId,
+    AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId,
+    CharacterSheet, DiceRollId, FieldError, GameSession, GameSessionStatus, JoinPolicy, LogEntryId,
+    MembershipStatus, PlayerCounts, RankId, Role, RollVisibility, SheetFields, StatId, StatLine,
+    StatSheet, User, UserId,
 };
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
@@ -328,8 +329,11 @@ pub struct PlayerCampaignView {
     pub available_characters: Option<Vec<CharacterCard>>,
     /// Le joueur peut choisir un personnage libre, et rendre le sien.
     pub can_choose_characters: bool,
-    /// Le joueur peut modifier la présentation de ses personnages.
+    /// Le joueur peut modifier ses personnages (au moins un champ).
     pub can_edit_characters: bool,
+    /// Les champs de la fiche qu'il peut modifier.
+    #[serde(default)]
+    pub editable_fields: SheetFields,
 }
 
 impl PlayerCampaignView {
@@ -402,6 +406,9 @@ pub struct OwnCharacter {
     pub concept: String,
     pub description: String,
     pub portrait: Option<AssetId>,
+    /// Identité détaillée, progression, état.
+    #[serde(default)]
+    pub sheet: CharacterSheet,
     /// Ses statistiques : le rang de chacune, jamais les valeurs internes.
     #[serde(default)]
     pub stats: Vec<StatLine>,
@@ -416,6 +423,7 @@ impl From<Character> for OwnCharacter {
             concept: character.concept,
             description: character.description,
             portrait: character.portrait,
+            sheet: character.sheet,
             stats: Vec::new(),
         }
     }

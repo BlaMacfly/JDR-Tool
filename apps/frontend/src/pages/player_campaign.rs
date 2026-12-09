@@ -1,7 +1,10 @@
 //! Une campagne vue par un joueur : l'état de sa demande, la présentation
 //! écrite par le MJ, les séances, son personnage, le groupe.
 
-use jdr_core::{CampaignId, CharacterId, CharacterProfile, FieldError, MembershipStatus};
+use jdr_core::{
+    CampaignId, CharacterId, CharacterProfile, CharacterSheet, FieldError, MembershipStatus,
+    SheetField,
+};
 use jdr_shared::{
     CharacterCard, Empty, ErrorCode, OwnCharacter, PartyMember, PlayerCampaignView, SessionSummary,
     routes,
@@ -18,6 +21,7 @@ use crate::components::{
 };
 use crate::js;
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
+use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
 use crate::pages::stats::StatList;
 
 #[component]
@@ -63,12 +67,20 @@ fn PlayerCampaign() -> impl IntoView {
     // `quiet` : rafraîchissement de fond, qui n'efface pas la page pour une
     // simple coupure passagère du réseau.
     let load = move |quiet: bool| {
-        let id = params.with_untracked(|p| p.get("id")).unwrap_or_default();
+        // Appelée aussi après un enregistrement, quand la page a pu être
+        // quittée entre-temps.
+        let Some(id) = params.try_with_untracked(|p| p.get("id")).flatten() else {
+            return;
+        };
         spawn_local(async move {
             match api::get::<PlayerCampaignView>(&routes::player_campaign(&id)).await {
                 Ok(view) => {
                     failure.set(None);
-                    if data.with_untracked(|current| current.as_ref() != Some(&view)) {
+                    // La page a pu être quittée pendant la requête.
+                    if data
+                        .try_with_untracked(|current| current.as_ref() != Some(&view))
+                        .unwrap_or(false)
+                    {
                         data.set(Some(view));
                     }
                 }
@@ -327,12 +339,21 @@ fn MyCharacter(
     let stats = Memo::new(move |_| {
         character.with(|c| c.as_ref().map(|c| c.stats.clone()).unwrap_or_default())
     });
+    let current_sheet = Memo::new(move |_| {
+        character.with(|c| c.as_ref().map(|c| c.sheet.clone()).unwrap_or_default())
+    });
+    // Champs que le MJ ouvre au joueur.
+    let editable = Memo::new(move |_| {
+        data.with(|d| d.as_ref().map(|d| d.editable_fields).unwrap_or_default())
+    });
+    let opens = move |field: SheetField| editable.with(|fields| fields.contains(field));
 
     let editing = RwSignal::new(false);
     let releasing = RwSignal::new(false);
     let name = RwSignal::new(String::new());
     let concept = RwSignal::new(String::new());
     let description = RwSignal::new(String::new());
+    let sheet = SheetInputs::new(&CharacterSheet::default());
     let field_errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
     let busy = RwSignal::new(false);
@@ -346,6 +367,7 @@ fn MyCharacter(
             name.set(current.name);
             concept.set(current.concept);
             description.set(current.description);
+            sheet.set(&current.sheet);
         }
         field_errors.set(vec![]);
         failure.set(None);
@@ -357,10 +379,20 @@ fn MyCharacter(
             return;
         }
         failure.set(None);
+        let typed_sheet = match current_sheet.with_untracked(|current| sheet.read(current)) {
+            Ok(typed) => typed,
+            Err(errors) => {
+                field_errors.set(errors);
+                return;
+            }
+        };
+        // Les champs fermés repartent tels quels ; le serveur ne retient de
+        // toute façon que les champs ouverts.
         let profile = CharacterProfile {
             name: name.get_untracked(),
             concept: concept.get_untracked(),
             description: description.get_untracked(),
+            sheet: typed_sheet,
         };
         let profile = match profile.normalized() {
             Ok(profile) => profile,
@@ -437,7 +469,7 @@ fn MyCharacter(
                 <div class="character-identity-text">
                     <h3>{field(|c| c.name.clone())}</h3>
                     <p class="muted">{field(|c| c.concept.clone())}</p>
-                    <Show when=move || can_edit.get()>
+                    <Show when=move || opens(SheetField::Portrait)>
                         <div class="form-actions">
                             <ImagePicker
                                 label=Signal::derive(move || {
@@ -482,9 +514,16 @@ fn MyCharacter(
                 }
             >
                 <form class="form" on:submit=submit novalidate>
-                    <TextField label="Nom" name="name" value=name errors=field_errors />
-                    <TextField label="Concept" name="concept" value=concept errors=field_errors />
-                    <TextArea label="Présentation" name="description" value=description errors=field_errors rows=6 />
+                    <Show when=move || opens(SheetField::Name)>
+                        <TextField label="Nom" name="name" value=name errors=field_errors />
+                    </Show>
+                    <Show when=move || opens(SheetField::Concept)>
+                        <TextField label="Concept" name="concept" value=concept errors=field_errors />
+                    </Show>
+                    <Show when=move || opens(SheetField::Description)>
+                        <TextArea label="Présentation" name="description" value=description errors=field_errors rows=6 />
+                    </Show>
+                    <SheetEditor inputs=sheet errors=field_errors fields=editable />
                     <div class="form-actions">
                         <button type="submit" class="button button-primary" disabled=move || busy.get()>
                             "Enregistrer"
@@ -495,6 +534,7 @@ fn MyCharacter(
                     </div>
                 </form>
             </Show>
+            <SheetView sheet=current_sheet />
             <Show when=move || stats.with(|s| !s.is_empty())>
                 <section class="character-stats" aria-label="Statistiques">
                     <h3>"Statistiques"</h3>

@@ -67,7 +67,11 @@ pub fn GmDiceTable(campaign: CampaignId, #[prop(into)] active: Signal<bool>) -> 
                         name: c.character.name,
                     })
                     .collect();
-                if characters.with_untracked(|current| current != &list) {
+                // La page a pu être quittée pendant la requête.
+                if characters
+                    .try_with_untracked(|current| current != &list)
+                    .unwrap_or(false)
+                {
                     characters.set(list);
                 }
             }
@@ -117,7 +121,11 @@ pub fn DiceTable(
             match api::get::<DiceRollPage>(&side.rolls(campaign)).await {
                 Ok(page) => {
                     failure.set(None);
-                    if recent.with_untracked(|current| current != &page.rolls) {
+                    // La page a pu être quittée pendant la requête.
+                    if recent
+                        .try_with_untracked(|current| current != &page.rolls)
+                        .unwrap_or(false)
+                    {
                         recent.set(page.rolls);
                     }
                     recent_more.set(page.more);
@@ -125,13 +133,15 @@ pub fn DiceTable(
                 }
                 Err(error) => {
                     auth.handle(&error);
-                    if !loaded.get_untracked() {
+                    if loaded.try_get_untracked() == Some(false) {
                         failure.set(Some(error));
                     }
                 }
             }
             if let Ok(fresh) = api::get::<DiceRules>(&side.rules(campaign)).await
-                && rules.with_untracked(|current| current.as_ref() != Some(&fresh))
+                && rules
+                    .try_with_untracked(|current| current.as_ref() != Some(&fresh))
+                    .unwrap_or(false)
             {
                 rules.set(Some(fresh));
             }

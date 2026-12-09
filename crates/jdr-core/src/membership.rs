@@ -4,6 +4,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::sheet::SheetFields;
 use crate::user::User;
 
 /// Où en est la relation entre un joueur et une campagne.
@@ -118,10 +119,26 @@ pub struct CampaignAccess {
     /// le MJ n'a confiés à personne.
     #[serde(default)]
     pub players_choose_characters: bool,
-    /// Un joueur peut modifier la présentation de son personnage (nom,
-    /// concept, présentation, portrait) ; jamais les notes du MJ.
+    /// Un joueur peut modifier son personnage : les champs de
+    /// `player_fields`, jamais les notes du MJ ni les statistiques.
     #[serde(default)]
     pub players_edit_characters: bool,
+    /// Champs de la fiche ouverts aux joueurs quand ils peuvent modifier leur
+    /// personnage. Par défaut, la présentation (nom, concept, présentation,
+    /// portrait), seule modifiable avant ce choix.
+    #[serde(default = "SheetFields::presentation")]
+    pub player_fields: SheetFields,
+}
+
+impl CampaignAccess {
+    /// Champs qu'un joueur peut effectivement modifier.
+    pub fn editable_fields(&self) -> SheetFields {
+        if self.players_edit_characters {
+            self.player_fields
+        } else {
+            SheetFields::empty()
+        }
+    }
 }
 
 impl Default for CampaignAccess {
@@ -131,6 +148,7 @@ impl Default for CampaignAccess {
             players_see_party: true,
             players_choose_characters: false,
             players_edit_characters: false,
+            player_fields: SheetFields::presentation(),
         }
     }
 }

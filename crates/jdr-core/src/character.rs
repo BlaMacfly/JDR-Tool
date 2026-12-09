@@ -1,14 +1,16 @@
 //! Personnages d'une campagne. Le MJ les crée — avant même l'arrivée des
 //! joueurs — puis les confie à un joueur.
 //!
-//! La phase 2 ne pose que l'essentiel : nom, concept, présentation, portrait,
-//! notes du MJ et joueur associé. La fiche complète (identité détaillée,
-//! progression, état, statistiques qualitatives) arrive en phase 3.
+//! Nom, concept, présentation, portrait, notes du MJ et joueur associé
+//! (phase 2), plus la fiche complète : identité détaillée, progression, état
+//! ([`CharacterSheet`]). Les statistiques qualitatives sont à part
+//! ([`crate::stats`]).
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::id::{AssetId, CampaignId, CharacterId, UserId};
+use crate::sheet::{CharacterSheet, SheetField, SheetFields};
 use crate::validation::{Collector, ValidationErrors, collapse_spaces};
 
 pub const CHARACTER_NAME_MAX_CHARS: usize = 120;
@@ -31,11 +33,27 @@ pub struct Character {
     pub portrait: Option<AssetId>,
     /// Joueur à qui le personnage est confié.
     pub owner: Option<UserId>,
+    /// Identité détaillée, progression, état.
+    #[serde(default)]
+    pub sheet: CharacterSheet,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
 
-/// Ce qu'un joueur peut modifier de son personnage, si le MJ le permet.
+impl Character {
+    /// Ce qui se modifie par un formulaire de fiche.
+    pub fn profile(&self) -> CharacterProfile {
+        CharacterProfile {
+            name: self.name.clone(),
+            concept: self.concept.clone(),
+            description: self.description.clone(),
+            sheet: self.sheet.clone(),
+        }
+    }
+}
+
+/// La fiche hors notes du MJ et portrait : ce que le MJ modifie, et ce dont un
+/// joueur peut modifier une partie si le MJ le permet.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CharacterProfile {
     pub name: String,
@@ -43,17 +61,52 @@ pub struct CharacterProfile {
     pub concept: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default)]
+    pub sheet: CharacterSheet,
 }
 
 impl CharacterProfile {
+    /// Ce qu'un joueur propose, réduit aux champs que le MJ lui ouvre : les
+    /// autres gardent leur valeur actuelle (une saisie restée ouverte pendant
+    /// que le MJ modifiait la fiche n'efface donc rien).
+    pub fn restricted_to(self, current: &Self, allowed: SheetFields) -> Self {
+        let pick = |field: SheetField, proposed: String, current: &String| {
+            if allowed.contains(field) {
+                proposed
+            } else {
+                current.clone()
+            }
+        };
+        let mut sheet = current.sheet.clone();
+        sheet.take_fields(&self.sheet, allowed);
+        Self {
+            name: pick(SheetField::Name, self.name, &current.name),
+            concept: pick(SheetField::Concept, self.concept, &current.concept),
+            description: pick(
+                SheetField::Description,
+                self.description,
+                &current.description,
+            ),
+            sheet,
+        }
+    }
+
     /// Nettoie la saisie et la valide.
     pub fn normalized(self) -> Result<Self, ValidationErrors> {
+        let mut errors = Collector::default();
+        let sheet = match self.sheet.normalized() {
+            Ok(sheet) => sheet,
+            Err(sheet_errors) => {
+                errors.extend(sheet_errors);
+                CharacterSheet::default()
+            }
+        };
         let profile = Self {
             name: collapse_spaces(&self.name),
             concept: collapse_spaces(&self.concept),
             description: self.description.trim().to_owned(),
+            sheet,
         };
-        let mut errors = Collector::default();
         if profile.name.is_empty() {
             errors.push("name", "Le nom du personnage est obligatoire.");
         }
@@ -120,6 +173,7 @@ mod tests {
                 name: "  Elara   Vent-de-Givre ".into(),
                 concept: " Rôdeuse   elfe ".into(),
                 description: "\n Née au nord.\n\nExilée. \n".into(),
+                sheet: CharacterSheet::default(),
             },
             gm_notes: "  Sa sœur est vivante.  ".into(),
         }
@@ -147,6 +201,7 @@ mod tests {
                 name: String::new(),
                 concept: "c".repeat(CONCEPT_MAX_CHARS + 1),
                 description: String::new(),
+                sheet: CharacterSheet::default(),
             },
             gm_notes: "n".repeat(GM_NOTES_MAX_CHARS + 1),
         }

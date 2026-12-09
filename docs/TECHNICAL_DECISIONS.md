@@ -22,8 +22,9 @@ Sommaire :
 14. [Partage sur le réseau par une seconde écoute](#14-partage-sur-le-réseau-par-une-seconde-écoute)
 15. [Dés tirés par le serveur, moteur partagé](#15-dés-tirés-par-le-serveur-moteur-partagé)
 16. [Statistiques qualitatives en tables, valeurs internes cachées](#16-statistiques-qualitatives-en-tables-valeurs-internes-cachées)
-17. [Décisions ouvertes](#17-décisions-ouvertes)
-18. [Risques techniques identifiés](#18-risques-techniques-identifiés)
+17. [Fiche du personnage en JSON, champs ouverts un à un](#17-fiche-du-personnage-en-json-champs-ouverts-un-à-un)
+18. [Décisions ouvertes](#18-décisions-ouvertes)
+19. [Risques techniques identifiés](#19-risques-techniques-identifiés)
 
 ---
 
@@ -545,7 +546,47 @@ défaut aux campagnes existantes (identifiants UUID v4, SQLite ne sachant pas
 produire de v7). Le format d'export doit être étendu pour les transporter (fin
 de la phase 3).
 
-## 17. Décisions ouvertes
+## 17. Fiche du personnage en JSON, champs ouverts un à un
+
+**Décision.** Le reste de la fiche (identité détaillée, progression, état :
+24 champs) est rangé dans une colonne JSON `characters.sheet`, validée par
+`jdr-core` (`CharacterSheet`). Le MJ choisit, champ par champ, ce que le joueur
+peut modifier (`campaigns.player_fields`, une liste de codes stables). Le
+serveur part de la fiche enregistrée et n'y recopie que les champs ouverts
+(`CharacterProfile::restricted_to`) : ce que le client envoie pour les autres
+est ignoré.
+
+**Pourquoi.**
+
+- *Rien n'y est référencé* : contrairement aux rangs (décision 16), aucun de ces
+  champs n'est désigné par une autre table ni cherché par la base. Vingt-quatre
+  colonnes de plus n'apporteraient aucune garantie, et chaque champ ajouté plus
+  tard coûterait une migration.
+- *La confiance au serveur* : l'interface cache les champs fermés, mais la règle
+  est appliquée côté serveur, sur la valeur enregistrée. Un client modifié ne
+  peut rien changer d'autre ; un test d'API le vérifie.
+- *Des codes, pas des positions* : `player_fields` est une liste de codes
+  (`health`, `titles`…) et non un masque de bits. Un code inconnu (fichier venu
+  d'une version plus récente) est ignoré, et l'ajout d'un champ ne décale rien.
+- *Un champ, une erreur* : chaque erreur de validation porte le nom
+  `sheet.<champ>`, que l'interface affiche sous le bon champ.
+
+**Écarté.**
+
+- *Des colonnes* : voir plus haut ; à reconsidérer seulement si un champ doit
+  être trié ou cherché (par exemple le niveau pour une recherche de
+  personnages).
+- *Une table clé-valeur* : souple, mais sans types : niveau et expérience sont
+  des nombres bornés, les états des listes sans doublons.
+- *Un simple interrupteur « le joueur modifie sa fiche »* : le cahier des
+  charges demande que le MJ choisisse quels champs le joueur peut modifier.
+
+**Ce que ça coûte.** Une migration (deux colonnes, avec valeurs par défaut qui
+conservent le comportement antérieur : nom, concept, présentation et portrait
+restent ouverts). Le format d'export gagne deux champs facultatifs, sans
+changer de version.
+
+## 18. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -598,7 +639,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 18. Risques techniques identifiés
+## 19. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|
@@ -607,7 +648,7 @@ le MJ et ses joueurs.
 | Synchronisation : conflits et pertes de connexion | élevée | serveur seul habilité, journal d'événements, reprise après reconnexion, tests d'intégration à plusieurs clients |
 | Android : comportement de la WebView selon les appareils, cycle de vie de l'application | moyenne | essais sur émulateur en intégration continue, puis sur appareils réels |
 | Évolution rapide de Leptos et de Tauri | moyenne | versions figées par `Cargo.lock`, logique hors de l'interface, montées de version dédiées |
-| Pièges du moteur réactif de Leptos, invisibles à la compilation : signaux créés sous un `Effect` libérés à sa réexécution suivante ; `>` non entouré d'accolades dans un attribut de `view!`, lu comme la fin de la balise | moyenne | signaux des formulaires créés au montage du composant (ou rattachés à lui) ; comparaisons entre accolades ; chaque écran essayé dans le navigateur, en version de débogage pour obtenir l'origine exacte d'une panne |
+| Pièges du moteur réactif de Leptos, invisibles à la compilation : signaux créés sous un `Effect` libérés à sa réexécution suivante ; `>` non entouré d'accolades dans un attribut de `view!`, lu comme la fin de la balise ; signal lu au retour d'une requête alors que l'écran a été quitté (panique, qui arrête toute l'interface en version publiée) | moyenne | signaux des formulaires créés au montage du composant (ou rattachés à lui) ; comparaisons entre accolades ; au retour d'une requête, lectures par `try_with_untracked` / `try_get_untracked` (les écritures sont sans effet sur un signal libéré) ; chaque écran essayé dans le navigateur, en version de débogage pour obtenir l'origine exacte d'une panne |
 | Hébergement par le MJ : réseau domestique, pare-feu | moyenne | relais intégré (voir ci-dessus), diagnostics de connexion dans l'application |
 | Migrations : perte de données utilisateur | élevée si elle survient | migrations additives, jamais modifiées après publication, sauvegarde automatique avant migration (phase 2) |
 | Taille du fichier WebAssembly | faible | `wasm-opt`, mesure à chaque version |

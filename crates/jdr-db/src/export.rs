@@ -15,7 +15,10 @@ use jdr_core::{
 use sqlx::SqliteConnection;
 
 use crate::assets::{NewImage, insert_image, parse_format};
-use crate::campaigns::{CampaignRow, campaign_columns, is_unique_violation_on, random_access_code};
+use crate::campaigns::{
+    CampaignRow, campaign_columns, fields_json, is_unique_violation_on, random_access_code,
+};
+use crate::characters::sheet_json;
 use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
 use crate::history::{NewChange, insert_change, known_actions};
 use crate::stats::seed_default_sheet;
@@ -32,6 +35,7 @@ struct CharacterExportRow {
     gm_notes: String,
     portrait_id: Option<String>,
     owner_name: Option<String>,
+    sheet: String,
     created_at: String,
 }
 
@@ -128,7 +132,7 @@ impl Database {
 
         let character_rows: Vec<CharacterExportRow> = sqlx::query_as(
             "SELECT c.name, c.concept, c.description, c.gm_notes, c.portrait_id, \
-             u.display_name AS owner_name, c.created_at \
+             u.display_name AS owner_name, c.sheet, c.created_at \
              FROM characters c LEFT JOIN users u ON u.id = c.owner_id \
              WHERE c.campaign_id = ? ORDER BY c.created_at, c.id",
         )
@@ -144,6 +148,8 @@ impl Database {
                 description: row.description,
                 gm_notes: row.gm_notes,
                 player: row.owner_name,
+                sheet: serde_json::from_str(&row.sheet)
+                    .map_err(|e| corrupt("characters.sheet", e.to_string()))?,
                 created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             });
         }
@@ -251,8 +257,8 @@ impl Database {
                 "INSERT INTO campaigns \
                  (id, name, description, public_description, universe, access_code, status, \
                   join_policy, players_see_party, players_choose_characters, \
-                  players_edit_characters, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  players_edit_characters, player_fields, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(id.to_string())
             .bind(&source.name)
@@ -265,6 +271,7 @@ impl Database {
             .bind(source.access.players_see_party)
             .bind(source.access.players_choose_characters)
             .bind(source.access.players_edit_characters)
+            .bind(fields_json(source.access.player_fields)?)
             .bind(format_timestamp(source.created_at))
             .bind(&now)
             .execute(&mut *tx)
@@ -311,8 +318,8 @@ impl Database {
             sqlx::query(
                 "INSERT INTO characters \
                  (id, campaign_id, name, concept, description, gm_notes, portrait_id, \
-                  created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                  sheet, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(CharacterId::new().to_string())
             .bind(id.to_string())
@@ -321,6 +328,7 @@ impl Database {
             .bind(&character.description)
             .bind(&character.gm_notes)
             .bind(portrait.map(|asset| asset.to_string()))
+            .bind(sheet_json(&character.sheet)?)
             .bind(format_timestamp(character.created_at))
             .bind(&now)
             .execute(&mut *tx)

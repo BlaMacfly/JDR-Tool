@@ -2039,6 +2039,112 @@ textarea.input {
     border: 1px dashed var(--ink-faint);
 }
 
+/* Fiche complète du personnage */
+
+.sheet-section {
+    margin: 0;
+    padding: 0.9rem 1rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface-sunken);
+}
+
+.sheet-section legend,
+.field-picker-section legend {
+    padding: 0 0.4rem;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gold-400);
+}
+
+.sheet-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+    gap: 0.8rem 1rem;
+}
+
+.sheet-wide {
+    grid-column: 1 / -1;
+}
+
+.sheet-view-section h4 {
+    margin: 0 0 0.5rem;
+    font-family: var(--font-display);
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--gold-400);
+}
+
+.sheet-view {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+    gap: 0.6rem 1rem;
+    margin: 0;
+}
+
+.sheet-item dt {
+    font-size: 0.8rem;
+    color: var(--ink-faint);
+}
+
+.sheet-item dd {
+    margin: 0.1rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.2rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.chip {
+    padding: 0.15rem 0.6rem;
+    border: 1px solid var(--border-gold);
+    border-radius: 999px;
+    background: var(--gold-900);
+    color: var(--gold-300);
+    font-size: 0.85rem;
+}
+
+.field-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    margin-left: 1.6rem;
+}
+
+.field-picker-section {
+    margin: 0;
+    padding: 0.6rem 0.8rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+}
+
+.field-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+    gap: 0.35rem 0.8rem;
+}
+
+.field-picker-choice {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    cursor: pointer;
+    font-size: 0.92rem;
+}
+
+.field-picker-choice input {
+    accent-color: var(--gold-500);
+}
+
 @media (max-width: 820px) {
     .campaign-layout,
     .characters-layout {

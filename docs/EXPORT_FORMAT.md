@@ -24,7 +24,7 @@ décrit pour qui voudrait lire ou produire ces fichiers avec un autre outil.
 |---|---|
 | informations de la campagne, notes privées du MJ comprises | les joueurs et leurs comptes |
 | règles d'accès (adhésion, permissions des joueurs) | le code d'accès (un nouveau est tiré à l'import) |
-| personnages, notes du MJ comprises, et portraits | à qui les personnages sont confiés (seul le nom du joueur est indiqué, à titre d'information) |
+| personnages (fiche complète), notes du MJ comprises, et portraits | à qui les personnages sont confiés (seul le nom du joueur est indiqué, à titre d'information) |
 | séances (numéro, titre, état, dates) | les identifiants internes (de nouveaux sont créés) |
 | illustration | |
 | historique de la campagne | |
@@ -80,7 +80,8 @@ comme elles.
 | `join_policy` | code | `approval` (le MJ accepte chaque demande), `open` (entrée libre) ou `closed` |
 | `players_see_party` | booléen | les joueurs voient le groupe |
 | `players_choose_characters` | booléen, facultatif (`false`) | un joueur sans personnage peut en choisir un libre |
-| `players_edit_characters` | booléen, facultatif (`false`) | un joueur peut modifier la présentation de son personnage |
+| `players_edit_characters` | booléen, facultatif (`false`) | un joueur peut modifier son personnage |
+| `player_fields` | liste de codes, facultative | champs qu'il peut alors modifier (`name`, `race`, `health`… : voir `crates/jdr-core/src/sheet.rs`) ; absente : nom, concept, présentation et portrait ; un code inconnu est ignoré |
 
 Sans `access`, les règles par défaut s'appliquent (demande acceptée par le MJ,
 groupe visible, pas de choix ni de modification par les joueurs).
@@ -94,8 +95,19 @@ groupe visible, pas de choix ni de modification par les joueurs).
 | `description` | texte, facultatif | présentation (5 000 caractères max.) |
 | `gm_notes` | texte, facultatif | notes du MJ (5 000 caractères max.) |
 | `portrait` | empreinte ou `null`, facultatif | portrait, parmi `images` |
+| `sheet` | objet, facultatif | reste de la fiche, voir ci-dessous |
 | `player` | texte ou `null`, facultatif | nom du joueur à qui il était confié, **indicatif** : à l'import le personnage est libre |
 | `created_at` | date | création |
+
+`sheet` : tous les champs sont facultatifs (vides par défaut) et soumis aux
+limites décrites dans `DATABASE.md` (table `characters`).
+
+| Champ | Type |
+|---|---|
+| `first_name`, `nickname`, `race`, `species`, `class`, `profession`, `origin`, `age`, `sex`, `general_rank`, `health`, `fatigue` | texte d'une ligne |
+| `appearance`, `backstory`, `reputation`, `wounds` | texte |
+| `level`, `experience` | entier ≥ 0 ou `null` |
+| `titles`, `physical_states`, `mental_states`, `temporary_effects`, `curses`, `blessings` | liste de textes |
 
 ### `sessions[]`
 

@@ -659,3 +659,148 @@ async fn players_change_their_portrait_only_when_allowed() {
         .json();
     assert_eq!(removed.portrait, None);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_full_sheet_is_kept_and_shown_to_its_player() {
+    let server = TestServer::new().await;
+    let gm = server.gm().await;
+    let campaign = active_campaign(&gm, "La Marche grise").await;
+    set_access(&gm, &campaign, json!({ "join_policy": "open" })).await;
+    let (alice, alice_user) = joined_player(&server, &campaign, "Alice").await;
+    let elara = create_character(&gm, &campaign, "Elara").await;
+    assign(&gm, &campaign, &elara, Some(&alice_user)).await;
+    let uri = format!("{}/{}", characters_uri(&campaign), elara.id);
+
+    // Une fiche invalide : chaque champ fautif est désigné.
+    let reply = gm
+        .put(
+            &uri,
+            json!({ "name": "Elara", "sheet": { "level": -2, "race": "r".repeat(121) } }),
+        )
+        .await;
+    reply.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let error: ApiError = reply.json();
+    let fields: Vec<&str> = error.fields.iter().map(|f| f.field.as_str()).collect();
+    assert_eq!(fields, ["sheet.race", "sheet.level"]);
+
+    let updated: Character = gm
+        .put(
+            &uri,
+            json!({
+                "name": "Elara",
+                "gm_notes": "Sa sœur est vivante.",
+                "sheet": {
+                    "race": " Elfe ",
+                    "class": "Rôdeuse",
+                    "level": 4,
+                    "titles": ["Lame d'Orme", "lame d'orme"],
+                    "health": "Légèrement blessée",
+                    "curses": ["Marque du Corbeau"]
+                }
+            }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(updated.sheet.race, "Elfe");
+    assert_eq!(updated.sheet.titles, ["Lame d'Orme"]);
+
+    // Le joueur voit toute la fiche, sauf les notes du MJ ; il ne peut rien
+    // modifier tant que le MJ ne le permet pas.
+    let reply = alice
+        .get(&format!("/api/player/campaigns/{}", campaign.id))
+        .await;
+    assert!(!reply.text().contains("Sa sœur"));
+    let seen: PlayerCampaignView = reply.json();
+    let mine = &seen.my_characters[0];
+    assert_eq!(mine.sheet.level, Some(4));
+    assert_eq!(mine.sheet.curses, ["Marque du Corbeau"]);
+    assert!(!seen.can_edit_characters);
+    assert!(seen.editable_fields.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn players_change_only_the_fields_the_game_master_opens() {
+    let server = TestServer::new().await;
+    let gm = server.gm().await;
+    let campaign = active_campaign(&gm, "La Marche grise").await;
+    set_access(&gm, &campaign, json!({ "join_policy": "open" })).await;
+    let (alice, alice_user) = joined_player(&server, &campaign, "Alice").await;
+    let elara = create_character(&gm, &campaign, "Elara").await;
+    assign(&gm, &campaign, &elara, Some(&alice_user)).await;
+    gm.put(
+        &format!("{}/{}", characters_uri(&campaign), elara.id),
+        json!({ "name": "Elara", "sheet": { "level": 4, "health": "Indemne" } }),
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    // Le MJ ouvre l'état de santé et les titres, rien d'autre.
+    set_access(
+        &gm,
+        &campaign,
+        json!({
+            "join_policy": "open",
+            "players_edit_characters": true,
+            "player_fields": ["health", "titles", "inconnu"]
+        }),
+    )
+    .await;
+    let seen = view(&alice, &campaign).await;
+    assert!(seen.can_edit_characters);
+    assert_eq!(
+        seen.editable_fields
+            .iter()
+            .map(|f| f.code())
+            .collect::<Vec<_>>(),
+        ["titles", "health"]
+    );
+
+    let mine: OwnCharacter = alice
+        .put(
+            &player_character_uri(&campaign, elara.id),
+            json!({
+                "name": "Elara la Grande",
+                "sheet": { "level": 99, "health": "Épuisée", "titles": ["Survivante"] }
+            }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(mine.name, "Elara");
+    assert_eq!(mine.sheet.level, Some(4));
+    assert_eq!(mine.sheet.health, "Épuisée");
+    assert_eq!(mine.sheet.titles, ["Survivante"]);
+    // La réponse garde les rangs des statistiques.
+    assert_eq!(mine.stats.len(), 13);
+
+    // Le portrait n'est pas ouvert.
+    alice
+        .upload(
+            &format!("{}/portrait", player_character_uri(&campaign, elara.id)),
+            "image/png",
+            png("alice"),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    // Sans le droit de modifier, plus rien n'est ouvert, même si la liste
+    // reste enregistrée.
+    set_access(
+        &gm,
+        &campaign,
+        json!({
+            "join_policy": "open",
+            "players_edit_characters": false,
+            "player_fields": ["health"]
+        }),
+    )
+    .await;
+    alice
+        .put(
+            &player_character_uri(&campaign, elara.id),
+            json!({ "name": "Elara", "sheet": { "health": "Indemne" } }),
+        )
+        .await
+        .expect(StatusCode::FORBIDDEN);
+}

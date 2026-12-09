@@ -2,7 +2,7 @@
 
 use jdr_core::{
     AccessCode, Campaign, CampaignAccess, CampaignDraft, CampaignId, CampaignStatus,
-    CampaignUpdate, JoinPolicy, UserId,
+    CampaignUpdate, JoinPolicy, SheetFields, UserId,
 };
 use rand::RngExt;
 
@@ -23,7 +23,8 @@ macro_rules! campaign_columns {
     () => {
         "c.id, c.name, c.description, c.public_description, c.universe, c.access_code, \
          c.status, c.join_policy, c.players_see_party, c.players_choose_characters, \
-         c.players_edit_characters, c.illustration_id, c.created_at, c.updated_at"
+         c.players_edit_characters, c.player_fields, c.illustration_id, c.created_at, \
+         c.updated_at"
     };
 }
 pub(crate) use campaign_columns;
@@ -41,6 +42,7 @@ pub(crate) struct CampaignRow {
     players_see_party: bool,
     players_choose_characters: bool,
     players_edit_characters: bool,
+    player_fields: String,
     illustration_id: Option<String>,
     created_at: String,
     updated_at: String,
@@ -66,6 +68,8 @@ impl TryFrom<CampaignRow> for Campaign {
                 players_see_party: row.players_see_party,
                 players_choose_characters: row.players_choose_characters,
                 players_edit_characters: row.players_edit_characters,
+                player_fields: serde_json::from_str(&row.player_fields)
+                    .map_err(|e| corrupt("campaigns.player_fields", e.to_string()))?,
             },
             illustration: parse_asset_id(
                 "campaigns.illustration_id",
@@ -255,13 +259,14 @@ impl Database {
         let result = sqlx::query(
             "UPDATE campaigns \
              SET join_policy = ?, players_see_party = ?, players_choose_characters = ?, \
-                 players_edit_characters = ?, updated_at = ? \
+                 players_edit_characters = ?, player_fields = ?, updated_at = ? \
              WHERE id = ?",
         )
         .bind(access.join_policy.as_str())
         .bind(access.players_see_party)
         .bind(access.players_choose_characters)
         .bind(access.players_edit_characters)
+        .bind(fields_json(access.player_fields)?)
         .bind(now())
         .bind(id.to_string())
         .execute(&self.pool)
@@ -343,4 +348,9 @@ impl Database {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Champs ouverts aux joueurs, tels qu'ils sont rangés dans la base.
+pub(crate) fn fields_json(fields: SheetFields) -> DbResult<String> {
+    serde_json::to_string(&fields).map_err(|e| corrupt("campaigns.player_fields", e.to_string()))
 }

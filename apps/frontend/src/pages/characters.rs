@@ -14,6 +14,7 @@ use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading, Portrait, TextArea, TextField};
 use crate::pages::members::MembersFeed;
+use crate::pages::sheet::{SheetEditor, SheetInputs, every_field};
 use crate::pages::stats::CharacterStatsEditor;
 
 /// Ce qu'affiche la partie droite de l'onglet.
@@ -38,17 +39,23 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
         spawn_local(async move {
             match api::get::<Vec<GmCharacter>>(&routes::campaign_characters(campaign)).await {
                 Ok(list) => {
-                    let changed = characters.with_untracked(|current| match current {
-                        Load::Ready(current) => current != &list,
-                        _ => true,
-                    });
+                    // La page a pu être quittée pendant la requête.
+                    let changed = characters
+                        .try_with_untracked(|current| match current {
+                            Load::Ready(current) => current != &list,
+                            _ => true,
+                        })
+                        .unwrap_or(false);
                     if changed {
                         characters.set(Load::Ready(list));
                     }
                 }
                 Err(error) => {
                     auth.handle(&error);
-                    if !matches!(characters.get_untracked(), Load::Ready(_)) {
+                    let shown = characters
+                        .try_with_untracked(|current| matches!(current, Load::Ready(_)))
+                        .unwrap_or(true);
+                    if !shown {
                         characters.set(Load::Failed(error));
                     }
                 }
@@ -222,6 +229,7 @@ fn CharacterCreator(
                 name: name.get_untracked(),
                 concept: concept.get_untracked(),
                 description: String::new(),
+                sheet: Default::default(),
             },
             gm_notes: String::new(),
         };
@@ -302,6 +310,7 @@ fn CharacterEditor(
     let gm_notes = RwSignal::new(character.gm_notes);
     let portrait = RwSignal::new(character.portrait);
     let owner = RwSignal::new(character.owner);
+    let sheet = SheetInputs::new(&character.sheet);
     let owner_name = initial.owner_name;
 
     let field_errors = RwSignal::new(Vec::<FieldError>::new());
@@ -317,6 +326,7 @@ fn CharacterEditor(
                 || concept.get() != saved.concept
                 || description.get() != saved.description
                 || gm_notes.get() != saved.gm_notes
+                || sheet.differs(&saved.sheet)
         })
     });
 
@@ -331,11 +341,19 @@ fn CharacterEditor(
             return;
         }
         failure.set(None);
+        let typed_sheet = match saved.with_untracked(|saved| sheet.read(&saved.sheet)) {
+            Ok(typed) => typed,
+            Err(errors) => {
+                field_errors.set(errors);
+                return;
+            }
+        };
         let draft = CharacterDraft {
             profile: CharacterProfile {
                 name: name.get_untracked(),
                 concept: concept.get_untracked(),
                 description: description.get_untracked(),
+                sheet: typed_sheet,
             },
             gm_notes: gm_notes.get_untracked(),
         };
@@ -357,6 +375,7 @@ fn CharacterEditor(
                     concept.set(updated.concept.clone());
                     description.set(updated.description.clone());
                     gm_notes.set(updated.gm_notes.clone());
+                    sheet.set(&updated.sheet);
                     saved.set(updated);
                     state.set("Enregistré");
                     on_changed();
@@ -539,6 +558,7 @@ fn CharacterEditor(
                     rows=6
                     hint="Visible par le joueur à qui le personnage est confié."
                 />
+                <SheetEditor inputs=sheet errors=field_errors fields=Signal::derive(every_field) />
                 <TextArea
                     label="Notes du MJ"
                     name="gm_notes"

@@ -136,13 +136,18 @@ l'application complète).
 
 ## Phase 3 — Personnages ⬜
 
-- ⬜ Fiche de personnage : identité, progression, état
+- ✅ Fiche de personnage : identité (prénom, surnom, race, espèce, classe,
+  profession, origine, âge, sexe, description physique, histoire),
+  progression (niveau, rang général, expérience, titres, réputation), état
+  (santé, fatigue, blessures, états physiques et mentaux, effets temporaires,
+  malédictions, bénédictions)
 - ✅ Statistiques qualitatives : échelles de rangs définies par le MJ (renommer,
   ajouter, supprimer, réordonner, couleurs, icônes, conditions de progression) ;
   13 rangs et 13 statistiques proposés par défaut
 - ✅ Statistiques personnalisables, valeur interne facultative (système hybride,
   jamais montrée aux joueurs)
-- ⬜ Champs modifiables par le joueur, au choix du MJ
+- ✅ Champs modifiables par le joueur, au choix du MJ, champ par champ ; le
+  serveur ignore tout le reste
 - ⬜ Inventaire (catégories, glisser-déposer) et équipement (emplacements
   personnalisables, effets sur les statistiques)
 - ⬜ Compétences et capacités, avec rang de maîtrise

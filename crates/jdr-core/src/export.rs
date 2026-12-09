@@ -19,6 +19,7 @@ use crate::history::ChangeAction;
 use crate::image::ImageFormat;
 use crate::membership::CampaignAccess;
 use crate::session::{GameSessionDraft, GameSessionStatus, default_session_title};
+use crate::sheet::CharacterSheet;
 use crate::validation::ValidationErrors;
 
 /// Valeur du champ `format` d'un export de campagne.
@@ -96,6 +97,10 @@ pub struct ExportedCharacter {
     /// l'import, le personnage est libre.
     #[serde(default)]
     pub player: Option<String>,
+    /// Fiche complète (identité détaillée, progression, état). Absente des
+    /// fichiers antérieurs : fiche vide.
+    #[serde(default)]
+    pub sheet: CharacterSheet,
     pub created_at: DateTime<Utc>,
 }
 
@@ -317,6 +322,7 @@ impl CampaignExport {
                     name: character.name,
                     concept: character.concept,
                     description: character.description,
+                    sheet: character.sheet,
                 },
                 gm_notes: character.gm_notes,
             }
@@ -332,6 +338,7 @@ impl CampaignExport {
                     .player
                     .map(|name| name.trim().chars().take(60).collect::<String>())
                     .filter(|name| !name.is_empty()),
+                sheet: draft.profile.sheet,
                 created_at: character.created_at,
             });
         }
@@ -484,6 +491,11 @@ mod tests {
                 gm_notes: "secret".into(),
                 portrait: Some(KEY.into()),
                 player: Some("Alice".into()),
+                sheet: CharacterSheet {
+                    race: " Elfe ".into(),
+                    titles: vec!["Exilée".into()],
+                    ..CharacterSheet::default()
+                },
                 created_at: DateTime::UNIX_EPOCH,
             }],
             sessions: vec![
@@ -526,6 +538,8 @@ mod tests {
         let export = sample().validated().unwrap();
         assert_eq!(export.campaign.name, "La Marche grise");
         assert_eq!(export.characters[0].name, "Elara");
+        assert_eq!(export.characters[0].sheet.race, "Elfe");
+        assert_eq!(export.characters[0].sheet.titles, ["Exilée"]);
         assert_eq!(export.sessions[0].title, "Séance 1");
         assert_eq!(export.sessions[1].title, "La tour");
         assert_eq!(

@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use jdr_core::{
     Campaign, CampaignId, ChangeAction, Character, CharacterId, CharacterProfile, MembershipStatus,
-    User, UserId,
+    SheetField, SheetFields, StatSheet, User, UserId,
 };
 use jdr_db::NewChange;
 use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
@@ -80,6 +80,7 @@ pub(crate) async fn player_view(
         available_characters: None,
         can_choose_characters: false,
         can_edit_characters: false,
+        editable_fields: SheetFields::empty(),
     };
     if !detail || membership != MembershipStatus::Approved {
         return Ok(view);
@@ -100,15 +101,34 @@ pub(crate) async fn player_view(
     let sheet = state.db.stat_sheet(id).await?;
     let mut my_characters = Vec::with_capacity(mine.len());
     for character in mine {
-        let values = state.db.character_stats(id, character.id).await?;
-        let mut own = OwnCharacter::from(character);
-        own.stats = sheet.lines(&values);
-        my_characters.push(own);
+        my_characters.push(own_character_with(state, &sheet, character).await?);
     }
     view.my_characters = my_characters;
     view.can_choose_characters = access.players_choose_characters;
-    view.can_edit_characters = access.players_edit_characters;
+    view.editable_fields = access.editable_fields();
+    view.can_edit_characters = !view.editable_fields.is_empty();
     Ok(view)
+}
+
+/// Un personnage tel que le voit son joueur : sa fiche et le rang de chacune
+/// de ses statistiques, jamais les notes du MJ ni les valeurs internes.
+async fn own_character(state: &AppState, character: Character) -> ApiResult<OwnCharacter> {
+    let sheet = state.db.stat_sheet(character.campaign_id).await?;
+    own_character_with(state, &sheet, character).await
+}
+
+async fn own_character_with(
+    state: &AppState,
+    sheet: &StatSheet,
+    character: Character,
+) -> ApiResult<OwnCharacter> {
+    let values = state
+        .db
+        .character_stats(character.campaign_id, character.id)
+        .await?;
+    let mut own = OwnCharacter::from(character);
+    own.stats = sheet.lines(&values);
+    Ok(own)
 }
 
 /// Les joueurs acceptés et les personnages qui leur sont confiés.
@@ -206,15 +226,17 @@ async fn campaign_character(
         .map_err(|e| AppError::from_db(e, NOT_FOUND))
 }
 
-/// Personnage confié à ce joueur, qu'il a le droit de modifier.
+/// Personnage confié à ce joueur, qu'il a le droit de modifier, et les champs
+/// de la fiche que le MJ lui ouvre.
 async fn editable_character(
     state: &AppState,
     player: &User,
     raw_campaign: &str,
     raw_character: &str,
-) -> ApiResult<Character> {
+) -> ApiResult<(Character, SheetFields)> {
     let campaign = approved_campaign(state, player, raw_campaign).await?;
-    if !campaign.access.players_edit_characters {
+    let fields = campaign.access.editable_fields();
+    if fields.is_empty() {
         return Err(AppError::Forbidden(
             "Le maître du jeu ne permet pas aux joueurs de modifier leurs personnages.",
         ));
@@ -222,6 +244,23 @@ async fn editable_character(
     let character = campaign_character(state, campaign.id, raw_character).await?;
     if character.owner != Some(player.id) {
         return Err(AppError::Forbidden(CHARACTER_NOT_YOURS));
+    }
+    Ok((character, fields))
+}
+
+/// Même chose, pour changer le portrait.
+async fn portrait_character(
+    state: &AppState,
+    player: &User,
+    raw_campaign: &str,
+    raw_character: &str,
+) -> ApiResult<Character> {
+    let (character, fields) =
+        editable_character(state, player, raw_campaign, raw_character).await?;
+    if !fields.contains(SheetField::Portrait) {
+        return Err(AppError::Forbidden(
+            "Le maître du jeu ne permet pas aux joueurs de changer le portrait.",
+        ));
     }
     Ok(character)
 }
@@ -319,7 +358,7 @@ async fn claim_character(
         )
         .await;
     let character = state.db.character(campaign.id, character.id).await?;
-    Ok(ApiJson(character.into()))
+    Ok(ApiJson(own_character(&state, character).await?))
 }
 
 /// Le joueur rend le personnage qu'il avait choisi, pour en prendre un autre.
@@ -365,8 +404,12 @@ async fn edit_character(
     Path((id, character)): Path<(String, String)>,
     ApiJson(profile): ApiJson<CharacterProfile>,
 ) -> ApiResult<ApiJson<OwnCharacter>> {
-    let character = editable_character(&state, &player, &id, &character).await?;
-    let profile = profile.normalized()?;
+    let (character, fields) = editable_character(&state, &player, &id, &character).await?;
+    // Seuls les champs ouverts par le MJ sont retenus ; les autres gardent
+    // leur valeur.
+    let profile = profile
+        .restricted_to(&character.profile(), fields)
+        .normalized()?;
     let updated = state
         .db
         .update_character_profile(character.campaign_id, character.id, player.id, &profile)
@@ -380,7 +423,7 @@ async fn edit_character(
             &updated.name,
         ))
         .await;
-    Ok(ApiJson(updated.into()))
+    Ok(ApiJson(own_character(&state, updated).await?))
 }
 
 async fn set_portrait(
@@ -389,7 +432,7 @@ async fn set_portrait(
     Path((id, character)): Path<(String, String)>,
     ImageUpload(image): ImageUpload,
 ) -> ApiResult<ApiJson<OwnCharacter>> {
-    let character = editable_character(&state, &player, &id, &character).await?;
+    let character = portrait_character(&state, &player, &id, &character).await?;
     let updated = state
         .db
         .set_character_portrait(character.campaign_id, character.id, Some(&image))
@@ -403,7 +446,7 @@ async fn set_portrait(
             &updated.name,
         ))
         .await;
-    Ok(ApiJson(updated.into()))
+    Ok(ApiJson(own_character(&state, updated).await?))
 }
 
 async fn remove_portrait(
@@ -412,7 +455,7 @@ async fn remove_portrait(
     Path((id, character)): Path<(String, String)>,
     ApiJson(Empty {}): ApiJson<Empty>,
 ) -> ApiResult<ApiJson<OwnCharacter>> {
-    let character = editable_character(&state, &player, &id, &character).await?;
+    let character = portrait_character(&state, &player, &id, &character).await?;
     let updated = state
         .db
         .set_character_portrait(character.campaign_id, character.id, None)
@@ -426,5 +469,5 @@ async fn remove_portrait(
             &updated.name,
         ))
         .await;
-    Ok(ApiJson(updated.into()))
+    Ok(ApiJson(own_character(&state, updated).await?))
 }

@@ -13,6 +13,7 @@ use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::{Auth, use_auth};
 use crate::components::{ErrorNotice, Loading, MembershipBadge};
 use crate::js;
+use crate::pages::sheet::PlayerFieldsPicker;
 
 /// Action du MJ sur un joueur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,17 +60,25 @@ impl MembersFeed {
         spawn_local(async move {
             match api::get::<Vec<Member>>(&routes::campaign_members(self.campaign)).await {
                 Ok(list) => {
-                    let changed = self.list.with_untracked(|current| match current {
-                        Load::Ready(current) => current != &list,
-                        _ => true,
-                    });
+                    // La page a pu être quittée pendant la requête.
+                    let changed = self
+                        .list
+                        .try_with_untracked(|current| match current {
+                            Load::Ready(current) => current != &list,
+                            _ => true,
+                        })
+                        .unwrap_or(false);
                     if changed {
                         self.list.set(Load::Ready(list));
                     }
                 }
                 Err(error) => {
                     self.auth.handle(&error);
-                    if !matches!(self.list.get_untracked(), Load::Ready(_)) {
+                    let shown = self
+                        .list
+                        .try_with_untracked(|current| matches!(current, Load::Ready(_)))
+                        .unwrap_or(true);
+                    if !shown {
                         self.list.set(Load::Failed(error));
                     }
                 }
@@ -533,6 +542,7 @@ pub fn AccessRulesPanel(campaign: CampaignId, initial: CampaignAccess) -> impl I
     let see_party = RwSignal::new(initial.players_see_party);
     let choose = RwSignal::new(initial.players_choose_characters);
     let edit = RwSignal::new(initial.players_edit_characters);
+    let player_fields = RwSignal::new(initial.player_fields);
     let failure = RwSignal::new(None::<ClientError>);
     let state = RwSignal::new("");
     let current = move || CampaignAccess {
@@ -540,6 +550,7 @@ pub fn AccessRulesPanel(campaign: CampaignId, initial: CampaignAccess) -> impl I
         players_see_party: see_party.get(),
         players_choose_characters: choose.get(),
         players_edit_characters: edit.get(),
+        player_fields: player_fields.get(),
     };
     let dirty = Memo::new(move |_| saved.get() != current());
 
@@ -629,10 +640,13 @@ pub fn AccessRulesPanel(campaign: CampaignId, initial: CampaignAccess) -> impl I
                     <span class="choice-text">
                         <span>"Les joueurs modifient leur personnage"</span>
                         <span class="choice-hint">
-                            "Nom, concept, présentation et portrait ; jamais vos notes."
+                            "Seulement les champs cochés ci-dessous ; jamais vos notes ni les statistiques."
                         </span>
                     </span>
                 </label>
+                <Show when=move || edit.get()>
+                    <PlayerFieldsPicker fields=player_fields />
+                </Show>
             </fieldset>
             {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
             <div class="form-actions">

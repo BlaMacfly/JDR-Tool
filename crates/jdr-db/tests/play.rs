@@ -76,6 +76,7 @@ fn named(name: &str) -> CharacterDraft {
             name: name.into(),
             concept: String::new(),
             description: String::new(),
+            ..CharacterProfile::default()
         },
         gm_notes: "secret".into(),
     }
@@ -490,6 +491,7 @@ async fn only_the_owner_edits_the_profile() {
         name: "Elara la Grise".into(),
         concept: "Rôdeuse".into(),
         description: "Exilée.".into(),
+        ..CharacterProfile::default()
     };
     assert!(matches!(
         s.db.update_character_profile(s.campaign, elara.id, s.alice, &profile)

@@ -67,17 +67,23 @@ fn MyCampaigns() -> impl IntoView {
         spawn_local(async move {
             match api::get::<Vec<PlayerCampaignView>>(routes::PLAYER_CAMPAIGNS).await {
                 Ok(list) => {
-                    let changed = campaigns.with_untracked(|current| match current {
-                        Load::Ready(current) => current != &list,
-                        _ => true,
-                    });
+                    // La page a pu être quittée pendant la requête.
+                    let changed = campaigns
+                        .try_with_untracked(|current| match current {
+                            Load::Ready(current) => current != &list,
+                            _ => true,
+                        })
+                        .unwrap_or(false);
                     if changed {
                         campaigns.set(Load::Ready(list));
                     }
                 }
                 // Une coupure passagère n'efface pas une liste déjà affichée.
                 Err(error) => {
-                    if !matches!(campaigns.get_untracked(), Load::Ready(_)) {
+                    let shown = campaigns
+                        .try_with_untracked(|current| matches!(current, Load::Ready(_)))
+                        .unwrap_or(true);
+                    if !shown {
                         campaigns.set(Load::Failed(error));
                     }
                 }

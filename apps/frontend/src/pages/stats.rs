@@ -129,7 +129,11 @@ pub fn StatsPanel(
             match api::get::<StatSheetView>(&routes::campaign_stats(campaign)).await {
                 Ok(view) => {
                     failure.set(None);
-                    if sheet.with_untracked(|current| current.as_ref() != Some(&view)) {
+                    // La page a pu être quittée pendant la requête.
+                    if sheet
+                        .try_with_untracked(|current| current.as_ref() != Some(&view))
+                        .unwrap_or(false)
+                    {
                         sheet.set(Some(view));
                     }
                 }
@@ -1042,7 +1046,7 @@ pub fn CharacterStatsEditor(campaign: CampaignId, character: CharacterId) -> imp
             let path = routes::campaign_character_stats(campaign, character);
             match api::put::<_, Vec<CharacterStat>>(&path, &values).await {
                 Ok(stored) => {
-                    if let Some(current) = sheet.get_untracked() {
+                    if let Some(current) = sheet.try_get_untracked().flatten() {
                         entries.set(entries_for(&current, &stored));
                     }
                     saved.set(true);

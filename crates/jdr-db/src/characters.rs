@@ -1,10 +1,12 @@
 //! Personnages d'une campagne.
 
-use jdr_core::{CampaignId, Character, CharacterDraft, CharacterId, CharacterProfile, UserId};
+use jdr_core::{
+    CampaignId, Character, CharacterDraft, CharacterId, CharacterProfile, CharacterSheet, UserId,
+};
 use sqlx::SqliteConnection;
 
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
-use crate::convert::{now, parse_id, parse_timestamp};
+use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::stats::carry_stats_over;
 use crate::{Database, DbError, DbResult};
 
@@ -12,7 +14,7 @@ use crate::{Database, DbError, DbResult};
 macro_rules! character_columns {
     () => {
         "ch.id, ch.campaign_id, ch.name, ch.concept, ch.description, ch.gm_notes, \
-         ch.portrait_id, ch.owner_id, ch.created_at, ch.updated_at"
+         ch.portrait_id, ch.owner_id, ch.sheet, ch.created_at, ch.updated_at"
     };
 }
 
@@ -43,6 +45,7 @@ struct CharacterRow {
     gm_notes: String,
     portrait_id: Option<String>,
     owner_id: Option<String>,
+    sheet: String,
     created_at: String,
     updated_at: String,
 }
@@ -64,6 +67,8 @@ impl TryFrom<CharacterRow> for Character {
                 .as_deref()
                 .map(|id| parse_id("characters.owner_id", id))
                 .transpose()?,
+            sheet: serde_json::from_str(&row.sheet)
+                .map_err(|e| corrupt("characters.sheet", e.to_string()))?,
             created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             updated_at: parse_timestamp("characters.updated_at", &row.updated_at)?,
         })
@@ -108,8 +113,9 @@ impl Database {
         let now = now();
         sqlx::query(
             "INSERT INTO characters \
-             (id, campaign_id, name, concept, description, gm_notes, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, campaign_id, name, concept, description, gm_notes, sheet, created_at, \
+              updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(campaign.to_string())
@@ -117,6 +123,7 @@ impl Database {
         .bind(&draft.profile.concept)
         .bind(&draft.profile.description)
         .bind(&draft.gm_notes)
+        .bind(sheet_json(&draft.profile.sheet)?)
         .bind(&now)
         .bind(&now)
         .execute(&self.pool)
@@ -203,13 +210,15 @@ impl Database {
     ) -> DbResult<Character> {
         let result = sqlx::query(
             "UPDATE characters \
-             SET name = ?, concept = ?, description = ?, gm_notes = ?, updated_at = ? \
+             SET name = ?, concept = ?, description = ?, gm_notes = ?, sheet = ?, \
+                 updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
         )
         .bind(&draft.profile.name)
         .bind(&draft.profile.concept)
         .bind(&draft.profile.description)
         .bind(&draft.gm_notes)
+        .bind(sheet_json(&draft.profile.sheet)?)
         .bind(now())
         .bind(id.to_string())
         .bind(campaign.to_string())
@@ -231,12 +240,14 @@ impl Database {
         profile: &CharacterProfile,
     ) -> DbResult<Character> {
         let result = sqlx::query(
-            "UPDATE characters SET name = ?, concept = ?, description = ?, updated_at = ? \
+            "UPDATE characters \
+             SET name = ?, concept = ?, description = ?, sheet = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ? AND owner_id = ?",
         )
         .bind(&profile.name)
         .bind(&profile.concept)
         .bind(&profile.description)
+        .bind(sheet_json(&profile.sheet)?)
         .bind(now())
         .bind(id.to_string())
         .bind(campaign.to_string())
@@ -446,4 +457,9 @@ impl Database {
         tx.commit().await?;
         self.character(campaign, id).await
     }
+}
+
+/// Fiche complète, telle qu'elle est rangée dans la base.
+pub(crate) fn sheet_json(sheet: &CharacterSheet) -> DbResult<String> {
+    serde_json::to_string(sheet).map_err(|e| corrupt("characters.sheet", e.to_string()))
 }
