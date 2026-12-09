@@ -117,6 +117,18 @@ apksigner verify --print-certs JDR-Tool_0.1.0_android.apk
 
 La ligne `certificate SHA-256 digest` doit donner l'empreinte SHA-256 ci-dessus.
 
+Sans le SDK Android, un simple JDK suffit pour lire le certificat du
+signataire :
+
+```sh
+keytool -printcert -jarfile JDR-Tool_0.1.0_android.apk
+```
+
+`keytool` ne lit que la signature JAR (v1) et affiche l'empreinte sans vérifier
+l'intégrité du fichier : pour celle-ci, utilisez `apksigner`, ou la somme de
+contrôle de l'étape 2. Android, lui, vérifie les signatures v2 et v3 à
+l'installation et refuse un APK modifié.
+
 ## Pour qui publie
 
 Les fichiers sont signés sur le poste de publication par

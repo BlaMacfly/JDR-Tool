@@ -6,11 +6,13 @@
 //
 //   java -cp apksig.jar SignApk.java <certificat.cer> <entree.apk> <sortie.apk>
 //
-// L'APK d'entrée doit être aligné (zipalign) et non signé. Après signature, le
-// résultat est revérifié comme le ferait un appareil Android.
+// L'APK d'entrée doit être aligné (zipalign) et non signé. Il reçoit les
+// signatures v1 (JAR), v2 et v3 ; le résultat est ensuite revérifié comme le
+// ferait un appareil Android, signature JAR comprise.
 
 import com.android.apksig.ApkSigner;
 import com.android.apksig.ApkVerifier;
+import com.android.apksig.KeyConfig;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -22,6 +24,12 @@ import java.util.Enumeration;
 import java.util.List;
 
 public class SignApk {
+    // L'application demande Android 7.0 au minimum, où seules les signatures v2
+    // et v3 comptent. Vérifier aussi pour Android 5.0 oblige à contrôler la
+    // signature JAR (v1) : c'est elle que lisent keytool et jarsigner, donc le
+    // moyen de vérifier l'APK sans outil Android.
+    private static final int OLDEST_CHECKED_PLATFORM = 21;
+
     public static void main(String[] args) throws Exception {
         if (args.length != 3) {
             System.err.println("Usage : java -cp apksig.jar SignApk.java <certificat.cer> <entree.apk> <sortie.apk>");
@@ -56,7 +64,7 @@ public class SignApk {
         }
 
         ApkSigner.SignerConfig signer =
-                new ApkSigner.SignerConfig.Builder("JDRTOOL", key, List.of(expected)).build();
+                new ApkSigner.SignerConfig.Builder("JDRTOOL", new KeyConfig.Jca(key), List.of(expected)).build();
         new ApkSigner.Builder(List.of(signer))
                 .setInputApk(input)
                 .setOutputApk(output)
@@ -68,15 +76,31 @@ public class SignApk {
                 .build()
                 .sign();
 
-        ApkVerifier.Result result = new ApkVerifier.Builder(output).build().verify();
+        ApkVerifier.Result result = new ApkVerifier.Builder(output)
+                .setMinCheckedPlatformVersion(OLDEST_CHECKED_PLATFORM)
+                .build()
+                .verify();
         for (ApkVerifier.IssueWithParams error : result.getErrors()) {
             System.err.println("Erreur : " + error);
         }
+        // La signature JAR ne couvre pas les fichiers du dossier META-INF : c'est
+        // vrai de tout APK, et les signatures v2 et v3 couvrent le fichier entier.
+        // On compte ces avertissements au lieu de les afficher un par un.
+        int outsideJarSignature = 0;
         for (ApkVerifier.IssueWithParams warning : result.getWarnings()) {
-            System.err.println("Avertissement : " + warning);
+            if (warning.getIssue() == ApkVerifier.Issue.JAR_SIG_UNPROTECTED_ZIP_ENTRY) {
+                outsideJarSignature++;
+            } else {
+                System.err.println("Avertissement : " + warning);
+            }
         }
         if (!result.isVerified()) {
             fail("L'APK signé ne passe pas la vérification.");
+        }
+        if (!result.isVerifiedUsingV1Scheme()
+                || !result.isVerifiedUsingV2Scheme()
+                || !result.isVerifiedUsingV3Scheme()) {
+            fail("L'APK signé ne porte pas les trois signatures attendues (v1, v2, v3).");
         }
         List<X509Certificate> signers = result.getSignerCertificates();
         if (signers.size() != 1 || !expected.equals(signers.get(0))) {
@@ -84,9 +108,9 @@ public class SignApk {
         }
 
         System.out.println("APK signé : " + output);
-        System.out.println("  schéma v1 (JAR) : " + result.isVerifiedUsingV1Scheme());
-        System.out.println("  schéma v2       : " + result.isVerifiedUsingV2Scheme());
-        System.out.println("  schéma v3       : " + result.isVerifiedUsingV3Scheme());
+        System.out.println("  signatures      : v1 (JAR), v2 et v3 vérifiées");
+        System.out.println("  hors v1         : " + outsideJarSignature
+                + " fichiers de META-INF, couverts par v2 et v3 seulement");
         System.out.println("  signataire      : " + expected.getSubjectX500Principal().getName());
     }
 

@@ -122,6 +122,22 @@ function Find-CiFile {
     $found.FullName
 }
 
+# 7-Zip sait ouvrir un installeur NSIS ; renvoie son chemin, ou rien s'il est absent.
+function Find-SevenZip {
+    $command = Get-Command 7z -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) {
+        return $command.Source
+    }
+    foreach ($folder in $env:ProgramFiles, ${env:ProgramFiles(x86)}) {
+        if ($folder) {
+            $candidate = Join-Path $folder '7-Zip\7z.exe'
+            if (Test-Path -LiteralPath $candidate) {
+                return $candidate
+            }
+        }
+    }
+}
+
 function Get-Apksig {
     $toolsDir = Join-Path $repoRoot 'target\outils'
     $jar = Join-Path $toolsDir "apksig-$ApksigVersion.jar"
@@ -236,13 +252,45 @@ try {
     }
 
     Write-Step 'Fichiers Windows'
-    $application = Join-Path $repoRoot 'target\release\jdr-tool.exe'
     $setup = Get-SingleFile -Directory (Join-Path $bundleDir 'nsis') -Filter "*_${version}_x64-setup.exe"
     $msi = Get-SingleFile -Directory (Join-Path $bundleDir 'msi') -Filter "*_${version}_x64_*.msi"
-    foreach ($file in $application, $setup, $msi) {
+    foreach ($file in $setup, $msi) {
         Assert-AuthenticodeSignature -Path $file -Certificate $certificate -RequireTimestamp:$timestamped
         Write-Host "Signature vérifiée : $file"
     }
+
+    # L'exécutable laissé dans target/release n'est pas signé : Tauri signe la
+    # copie qu'il range dans chaque installeur. C'est donc le contenu des
+    # installeurs que l'on contrôle, sans rien installer.
+    $msiContent = Join-Path $workDir 'contenu-msi'
+    $extraction = Start-Process -FilePath msiexec.exe -PassThru `
+        -ArgumentList '/a', "`"$msi`"", '/qn', "TARGETDIR=`"$msiContent`""
+    if (-not $extraction.WaitForExit(120000)) {
+        $extraction.Kill()
+        throw "L'extraction du MSI ne se termine pas."
+    }
+    if ($extraction.ExitCode -ne 0) {
+        throw "Le MSI n'a pas pu être extrait (code $($extraction.ExitCode))."
+    }
+    $packaged = Get-SingleFile -Directory (Join-Path $msiContent 'PFiles\JDR Tool') -Filter 'jdr-tool.exe'
+    Assert-AuthenticodeSignature -Path $packaged -Certificate $certificate -RequireTimestamp:$timestamped
+    Write-Host 'Signature vérifiée : jdr-tool.exe contenu dans le MSI'
+
+    $sevenZip = Find-SevenZip
+    if ($sevenZip) {
+        $setupContent = Join-Path $workDir 'contenu-installeur'
+        & $sevenZip x $setup "-o$setupContent" -y | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "L'installeur n'a pas pu être extrait par 7-Zip (code $LASTEXITCODE)."
+        }
+        foreach ($name in 'jdr-tool.exe', 'uninstall.exe') {
+            Assert-AuthenticodeSignature -Path (Join-Path $setupContent $name) -Certificate $certificate -RequireTimestamp:$timestamped
+            Write-Host "Signature vérifiée : $name contenu dans l'installeur"
+        }
+    } else {
+        Write-Warning "7-Zip est introuvable : le contenu de l'installeur .exe n'a pas été contrôlé."
+    }
+
     Copy-Item -LiteralPath $setup -Destination (Join-Path $outDir "JDR-Tool_${version}_windows_x64-setup.exe")
     Copy-Item -LiteralPath $msi -Destination (Join-Path $outDir "JDR-Tool_${version}_windows_x64.msi")
 
