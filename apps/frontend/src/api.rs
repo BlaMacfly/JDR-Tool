@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use gloo_net::http::{Request, RequestBuilder, Response};
+use jdr_core::export::IMPORT_MAX_BYTES;
 use jdr_core::image::check_byte_size;
 use jdr_core::{FieldError, ImageError, ImageFormat};
 use jdr_shared::{ApiError, ErrorCode};
@@ -162,16 +163,41 @@ pub async fn upload_image<T: DeserializeOwned>(
         .map_err(|error| {
             ClientError::message(format!("Requête impossible à construire ({error})."))
         })?;
-    let response = send(request).await.map_err(|error| {
-        // Un refus de l'image porte sur le champ `image` : son message est
-        // la vraie raison, à montrer telle quelle.
-        match error.fields.first() {
-            Some(field) => ClientError {
-                message: field.message.clone(),
-                ..error
-            },
-            None => error,
-        }
-    })?;
+    let response = send(request).await.map_err(field_reason)?;
+    decode(response).await
+}
+
+/// Un refus qui porte sur le fichier envoyé (champ `image` ou `file`) : son
+/// message est la vraie raison, à montrer telle quelle.
+fn field_reason(error: ClientError) -> ClientError {
+    match error.fields.first() {
+        Some(field) => ClientError {
+            message: field.message.clone(),
+            ..error
+        },
+        None => error,
+    }
+}
+
+/// Envoie un fichier JSON choisi par l'utilisateur (`POST`, le fichier tel
+/// quel en corps) : l'import d'une campagne.
+pub async fn upload_json_file<T: DeserializeOwned>(
+    path: &str,
+    file: &web_sys::File,
+) -> Result<T, ClientError> {
+    // La taille d'un `File` est un nombre JavaScript, entier et positif.
+    if file.size() as u64 > IMPORT_MAX_BYTES {
+        return Err(ClientError::message(format!(
+            "Le fichier dépasse {} Mo.",
+            IMPORT_MAX_BYTES / (1024 * 1024)
+        )));
+    }
+    let request = Request::post(path)
+        .header("Content-Type", "application/json")
+        .body(file.clone())
+        .map_err(|error| {
+            ClientError::message(format!("Requête impossible à construire ({error})."))
+        })?;
+    let response = send(request).await.map_err(field_reason)?;
     decode(response).await
 }

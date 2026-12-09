@@ -8,15 +8,20 @@
 //! en charge est prévue avec le mode serveur distant (voir `docs/DATABASE.md`).
 
 mod assets;
+mod backup;
 mod campaigns;
 mod characters;
 mod convert;
+mod export;
+mod history;
 mod members;
 mod sessions;
 mod users;
 
 pub use assets::{NewImage, StoredImage};
+pub use backup::BackupProblem;
 pub use characters::OwnedCharacter;
+pub use history::{CHANGE_TEXT_MAX_CHARS, NewChange};
 pub use members::PlayerCampaign;
 pub use users::{DEFAULT_GM_NAME, LOGIN_CODE_LIFETIME};
 
@@ -51,6 +56,8 @@ pub enum DbError {
     },
     #[error("erreur de base de données : {0}")]
     Sqlx(#[from] sqlx::Error),
+    #[error("erreur d'accès à un fichier : {0}")]
+    Io(#[from] std::io::Error),
     #[error("échec de la migration du schéma : {0}")]
     Migrate(#[from] MigrateError),
 }

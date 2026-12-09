@@ -45,9 +45,7 @@ impl TryFrom<ImageRow> for StoredImage {
     type Error = DbError;
 
     fn try_from(row: ImageRow) -> Result<Self, Self::Error> {
-        let format = ImageFormat::ALL
-            .into_iter()
-            .find(|format| format_code(*format) == row.format)
+        let format = parse_format(&row.format)
             .ok_or_else(|| corrupt("assets.format", row.format.clone()))?;
         let dimension = |context, value: i64| {
             u32::try_from(value).map_err(|_| corrupt(context, value.to_string()))
@@ -75,6 +73,13 @@ const fn format_code(format: ImageFormat) -> &'static str {
         ImageFormat::Webp => "webp",
         ImageFormat::Gif => "gif",
     }
+}
+
+/// Format correspondant à une valeur de `assets.format`.
+pub(crate) fn parse_format(code: &str) -> Option<ImageFormat> {
+    ImageFormat::ALL
+        .into_iter()
+        .find(|format| format_code(*format) == code)
 }
 
 fn to_i64(value: u64) -> i64 {

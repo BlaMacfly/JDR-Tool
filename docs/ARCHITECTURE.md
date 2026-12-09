@@ -105,9 +105,11 @@ publique : voir [Sécurité](#sécurité).
 | Linux | `~/.local/share/jdrtool/` |
 | Android | dossier privé de l'application (`…/data/`) |
 
-Il contient `jdr-tool.db` (la base) et `jdr-tool.log` (journal de l'application
-native). L'application de bureau et le binaire `jdr-server` utilisent le même
-dossier par défaut : ils partagent donc les mêmes campagnes.
+Il contient `jdr-tool.db` (la base), `jdr-tool.log` (journal de l'application
+native) et le dossier `sauvegardes` (copies complètes de la base, voir
+[DATABASE.md](DATABASE.md#sauvegardes)). L'application de bureau et le binaire
+`jdr-server` utilisent le même dossier par défaut : ils partagent donc les
+mêmes campagnes et les mêmes sauvegardes.
 
 ## Cheminement d'une requête
 
@@ -147,6 +149,10 @@ Exemple : le MJ crée une campagne.
 | Image vue par qui ne devrait pas | une image n'est servie qu'au MJ de sa campagne, ou à un joueur dont la vue de la campagne la montre (`PlayerCampaignView::images`) : même règle que l'affichage, donc pas de second jeu de droits à tenir à jour ; une image interdite répond « introuvable » ; cache du navigateur `private` |
 | Fichier piégé envoyé comme image | format reconnu dans le contenu (PNG, JPEG, WebP, GIF ; jamais SVG ni HTML), servi avec ce type et `nosniff` ; 10 Mo et 8 192 pixels de côté au plus, refus avant de tout lire si le corps dépasse ; type déclaré obligatoirement « image », donc soumis au contrôle préalable du navigateur comme le JSON |
 | Joueur qui agit sur le personnage d'un autre | le serveur vérifie à chaque requête que le personnage lui est confié et que le MJ permet l'action (choisir, rendre, modifier) ; attribution réservée aux joueurs acceptés, vérifiée dans la requête même |
+| Accès aux sauvegardes et au journal du serveur | liste, création, téléchargement, restauration et suppression réservés au MJ du serveur ; un fichier n'est désigné que par un nom de la forme exacte `jdr-tool-AAAAMMJJ-HHMMSS-mmm-<origine>.db` (lettres, chiffres, tirets, points), donc jamais hors du dossier ; téléchargement non mis en cache (`no-store`) |
+| Restauration d'un fichier inadapté ou piégé | fichier ouvert en lecture seule et vérifié avant toute écriture (SQLite intègre, migrations toutes connues avec la même empreinte) ; copie migrée à part, puis remplacement en une transaction ; sauvegarde de l'état actuel faite avant |
+| Fichier d'import piégé ou incohérent | 200 Mo au plus, refusé avant lecture complète ; en-tête et version vérifiés ; textes revalidés par `jdr-core` comme à la saisie ; images décodées et contrôlées comme un envoi d'image, empreinte recalculée ; écriture en une transaction ; type JSON obligatoire, donc soumis au contrôle préalable du navigateur |
+| Export emportant des données privées | export réservé au MJ de la campagne ; le fichier contient ses notes privées mais ni joueurs ni code d'accès ; non mis en cache (`no-store`) |
 | Injection SQL | requêtes paramétrées exclusivement |
 | Détails internes dans les erreurs | les erreurs de base sont journalisées, jamais renvoyées au client |
 | Interface périmée après une mise à jour | seuls les fichiers dont le nom porte l'empreinte de leur contenu sont gardés en cache ; les autres sont revalidés (`ETag`) à chaque chargement |
@@ -168,9 +174,11 @@ apps/frontend/
     ├── auth.rs           identité courante, connexion du MJ (`RequireGm`)
     ├── components.rs     champs de formulaire, pastilles, encarts
     ├── js.rs             les rares appels directs au navigateur
-    └── pages/            accueil, espace MJ, réglages du MJ, fiche campagne en
-                          onglets (campagne, joueurs, personnages, séances),
-                          espace joueur, campagne vue du joueur
+    └── pages/            accueil, espace MJ (création, import), réglages du MJ,
+                          sauvegardes et journal du serveur, fiche campagne en
+                          onglets (campagne et export, joueurs, personnages,
+                          séances, historique), espace joueur, campagne vue du
+                          joueur
 ```
 
 Deux espaces distincts — MJ (`/mj…`) et Joueur (`/joueur…`) — partagent les
@@ -189,7 +197,6 @@ coquilles vides ne documente rien.
 
 | Phase | Nouveau module | Emplacement prévu |
 |---|---|---|
-| 2 | identités, sessions de jeu, permissions | `jdr-core::identity`, `jdr-core::session`, garde dans `jdr-server` |
 | 3 | personnages, rangs qualitatifs, inventaire, équipement, journal | `crates/jdr-character` (pur) |
 | 3 | lanceur de dés (analyse d'expressions, tirages) | `crates/jdr-dice` (pur) |
 | 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | `crates/jdr-world` (pur) + moteur de rendu dans `apps/frontend` |

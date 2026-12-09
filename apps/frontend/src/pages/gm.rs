@@ -9,7 +9,7 @@ use leptos_router::hooks::use_navigate;
 
 use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
-use crate::components::{ErrorNotice, Loading, StatusBadge, TextArea, TextField};
+use crate::components::{ErrorNotice, FilePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
 
 #[component]
@@ -34,6 +34,29 @@ fn CampaignList() -> impl IntoView {
     });
 
     let creating = RwSignal::new(false);
+    let importing = RwSignal::new(false);
+    let import_failure = RwSignal::new(None::<ClientError>);
+    let navigate = use_navigate();
+    let import = move |file: web_sys::File| {
+        import_failure.set(None);
+        importing.set(true);
+        let navigate = navigate.clone();
+        spawn_local(async move {
+            match api::upload_json_file::<Campaign>(routes::CAMPAIGN_IMPORT, &file).await {
+                Ok(campaign) => {
+                    navigate(
+                        &format!("/mj/campagnes/{}", campaign.id),
+                        Default::default(),
+                    );
+                }
+                Err(error) => {
+                    auth.handle(&error);
+                    import_failure.set(Some(error));
+                    importing.set(false);
+                }
+            }
+        });
+    };
 
     view! {
         <section class="page">
@@ -44,6 +67,14 @@ fn CampaignList() -> impl IntoView {
                 </div>
                 <div class="form-actions">
                     <A href="/mj/reglages" attr:class="button">"Réglages"</A>
+                    <A href="/mj/sauvegardes" attr:class="button">"Sauvegardes"</A>
+                    <FilePicker
+                        label="Importer"
+                        accept=".json,application/json"
+                        on_pick=import
+                        busy=importing
+                        class="button file-button"
+                    />
                     <Show when=move || !creating.get()>
                         <button class="button button-primary" on:click=move |_| creating.set(true)>
                             "Nouvelle campagne"
@@ -51,6 +82,16 @@ fn CampaignList() -> impl IntoView {
                     </Show>
                 </div>
             </header>
+
+            {move || import_failure.get().map(|error| view! {
+                <div class="notice notice-error" role="alert">
+                    <p><strong>"Import impossible."</strong>" "{error.message}</p>
+                    <p class="muted">
+                        "Un fichier d'export s'obtient depuis la fiche d'une campagne, onglet "
+                        "« Campagne », panneau « Exporter »."
+                    </p>
+                </div>
+            })}
 
             <Show when=move || creating.get()>
                 <NewCampaignForm on_cancel=move || creating.set(false) />

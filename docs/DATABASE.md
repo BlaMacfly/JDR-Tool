@@ -238,16 +238,46 @@ Un transfert vers une autre campagne du même MJ emporte le portrait ; le
 personnage reste confié à son joueur si celui-ci est accepté dans la campagne
 d'arrivée, sinon il y devient libre.
 
+### `change_log`
+
+Historique des modifications importantes : qui a fait quoi, et quand.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 : l'ordre des identifiants est l'ordre chronologique |
+| `campaign_id` | TEXT | → `campaigns`, cascade ; `NULL` permis | campagne concernée ; `NULL` pour le journal du serveur |
+| `actor_id` | TEXT | → `users`, mise à `NULL` | auteur, s'il existe encore ; `NULL` pour le serveur lui-même |
+| `actor_name` | TEXT | | nom de l'auteur **au moment des faits** |
+| `action` | TEXT | non vide | code stable de l'action (`character_created`, `backup_restored`…) |
+| `subject` | TEXT | défaut `''` | ce qui est touché : nom du personnage, de la séance, du joueur… |
+| `detail` | TEXT | défaut `''` | précision : nouvel état, nom du joueur, campagne d'arrivée… |
+| `created_at` | TEXT | indexée | date de l'action |
+
+Index : `(campaign_id, id)` pour lire l'historique d'une campagne page par page
+(du plus récent au plus ancien, `id <` dernier identifiant vu), `created_at`
+pour la règle des sauvegardes automatiques.
+
+- **Ce qui est noté** : création, modification et suppression d'une campagne,
+  de ses personnages et de ses séances ; changements d'état ; arrivées, départs,
+  refus et exclusions de joueurs ; attribution, choix et transfert de
+  personnages ; images ; code d'accès ; export et import ; sauvegardes et
+  restaurations. Les codes d'action et leurs libellés sont dans
+  `jdr-core::history`.
+- **Ce qui ne l'est pas** : le contenu des textes (une description modifiée est
+  notée « informations modifiées », sans l'avant ni l'après), les connexions,
+  les lectures. Les textes notés sont coupés à 300 caractères.
+- **Écriture** : juste après la modification, hors de sa transaction, sans
+  jamais la faire échouer (voir TECHNICAL_DECISIONS.md, « Historique noté à
+  côté des modifications »).
+- **Journal du serveur** : les entrées sans campagne (sauvegardes,
+  restaurations, suppressions de campagnes). Supprimer une campagne efface son
+  historique et laisse une entrée dans ce journal.
+- **Lecture** : réservée au MJ du serveur, par pages de 50.
+
 ## Modèle prévu
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
 créée par la phase indiquée, et ce document mis à jour à ce moment-là.
-
-### Phase 2 — historique
-
-| Table | Contenu |
-|---|---|
-| `change_log` | historique des modifications importantes : qui, quand, quoi (entité, action, avant/après en JSON) |
 
 ### Phase 3 — personnages
 
@@ -293,11 +323,55 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
 ## Sauvegardes
 
-- **Aujourd'hui** : la base est un fichier unique (`jdr-tool.db`, plus ses
-  fichiers `-wal` et `-shm` pendant l'exécution). Application fermée, copier ce
-  fichier suffit à tout sauvegarder.
-- **Prévu (phase 2)** : sauvegarde automatique et manuelle à chaud (`VACUUM INTO`),
-  historique des sauvegardes, restauration depuis l'interface.
-- **Prévu (phases 2 et 9)** : export/import d'une campagne dans un format
-  documenté et versionné (archive contenant un manifeste, les données en JSON et
-  les fichiers), indépendant du moteur de base de données.
+La base est un fichier unique (`jdr-tool.db`, plus ses fichiers `-wal` et
+`-shm` pendant l'exécution) qui contient tout, images comprises. Les
+sauvegardes sont des copies complètes de ce fichier, rangées dans le dossier
+`sauvegardes` du dossier de données ; la page « Sauvegardes » de l'espace MJ les
+liste, les crée, les télécharge, les restaure et les supprime.
+
+### Création
+
+- **À chaud**, par `VACUUM INTO` : une copie cohérente et compacte, faite
+  pendant que le serveur tourne. Les écritures attendent la fin de la copie, les
+  lectures continuent. Le fichier n'est annoncé qu'après avoir vérifié qu'il
+  existe et n'est pas vide.
+- **Nom** : `jdr-tool-AAAAMMJJ-HHMMSS-mmm-<origine>.db` (date UTC), origine
+  `auto`, `manuelle` ou `avant-restauration`. Seuls les noms de cette forme
+  exacte sont listés et acceptés par l'API : un nom ne peut pas désigner un
+  autre fichier ni sortir du dossier.
+- **Automatiques** : le serveur se demande toutes les 15 minutes (et dès son
+  démarrage) si une sauvegarde est due, et en fait toujours une à sa fermeture
+  s'il y a eu des changements. Elle est due s'il n'en existe aucune et qu'une
+  campagne existe, ou si l'historique contient une modification plus récente
+  que la dernière sauvegarde et que celle-ci a au moins 6 heures (sans délai à
+  la fermeture). Les 10 plus récentes sont gardées.
+- **Manuelles** et **avant restauration** : gardées jusqu'à ce que le MJ les
+  supprime.
+
+### Restauration
+
+1. Le fichier est vérifié **avant toute écriture**, ouvert en lecture seule :
+   base SQLite lisible, intègre (`PRAGMA quick_check`), créée par JDR Tool
+   (table `_sqlx_migrations`), dont chaque migration est connue de cette
+   version avec la même empreinte. Sinon : refus expliqué (409).
+2. Une sauvegarde « avant restauration » de l'état actuel est créée : la
+   restauration peut être annulée en la restaurant à son tour.
+3. Le fichier est recopié à part (`.restauration-en-cours.db`) et mis au schéma
+   actuel : une sauvegarde d'une version plus ancienne se restaure.
+4. Cette copie est attachée (`ATTACH`) et son contenu remplace celui de la
+   base, table par table, dans **une seule transaction** (`defer_foreign_keys`
+   pendant la copie) : en cas d'échec, rien ne change. Le serveur n'a pas à
+   s'arrêter.
+5. Les connexions en cours (`auth_sessions`, `login_codes`) sont gardées pour
+   les personnes présentes dans la sauvegarde : le MJ qui restaure reste
+   connecté.
+
+La sauvegarde restaurée ne contient pas sa propre création : l'entrée « sauvegarde
+créée » correspondante disparaît du journal, remplacée par « sauvegarde
+restaurée ».
+
+### Export et import d'une campagne
+
+Une campagne seule s'exporte dans un fichier JSON documenté et versionné,
+indépendant du moteur de base de données, qui s'importe sur n'importe quel
+serveur : voir [EXPORT_FORMAT.md](EXPORT_FORMAT.md).

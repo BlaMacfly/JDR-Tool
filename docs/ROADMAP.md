@@ -12,10 +12,12 @@ conditions réelles**, pas seulement compilée.
 
 JDR Tool est au début de son développement. La phase 1 a posé les
 fondations : architecture, base de données, serveur, interface, application
-native, chaîne de publication. Elle permet de **créer et gérer des campagnes**
-et de **vérifier un code d'accès** côté joueur. Tout le reste du cahier des
-charges — personnages, cartes, factions, magie, règles, jeu en temps réel — est
-à venir, dans l'ordre des phases ci-dessous.
+native, chaîne de publication. La phase 2, presque terminée, permet de **gérer
+des campagnes et leurs joueurs** : invitation par code, accord du MJ, séances,
+personnages et portraits, historique, sauvegardes, export et import. Le reste
+du cahier des charges — fiches de personnage complètes, cartes, factions,
+magie, règles, jeu en temps réel — est à venir, dans l'ordre des phases
+ci-dessous.
 
 ## Phase 0 — Analyse et conception ✅
 
@@ -116,9 +118,15 @@ l'application complète).
   campagnes
 - ✅ Illustrations : import d'images (PNG, JPEG, WebP, GIF) pour la campagne et
   les portraits, stockées dans la base, servies selon les droits de chacun
-- ⬜ Historique des modifications importantes
-- ⬜ Sauvegardes automatiques et manuelles, restauration
-- ⬜ Export et import d'une campagne (format documenté et versionné)
+- ✅ Historique des modifications importantes : qui a fait quoi et quand, par
+  campagne (onglet « Historique ») et pour le serveur (journal des
+  sauvegardes et suppressions)
+- ✅ Sauvegardes automatiques (au démarrage s'il n'y en a aucune, toutes les
+  6 heures en cas de changement, à la fermeture ; 10 gardées) et manuelles ;
+  téléchargement ; restauration sans arrêt du serveur, annulable par la
+  sauvegarde faite juste avant
+- ✅ Export et import d'une campagne : un fichier JSON avec images, format
+  documenté et versionné ([EXPORT_FORMAT.md](EXPORT_FORMAT.md))
 - ⬜ Instance unique de l'application de bureau
 
 ## Phase 3 — Personnages ⬜

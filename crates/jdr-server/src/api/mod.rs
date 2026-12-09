@@ -8,8 +8,11 @@
 //! quelle que soit l'interface qui l'émet.
 
 mod auth;
+mod backups;
 mod campaigns;
 mod characters;
+mod exchange;
+mod history;
 mod images;
 mod join;
 mod members;
@@ -47,8 +50,11 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
         .merge(auth::routes())
+        .merge(backups::routes())
         .merge(campaigns::routes())
         .merge(characters::routes())
+        .merge(exchange::routes())
+        .merge(history::routes())
         .merge(images::routes())
         .merge(join::routes())
         .merge(members::routes())

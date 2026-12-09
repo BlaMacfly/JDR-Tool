@@ -6,7 +6,8 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
-use jdr_core::{Campaign, CampaignDraft, CampaignId, CampaignUpdate, User};
+use jdr_core::{Campaign, CampaignDraft, CampaignId, CampaignUpdate, ChangeAction, User};
+use jdr_db::NewChange;
 use jdr_shared::GmCampaignSummary;
 
 use super::{ApiJson, ApiResult};
@@ -76,6 +77,14 @@ async fn create_campaign(
     let draft = draft.normalized()?;
     let campaign = state.db.create_campaign(&draft, gm.id).await?;
     tracing::info!(id = %campaign.id, name = %campaign.name, "campagne créée");
+    state
+        .record(NewChange::in_campaign(
+            campaign.id,
+            &gm,
+            ChangeAction::CampaignCreated,
+            &campaign.name,
+        ))
+        .await;
     Ok((StatusCode::CREATED, ApiJson(campaign)))
 }
 
@@ -101,11 +110,44 @@ async fn update_campaign(
 ) -> ApiResult<ApiJson<Campaign>> {
     let id = owned_campaign(&state, &gm, &id).await?;
     let update = update.normalized()?;
+    let before = state
+        .db
+        .campaign(id)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     let campaign = state
         .db
         .update_campaign(id, &update)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+
+    let texts_changed = before.name != campaign.name
+        || before.description != campaign.description
+        || before.public_description != campaign.public_description
+        || before.universe != campaign.universe;
+    if texts_changed {
+        state
+            .record(NewChange::in_campaign(
+                id,
+                &gm,
+                ChangeAction::CampaignUpdated,
+                &campaign.name,
+            ))
+            .await;
+    }
+    if before.status != campaign.status {
+        state
+            .record(
+                NewChange::in_campaign(
+                    id,
+                    &gm,
+                    ChangeAction::CampaignStatusChanged,
+                    &campaign.name,
+                )
+                .with_detail(campaign.status.label()),
+            )
+            .await;
+    }
     Ok(ApiJson(campaign))
 }
 
@@ -115,11 +157,25 @@ async fn delete_campaign(
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
     let id = owned_campaign(&state, &gm, &id).await?;
+    let campaign = state
+        .db
+        .campaign(id)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     state
         .db
         .delete_campaign(id)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     tracing::info!(%id, "campagne supprimée");
+    // L'historique de la campagne part avec elle : sa suppression est notée
+    // dans celui du serveur.
+    state
+        .record(NewChange::on_server(
+            Some(&gm),
+            ChangeAction::CampaignDeleted,
+            &campaign.name,
+        ))
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }

@@ -5,8 +5,8 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
-use jdr_core::{CampaignId, Character, CharacterDraft, CharacterId};
-use jdr_db::DbError;
+use jdr_core::{CampaignId, ChangeAction, Character, CharacterDraft, CharacterId};
+use jdr_db::{DbError, NewChange};
 use jdr_shared::{CharacterOwnerChange, CharacterTransfer, Empty, GmCharacter};
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
@@ -93,6 +93,14 @@ async fn create_character(
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     tracing::info!(campaign = %id, character = %character.id, "personnage créé");
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::CharacterCreated,
+            &character.name,
+        ))
+        .await;
     Ok((StatusCode::CREATED, ApiJson(character)))
 }
 
@@ -110,6 +118,20 @@ async fn update_character(
         .update_character(id, character.id, &draft)
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    let changed = updated.name != character.name
+        || updated.concept != character.concept
+        || updated.description != character.description
+        || updated.gm_notes != character.gm_notes;
+    if changed {
+        state
+            .record(NewChange::in_campaign(
+                id,
+                &gm,
+                ChangeAction::CharacterUpdated,
+                &updated.name,
+            ))
+            .await;
+    }
     Ok(ApiJson(updated))
 }
 
@@ -127,6 +149,14 @@ async fn delete_character(
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
     tracing::info!(campaign = %id, character = %character.id, "personnage supprimé");
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::CharacterDeleted,
+            &character.name,
+        ))
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -151,6 +181,34 @@ async fn change_owner(
             ),
             other => other.into(),
         })?;
+    if updated.owner != character.owner {
+        match updated.owner {
+            Some(owner) => {
+                let player = state.db.user(owner).await?;
+                state
+                    .record(
+                        NewChange::in_campaign(
+                            id,
+                            &gm,
+                            ChangeAction::CharacterAssigned,
+                            &updated.name,
+                        )
+                        .with_detail(&player.display_name),
+                    )
+                    .await;
+            }
+            None => {
+                state
+                    .record(NewChange::in_campaign(
+                        id,
+                        &gm,
+                        ChangeAction::CharacterUnassigned,
+                        &updated.name,
+                    ))
+                    .await;
+            }
+        }
+    }
     Ok(ApiJson(updated))
 }
 
@@ -183,6 +241,25 @@ async fn transfer_character(
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
     tracing::info!(from = %id, to = %target, character = %moved.id, "personnage transféré");
+    let source_name = state.db.campaign(id).await?.name;
+    let target_name = state.db.campaign(target).await?.name;
+    state
+        .record(
+            NewChange::in_campaign(id, &gm, ChangeAction::CharacterTransferredOut, &moved.name)
+                .with_detail(&target_name),
+        )
+        .await;
+    state
+        .record(
+            NewChange::in_campaign(
+                target,
+                &gm,
+                ChangeAction::CharacterTransferredIn,
+                &moved.name,
+            )
+            .with_detail(&source_name),
+        )
+        .await;
     Ok(ApiJson(moved))
 }
 
@@ -199,6 +276,14 @@ async fn set_portrait(
         .set_character_portrait(id, character.id, Some(&image))
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::CharacterPortraitChanged,
+            &updated.name,
+        ))
+        .await;
     Ok(ApiJson(updated))
 }
 
@@ -215,5 +300,15 @@ async fn remove_portrait(
         .set_character_portrait(id, character.id, None)
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    if character.portrait.is_some() {
+        state
+            .record(NewChange::in_campaign(
+                id,
+                &gm,
+                ChangeAction::CharacterPortraitRemoved,
+                &updated.name,
+            ))
+            .await;
+    }
     Ok(ApiJson(updated))
 }

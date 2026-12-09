@@ -19,6 +19,12 @@ export function format_day(iso) {
     return date.toLocaleDateString('fr-FR', { dateStyle: 'long' });
 }
 
+export function format_time(iso) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
 export function local_input_to_iso(value) {
     if (!value) return '';
     const date = new Date(value);
@@ -52,6 +58,9 @@ extern "C" {
 
     /// Met en forme le jour d'une date RFC 3339, sans l'heure.
     pub fn format_day(iso: &str) -> String;
+
+    /// Heure et minutes d'une date RFC 3339, dans le fuseau de l'utilisateur.
+    pub fn format_time(iso: &str) -> String;
 
     /// Valeur d'un champ `datetime-local` (heure locale de l'utilisateur) en
     /// date RFC 3339 ; chaîne vide si le champ est vide ou invalide.

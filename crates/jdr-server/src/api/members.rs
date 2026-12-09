@@ -5,7 +5,10 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
-use jdr_core::{Campaign, CampaignAccess, CampaignId, Member, MembershipStatus, UserId};
+use jdr_core::{
+    Campaign, CampaignAccess, CampaignId, ChangeAction, Member, MembershipStatus, UserId,
+};
+use jdr_db::NewChange;
 use jdr_shared::{Empty, LoginCode, MemberDecision};
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
@@ -88,6 +91,22 @@ async fn decide(
         status = updated.status.as_str(),
         "décision du MJ sur un joueur"
     );
+    let action = match updated.status {
+        MembershipStatus::Approved => Some(ChangeAction::MemberApproved),
+        MembershipStatus::Refused => Some(ChangeAction::MemberRefused),
+        MembershipStatus::Banned => Some(ChangeAction::MemberBanned),
+        MembershipStatus::Pending => None,
+    };
+    if let Some(action) = action {
+        state
+            .record(NewChange::in_campaign(
+                id,
+                &gm,
+                action,
+                &updated.user.display_name,
+            ))
+            .await;
+    }
     Ok(ApiJson(updated))
 }
 
@@ -107,6 +126,19 @@ async fn remove_member(
         .await
         .map_err(|e| AppError::from_db(e, MEMBER_NOT_FOUND))?;
     tracing::info!(campaign = %id, player = %member.user.id, "joueur retiré de la campagne");
+    let action = if member.status == MembershipStatus::Banned {
+        ChangeAction::MemberUnbanned
+    } else {
+        ChangeAction::MemberRemoved
+    };
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            action,
+            &member.user.display_name,
+        ))
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -131,6 +163,14 @@ async fn member_login_code(
         .create_login_code(member.user.id, &token_hash(code.as_str()))
         .await?;
     tracing::info!(campaign = %id, player = %member.user.id, "code de reconnexion remis par le MJ");
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::LoginCodeIssued,
+            &member.user.display_name,
+        ))
+        .await;
     Ok(ApiJson(LoginCode {
         code: code.to_string(),
         expires_at,
@@ -149,6 +189,14 @@ async fn update_access(
         .update_campaign_access(id, &access)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::CampaignAccessChanged,
+            &campaign.name,
+        ))
+        .await;
     Ok(ApiJson(campaign))
 }
 
@@ -166,5 +214,13 @@ async fn regenerate_access_code(
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     tracing::info!(%id, "code d'accès renouvelé");
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::AccessCodeRenewed,
+            &campaign.name,
+        ))
+        .await;
     Ok(ApiJson(campaign))
 }

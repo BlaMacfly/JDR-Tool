@@ -8,6 +8,7 @@ use leptos_router::path;
 
 use crate::api::{self, Load};
 use crate::auth::Auth;
+use crate::pages::backups::BackupsPage;
 use crate::pages::campaign::CampaignPage;
 use crate::pages::gm::GmSpace;
 use crate::pages::home::Home;
@@ -28,6 +29,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/") view=Home />
                         <Route path=path!("/mj") view=GmSpace />
                         <Route path=path!("/mj/reglages") view=GmSettingsPage />
+                        <Route path=path!("/mj/sauvegardes") view=BackupsPage />
                         <Route path=path!("/mj/campagnes/:id") view=CampaignPage />
                         <Route path=path!("/joueur") view=PlayerSpace />
                         <Route path=path!("/joueur/campagnes/:id") view=PlayerCampaignPage />

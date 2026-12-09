@@ -4,8 +4,10 @@ use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
-use jdr_core::{CampaignId, GameSession, GameSessionDraft, GameSessionId, GameSessionStatus};
-use jdr_db::DbError;
+use jdr_core::{
+    CampaignId, ChangeAction, GameSession, GameSessionDraft, GameSessionId, GameSessionStatus,
+};
+use jdr_db::{DbError, NewChange};
 use jdr_shared::{Empty, SessionStatusChange};
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
@@ -81,6 +83,14 @@ async fn create_session(
             other => AppError::from_db(other, CAMPAIGN_NOT_FOUND),
         })?;
     tracing::info!(campaign = %id, number = session.number, "séance prévue");
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::SessionPlanned,
+            &session.title,
+        ))
+        .await;
     Ok((StatusCode::CREATED, ApiJson(session)))
 }
 
@@ -98,6 +108,16 @@ async fn update_session(
         .update_session(id, session.id, &draft)
         .await
         .map_err(|e| AppError::from_db(e, SESSION_NOT_FOUND))?;
+    if updated.title != session.title || updated.scheduled_for != session.scheduled_for {
+        state
+            .record(NewChange::in_campaign(
+                id,
+                &gm,
+                ChangeAction::SessionUpdated,
+                &updated.title,
+            ))
+            .await;
+    }
     Ok(ApiJson(updated))
 }
 
@@ -144,6 +164,16 @@ async fn change_status(
         status = updated.status.as_str(),
         "état d'une séance"
     );
+    let action = match (session.status, updated.status) {
+        (GameSessionStatus::Paused, GameSessionStatus::Open) => ChangeAction::SessionResumed,
+        (_, GameSessionStatus::Open) => ChangeAction::SessionOpened,
+        (_, GameSessionStatus::Paused) => ChangeAction::SessionPaused,
+        (_, GameSessionStatus::Closed) => ChangeAction::SessionClosed,
+        (_, GameSessionStatus::Planned) => ChangeAction::SessionUpdated,
+    };
+    state
+        .record(NewChange::in_campaign(id, &gm, action, &updated.title))
+        .await;
     Ok(ApiJson(updated))
 }
 
@@ -165,5 +195,13 @@ async fn delete_session(
             ),
             other => AppError::from_db(other, SESSION_NOT_FOUND),
         })?;
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::SessionDeleted,
+            &session.title,
+        ))
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }

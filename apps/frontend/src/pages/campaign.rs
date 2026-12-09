@@ -1,5 +1,5 @@
-//! Fiche d'une campagne côté MJ, en onglets : informations et illustration,
-//! joueurs et invitation, personnages, séances.
+//! Fiche d'une campagne côté MJ, en onglets : informations, illustration et
+//! export, joueurs et invitation, personnages, séances, historique.
 
 use jdr_core::{AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError};
 use jdr_shared::{Empty, routes};
@@ -13,6 +13,7 @@ use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, ImagePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
 use crate::pages::characters::CharactersPanel;
+use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::sessions::SessionsPanel;
 
@@ -23,14 +24,16 @@ enum Tab {
     Players,
     Characters,
     Sessions,
+    History,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
         Self::Sessions,
+        Self::History,
     ];
 
     const fn code(self) -> &'static str {
@@ -39,6 +42,7 @@ impl Tab {
             Self::Players => "joueurs",
             Self::Characters => "personnages",
             Self::Sessions => "seances",
+            Self::History => "historique",
         }
     }
 
@@ -48,6 +52,7 @@ impl Tab {
             Self::Players => "Joueurs",
             Self::Characters => "Personnages",
             Self::Sessions => "Séances",
+            Self::History => "Historique",
         }
     }
 
@@ -307,6 +312,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                         <dd>{move || saved.with(|c| js::format_date(&c.updated_at.to_rfc3339()))}</dd>
                     </dl>
                 </div>
+                <ExportPanel campaign=initial.id />
                 <DeletePanel id=initial.id.to_string() />
             </aside>
         </div>
@@ -327,6 +333,13 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
 
         <div hidden=move || tab.get() != Tab::Sessions>
             <SessionsPanel campaign=initial.id status=campaign_status />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::History>
+            <CampaignHistoryPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::History)
+            />
         </div>
     }
 }
@@ -404,6 +417,27 @@ fn IllustrationPanel(campaign: CampaignId, initial: Option<AssetId>) -> impl Int
     }
 }
 
+/// Export de la campagne dans un fichier, à importer ailleurs.
+#[component]
+fn ExportPanel(campaign: CampaignId) -> impl IntoView {
+    view! {
+        <div class="panel">
+            <h2>"Exporter"</h2>
+            <p class="muted">
+                "Un fichier avec toute la campagne : informations, personnages (vos notes "
+                "comprises), séances, historique et images. Il s'importe sur n'importe quel "
+                "serveur JDR Tool. Les joueurs n'y figurent pas : ils rejoindront la copie "
+                "avec son nouveau code."
+            </p>
+            <div class="form-actions">
+                <a class="button button-small" href=routes::campaign_export(campaign) download="">
+                    "Exporter la campagne"
+                </a>
+            </div>
+        </div>
+    }
+}
+
 #[component]
 fn DeletePanel(id: String) -> impl IntoView {
     let confirming = RwSignal::new(false);
@@ -434,7 +468,11 @@ fn DeletePanel(id: String) -> impl IntoView {
     view! {
         <div class="panel panel-danger">
             <h2>"Supprimer la campagne"</h2>
-            <p class="muted">"La suppression est définitive et ne peut pas être annulée."</p>
+            <p class="muted">
+                "La suppression est définitive : seule la restauration d'une sauvegarde "
+                "antérieure peut la rattraper. Exportez la campagne avant si vous voulez en "
+                "garder une copie."
+            </p>
             {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
             <Show
                 when=move || confirming.get()

@@ -6,8 +6,9 @@
 
 use chrono::{DateTime, Utc};
 use jdr_core::{
-    AssetId, Campaign, CampaignId, CampaignStatus, Character, CharacterId, FieldError, GameSession,
-    GameSessionStatus, JoinPolicy, MembershipStatus, PlayerCounts, Role, User, UserId,
+    AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId, FieldError,
+    GameSession, GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus, PlayerCounts, Role,
+    User, UserId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,38 @@ pub mod routes {
     pub const AUTH_LOGOUT: &str = "/api/auth/logout";
     pub const AUTH_PLAYER_CODE: &str = "/api/auth/player/code";
     pub const AUTH_PLAYER_RECONNECT: &str = "/api/auth/player/reconnect";
+
+    pub const CAMPAIGN_IMPORT: &str = "/api/campaigns/import";
+    pub const SERVER_HISTORY: &str = "/api/history";
+    pub const BACKUPS: &str = "/api/backups";
+
+    pub fn campaign_export(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/export")
+    }
+
+    pub fn campaign_history(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/history")
+    }
+
+    pub fn backup(name: &str) -> String {
+        format!("/api/backups/{name}")
+    }
+
+    pub fn backup_file(name: &str) -> String {
+        format!("/api/backups/{name}/file")
+    }
+
+    pub fn backup_restore(name: &str) -> String {
+        format!("/api/backups/{name}/restore")
+    }
+
+    /// Ajoute à une adresse d'historique la page qui suit l'entrée `before`.
+    pub fn history_page(path: &str, before: Option<impl std::fmt::Display>) -> String {
+        match before {
+            Some(before) => format!("{path}?before={before}"),
+            None => path.to_owned(),
+        }
+    }
 
     pub fn campaign(id: impl std::fmt::Display) -> String {
         format!("{CAMPAIGNS}/{id}")
@@ -484,4 +517,82 @@ mod tests {
             error
         );
     }
+}
+
+/// Nombre d'entrées d'historique par page.
+pub const HISTORY_PAGE_SIZE: u32 = 50;
+
+/// Une page d'historique, de la plus récente à la plus ancienne entrée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryPage {
+    pub entries: Vec<ChangeEntry>,
+    /// D'autres entrées, plus anciennes, existent.
+    pub more: bool,
+}
+
+/// Paramètres d'une page d'historique (`?before=<id>`).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct HistoryQuery {
+    #[serde(default)]
+    pub before: Option<LogEntryId>,
+}
+
+/// Origine d'une sauvegarde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupKind {
+    /// Faite par le serveur, selon sa propre règle.
+    Automatic,
+    /// Demandée par le MJ.
+    Manual,
+    /// Faite juste avant une restauration, pour pouvoir l'annuler.
+    BeforeRestore,
+}
+
+impl BackupKind {
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::Manual, Self::BeforeRestore];
+
+    /// Code écrit dans le nom du fichier.
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::Automatic => "auto",
+            Self::Manual => "manuelle",
+            Self::BeforeRestore => "avant-restauration",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.code() == code)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatique",
+            Self::Manual => "Manuelle",
+            Self::BeforeRestore => "Avant restauration",
+        }
+    }
+}
+
+/// Une sauvegarde de la base, telle que le MJ la voit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupInfo {
+    /// Nom du fichier, qui l'identifie.
+    pub name: String,
+    pub kind: BackupKind,
+    pub created_at: DateTime<Utc>,
+    pub byte_size: u64,
+}
+
+/// Sauvegardes du serveur et règle des sauvegardes automatiques.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupOverview {
+    /// De la plus récente à la plus ancienne.
+    pub backups: Vec<BackupInfo>,
+    /// Dossier où elles sont rangées, sur la machine du serveur.
+    pub folder: String,
+    /// Écart minimal entre deux sauvegardes automatiques, en heures.
+    pub automatic_every_hours: u32,
+    /// Nombre de sauvegardes automatiques gardées.
+    pub automatic_kept: u32,
 }

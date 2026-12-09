@@ -129,12 +129,35 @@ pub fn ImagePicker(
     #[prop(into)] busy: Signal<bool>,
 ) -> impl IntoView {
     view! {
-        <label class="button button-small file-button" class:disabled=move || busy.get()>
+        <FilePicker
+            label=label
+            accept=ImageFormat::accept_attribute()
+            on_pick=on_pick
+            busy=busy
+            class="button button-small file-button"
+        />
+    }
+}
+
+/// Bouton qui ouvre le choix d'un fichier sur l'appareil.
+#[component]
+pub fn FilePicker(
+    #[prop(into)] label: Signal<&'static str>,
+    /// Types acceptés (attribut `accept`).
+    #[prop(into)]
+    accept: String,
+    on_pick: impl Fn(web_sys::File) + 'static,
+    #[prop(into)] busy: Signal<bool>,
+    /// Classes du bouton.
+    class: &'static str,
+) -> impl IntoView {
+    view! {
+        <label class=class class:disabled=move || busy.get()>
             {move || if busy.get() { "Envoi…" } else { label.get() }}
             <input
                 type="file"
                 class="visually-hidden"
-                accept=ImageFormat::accept_attribute()
+                accept=accept
                 disabled=move || busy.get()
                 on:change=move |ev| {
                     let input: HtmlInputElement = event_target(&ev);
@@ -147,6 +170,27 @@ pub fn ImagePicker(
             />
         </label>
     }
+}
+
+/// Taille d'un fichier, lisible : « 840 octets », « 12 Ko », « 4,2 Mo ».
+pub fn format_size(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    let bytes_f = bytes as f64;
+    let (value, unit) = if bytes_f < KIB {
+        return format!("{bytes} octets");
+    } else if bytes_f < KIB * KIB {
+        (bytes_f / KIB, "Ko")
+    } else if bytes_f < KIB * KIB * KIB {
+        (bytes_f / (KIB * KIB), "Mo")
+    } else {
+        (bytes_f / (KIB * KIB * KIB), "Go")
+    };
+    let text = if value < 10.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    };
+    format!("{} {unit}", text.replace('.', ","))
 }
 
 /// Portrait d'un personnage, ou son initiale à défaut d'image.

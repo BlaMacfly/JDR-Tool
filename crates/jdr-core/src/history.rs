@@ -1,0 +1,194 @@
+//! Historique des modifications importantes.
+//!
+//! Chaque entrée dit qui a fait quoi, quand, et sur quoi : `subject` est le
+//! nom de ce qui a changé (campagne, joueur, personnage, séance, sauvegarde) au
+//! moment du changement, `detail` une précision facultative (nouvel état,
+//! joueur ou campagne concernés). Les phrases sont composées à l'affichage, à
+//! partir du code de l'action : l'historique ne dépend pas de la langue.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::{CampaignId, LogEntryId};
+
+/// Nombre maximal d'entrées renvoyées par page d'historique.
+pub const HISTORY_PAGE_MAX: u32 = 200;
+
+macro_rules! actions {
+    ($($variant:ident => $code:literal, $label:literal;)*) => {
+        /// Ce qui s'est passé.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum ChangeAction {
+            $($variant,)*
+        }
+
+        impl ChangeAction {
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)*];
+
+            /// Code stocké en base (identique à la forme JSON).
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $code,)*
+                }
+            }
+
+            pub fn from_code(code: &str) -> Option<Self> {
+                match code {
+                    $($code => Some(Self::$variant),)*
+                    _ => None,
+                }
+            }
+
+            /// Ce qui est arrivé au sujet de l'entrée, en quelques mots.
+            pub const fn label(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $label,)*
+                }
+            }
+        }
+    };
+}
+
+actions! {
+    CampaignCreated => "campaign_created", "campagne créée";
+    CampaignUpdated => "campaign_updated", "informations modifiées";
+    CampaignStatusChanged => "campaign_status_changed", "état de la campagne changé";
+    CampaignAccessChanged => "campaign_access_changed", "règles d'accès modifiées";
+    AccessCodeRenewed => "access_code_renewed", "code d'accès renouvelé";
+    IllustrationChanged => "illustration_changed", "illustration changée";
+    IllustrationRemoved => "illustration_removed", "illustration retirée";
+    CampaignExported => "campaign_exported", "campagne exportée";
+    CampaignImported => "campaign_imported", "campagne importée";
+    CampaignDeleted => "campaign_deleted", "campagne supprimée";
+    MemberRequested => "member_requested", "demande à rejoindre la campagne";
+    MemberJoined => "member_joined", "entre dans la campagne";
+    MemberApproved => "member_approved", "demande acceptée";
+    MemberRefused => "member_refused", "demande refusée";
+    MemberBanned => "member_banned", "exclusion";
+    MemberRemoved => "member_removed", "retrait de la campagne";
+    MemberLeft => "member_left", "quitte la campagne";
+    MemberUnbanned => "member_unbanned", "exclusion levée";
+    LoginCodeIssued => "login_code_issued", "code de reconnexion remis";
+    CharacterCreated => "character_created", "personnage créé";
+    CharacterUpdated => "character_updated", "fiche modifiée";
+    CharacterAssigned => "character_assigned", "confié à";
+    CharacterUnassigned => "character_unassigned", "redevenu libre";
+    CharacterClaimed => "character_claimed", "choisi par";
+    CharacterReleased => "character_released", "rendu par";
+    CharacterPortraitChanged => "character_portrait_changed", "portrait changé";
+    CharacterPortraitRemoved => "character_portrait_removed", "portrait retiré";
+    CharacterTransferredOut => "character_transferred_out", "transféré vers";
+    CharacterTransferredIn => "character_transferred_in", "reçu de";
+    CharacterDeleted => "character_deleted", "personnage supprimé";
+    SessionPlanned => "session_planned", "séance prévue";
+    SessionUpdated => "session_updated", "séance modifiée";
+    SessionOpened => "session_opened", "séance commencée";
+    SessionPaused => "session_paused", "séance mise en pause";
+    SessionResumed => "session_resumed", "séance reprise";
+    SessionClosed => "session_closed", "séance terminée";
+    SessionDeleted => "session_deleted", "séance supprimée";
+    BackupCreated => "backup_created", "sauvegarde créée";
+    BackupRestored => "backup_restored", "sauvegarde restaurée";
+    BackupDeleted => "backup_deleted", "sauvegarde supprimée";
+}
+
+/// Une entrée de l'historique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeEntry {
+    pub id: LogEntryId,
+    /// Campagne concernée ; `None` pour les événements du serveur
+    /// (sauvegardes, suppressions et imports de campagnes).
+    pub campaign_id: Option<CampaignId>,
+    /// Nom de l'auteur au moment du changement ; `None` pour une action du
+    /// serveur lui-même (sauvegarde automatique).
+    pub actor: Option<String>,
+    pub action: ChangeAction,
+    pub subject: String,
+    pub detail: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl ChangeEntry {
+    /// Description de l'événement, sans son auteur : « Elara — confié à
+    /// Alice », « Séance 3 — séance commencée ».
+    pub fn description(&self) -> String {
+        let mut text = String::new();
+        if !self.subject.is_empty() {
+            text.push_str(&self.subject);
+            text.push_str(" — ");
+        }
+        text.push_str(self.action.label());
+        if !self.detail.is_empty() {
+            // Les libellés qui appellent un complément (« confié à ») le
+            // reçoivent directement ; les autres le prennent après deux-points.
+            let joined = self.action.label().ends_with(" à")
+                || self.action.label().ends_with(" par")
+                || self.action.label().ends_with(" vers")
+                || self.action.label().ends_with(" de");
+            text.push_str(if joined { " " } else { " : " });
+            text.push_str(&self.detail);
+        }
+        text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codes_are_unique_and_round_trip() {
+        let mut seen = std::collections::HashSet::new();
+        for &action in ChangeAction::ALL {
+            assert!(
+                seen.insert(action.as_str()),
+                "code en double : {}",
+                action.as_str()
+            );
+            assert_eq!(ChangeAction::from_code(action.as_str()), Some(action));
+            assert_eq!(
+                serde_json::to_string(&action).unwrap(),
+                format!("\"{}\"", action.as_str())
+            );
+        }
+        assert_eq!(ChangeAction::from_code("inconnu"), None);
+    }
+
+    fn entry(action: ChangeAction, subject: &str, detail: &str) -> ChangeEntry {
+        ChangeEntry {
+            id: "01a25a00-3422-7156-95e5-3239c0f21f17".parse().unwrap(),
+            campaign_id: None,
+            actor: None,
+            action,
+            subject: subject.into(),
+            detail: detail.into(),
+            created_at: DateTime::UNIX_EPOCH,
+        }
+    }
+
+    #[test]
+    fn descriptions_read_naturally() {
+        assert_eq!(
+            entry(ChangeAction::CharacterAssigned, "Elara", "Alice").description(),
+            "Elara — confié à Alice"
+        );
+        assert_eq!(
+            entry(
+                ChangeAction::CampaignStatusChanged,
+                "La Marche grise",
+                "En cours"
+            )
+            .description(),
+            "La Marche grise — état de la campagne changé : En cours"
+        );
+        assert_eq!(
+            entry(ChangeAction::MemberApproved, "Alice", "").description(),
+            "Alice — demande acceptée"
+        );
+        assert_eq!(
+            entry(ChangeAction::AccessCodeRenewed, "", "").description(),
+            "code d'accès renouvelé"
+        );
+    }
+}

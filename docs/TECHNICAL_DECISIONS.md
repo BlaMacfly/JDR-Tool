@@ -16,8 +16,11 @@ Sommaire :
 8. [Interface embarquée dans le binaire du serveur](#8-interface-embarquée-dans-le-binaire-du-serveur)
 9. [Signature numérique des versions publiées](#9-signature-numérique-des-versions-publiées)
 10. [Images stockées dans la base](#10-images-stockées-dans-la-base)
-11. [Décisions ouvertes](#11-décisions-ouvertes)
-12. [Risques techniques identifiés](#12-risques-techniques-identifiés)
+11. [Historique noté à côté des modifications](#11-historique-noté-à-côté-des-modifications)
+12. [Sauvegarde à chaud, restauration sans arrêt](#12-sauvegarde-à-chaud-restauration-sans-arrêt)
+13. [Export de campagne en un fichier JSON](#13-export-de-campagne-en-un-fichier-json)
+14. [Décisions ouvertes](#14-décisions-ouvertes)
+15. [Risques techniques identifiés](#15-risques-techniques-identifiés)
 
 ---
 
@@ -286,9 +289,9 @@ servies par `GET /api/assets/{id}`.
 
 **Pourquoi.**
 
-- *Une sauvegarde complète en un seul fichier* : copier la base (ou, bientôt,
-  la sauvegarde à chaud `VACUUM INTO`) emporte les images ; un export de
-  campagne pourra les inclure sans parcourir un dossier à part.
+- *Une sauvegarde complète en un seul fichier* : copier la base (ou la
+  sauvegarde à chaud `VACUUM INTO`) emporte les images ; l'export d'une
+  campagne les inclut sans parcourir un dossier à part.
 - *Cohérence transactionnelle* : remplacer un portrait, supprimer un personnage
   ou une campagne efface l'image et, si plus rien ne s'en sert, son contenu,
   dans la même transaction. Aucun fichier orphelin ni lien mort possible.
@@ -313,7 +316,110 @@ servies par `GET /api/assets/{id}`.
 au-delà de quelques centaines de Mo, l'ajout de vignettes réduites sera à
 envisager. Les cartes de la phase 4, plus lourdes, réévalueront ce choix.
 
-## 11. Décisions ouvertes
+## 11. Historique noté à côté des modifications
+
+**Décision.** Chaque modification importante ajoute une ligne à `change_log`
+**juste après** sa propre transaction, par `AppState::record`. Un échec
+d'écriture de l'historique est journalisé (`tracing::error`) mais ne fait pas
+échouer la modification. Une ligne garde le nom de son auteur au moment des
+faits et des textes courts (sujet, précision), jamais le contenu complet des
+textes modifiés. Seule exception : l'import d'une campagne écrit son historique
+dans sa propre transaction, puisque cet historique fait partie des données
+importées.
+
+**Pourquoi.**
+
+- *Les fonctions de `jdr-db` restent simples* : elles n'ont pas à connaître
+  l'auteur ni à composer un message ; l'API, qui sait qui agit et pourquoi,
+  décide de ce qui est noté.
+- *L'historique sert à comprendre, pas à prouver* : perdre une ligne sur une
+  erreur d'écriture est préférable à refuser une modification valable.
+- *Pas d'avant/après en JSON* (piste du modèle prévu, écartée) : cela aurait
+  dupliqué les notes privées du MJ dans une table lue ailleurs, et fait grossir
+  la base sans usage concret à ce stade.
+
+**Écarté.**
+
+- *Des déclencheurs SQL* : ils ne connaissent pas l'auteur, et SQLite et
+  PostgreSQL ne les écrivent pas de la même façon.
+- *Écrire dans la même transaction partout* : chaque fonction de `jdr-db`
+  aurait pris un auteur et un texte, pour une garantie dont l'historique n'a pas
+  besoin.
+
+**Ce que ça coûte.** Un arrêt brutal entre une modification et sa ligne
+d'historique perd la ligne. Les tests de `jdr-server` vérifient l'historique
+des principales actions (campagne, joueurs, personnages, séances, sauvegardes,
+export et import).
+
+## 12. Sauvegarde à chaud, restauration sans arrêt
+
+**Décision.** Une sauvegarde est un fichier SQLite complet écrit par
+`VACUUM INTO` pendant que le serveur tourne. Une restauration vérifie le
+fichier, fait une sauvegarde de l'état actuel, met une copie du fichier au
+schéma actuel, puis remplace le contenu de chaque table par celui de la copie
+attachée (`ATTACH`), **dans une seule transaction**. Détails : DATABASE.md,
+« Sauvegardes ».
+
+**Pourquoi.**
+
+- *Rien à arrêter* : le MJ restaure depuis l'interface, le serveur continue de
+  répondre ; les lectures continuent, les écritures attendent la fin de la
+  transaction.
+- *Rien à perdre* : un fichier refusé n'a rien modifié ; une restauration qui
+  échoue est annulée par la base ; une restauration réussie peut être annulée
+  par la sauvegarde faite juste avant.
+- *Les sauvegardes anciennes restent utiles* : la copie est migrée avant d'être
+  lue. Une sauvegarde d'une version **plus récente** est refusée.
+- *Une sauvegarde déposée à la main* dans le dossier (venue d'une autre
+  machine) apparaît dans la liste : c'est la manière documentée de changer
+  d'ordinateur.
+
+**Écarté.**
+
+- *Remplacer le fichier de la base* : demande de fermer toutes les connexions,
+  et les fichiers `-wal`/`-shm` peuvent survivre et corrompre la base remplacée.
+- *L'API de sauvegarde en ligne de SQLite* (`sqlite3_backup`) : non exposée par
+  SQLx ; `VACUUM INTO` donne en plus un fichier compact.
+- *Envoyer un fichier de sauvegarde depuis le navigateur* : un fichier de
+  centaines de Mo à recevoir et vérifier pour un usage rare ; le dépôt dans le
+  dossier suffit.
+
+**Ce que ça coûte.** Une sauvegarde occupe la taille de la base (images
+comprises) ; 10 automatiques au plus sont gardées. Pendant `VACUUM INTO` ou une
+restauration, les écritures attendent quelques instants.
+
+## 13. Export de campagne en un fichier JSON
+
+**Décision.** Une campagne s'exporte dans **un seul fichier JSON** lisible
+(`format: "jdr-tool/campagne"`, `version: 1`), images encodées en base64 et
+rangées une fois par contenu (clé : empreinte SHA-256). L'import crée toujours
+une **nouvelle** campagne. Format : [EXPORT_FORMAT.md](EXPORT_FORMAT.md).
+
+**Pourquoi.**
+
+- *Un fichier lisible et indépendant du moteur* : il ne dépend ni de SQLite ni
+  du schéma ; un utilisateur peut l'ouvrir, un autre outil peut le produire.
+- *Pas de dépendance d'archive* : un ZIP aurait demandé une bibliothèque de
+  plus, côté serveur et pour quiconque voudrait lire le fichier.
+- *Le même contrôle qu'à la saisie* : chaque texte importé repasse par la
+  validation de `jdr-core`, chaque image par la même vérification qu'un envoi
+  d'image.
+- *Pas de collision* : l'import ne remplace rien ; les identifiants, le code
+  d'accès et les liens vers les joueurs sont neufs.
+
+**Écarté.**
+
+- *Une archive (manifeste + JSON + fichiers)*, piste du modèle prévu : plus
+  compacte pour les images, mais moins simple à lire et à produire. Elle reste
+  possible avec une `version` ultérieure si les cartes de la phase 4 rendent le
+  base64 trop lourd.
+- *Exporter les joueurs* : leurs comptes appartiennent au serveur d'origine ;
+  la copie a son propre code et les joueurs la rejoignent.
+
+**Ce que ça coûte.** Le base64 grossit les images d'un tiers ; l'import est
+limité à 200 Mo.
+
+## 14. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -366,7 +472,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 12. Risques techniques identifiés
+## 15. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

@@ -30,18 +30,19 @@ d'abonnement, pas de serveur central.
 
 > **En développement — aucune version publiée.** Les fondations sont posées
 > (architecture, base de données, serveur, interface, application installable) ;
-> campagnes, joueurs, séances et personnages fonctionnent. Le reste du cahier des
-> charges est en cours de réalisation, phase par phase. La première version
-> publiée sera l'application complète.
+> campagnes, joueurs, séances, personnages, historique et sauvegardes
+> fonctionnent. Le reste du cahier des charges est en cours de réalisation, phase
+> par phase. La première version publiée sera l'application complète.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes ; illustration | Historique, sauvegardes, export et import |
-| Compte du MJ, identités de joueurs sans mot de passe | Statistiques et rangs qualitatifs, inventaire, dés |
-| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Univers, cartes imbriquées, brouillard de guerre |
-| Séances : prévoir, ouvrir, mettre en pause, terminer | Factions, politique, monde vivant |
-| Personnages : fiche, portrait, attribution, transfert entre campagnes | Magie et moteur de règles personnalisables |
-| Application Windows et Linux, préversion Android, serveur avec interface web | Jeu en temps réel, connexion sans redirection de port |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Statistiques et rangs qualitatifs, inventaire, dés |
+| Compte du MJ, identités de joueurs sans mot de passe | Univers, cartes imbriquées, brouillard de guerre |
+| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Factions, politique, monde vivant |
+| Séances : prévoir, ouvrir, mettre en pause, terminer | Magie et moteur de règles personnalisables |
+| Personnages : fiche, portrait, attribution, transfert entre campagnes | Jeu en temps réel, connexion sans redirection de port |
+| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | Ouverture au réseau local depuis l'application de bureau |
+| Application Windows et Linux, préversion Android, serveur avec interface web | |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 [feuille de route](docs/ROADMAP.md).
@@ -178,7 +179,8 @@ s'y connecte de la même façon.
 
 - [Architecture](docs/ARCHITECTURE.md) — découpage, responsabilités, sécurité
 - [Décisions techniques](docs/TECHNICAL_DECISIONS.md) — choix, alternatives, risques
-- [Base de données](docs/DATABASE.md) — schéma, conventions, migrations
+- [Base de données](docs/DATABASE.md) — schéma, conventions, migrations, sauvegardes
+- [Format d'export](docs/EXPORT_FORMAT.md) — fichier d'une campagne exportée
 - [Feuille de route](docs/ROADMAP.md) — avancement, vérifications, limites connues
 - [Signature des versions](docs/signing/README.md) — vérifier un téléchargement
 

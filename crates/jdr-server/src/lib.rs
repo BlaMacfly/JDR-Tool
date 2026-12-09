@@ -13,6 +13,7 @@
 pub mod admin;
 mod api;
 pub mod auth;
+pub mod backups;
 mod error;
 mod guard;
 mod images;
@@ -20,10 +21,12 @@ mod web;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use jdr_db::Database;
+use backups::Backups;
+use jdr_db::{Database, NewChange};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -45,15 +48,28 @@ pub struct AppState {
     /// Autorise le MJ à se connecter sans mot de passe depuis la machine qui
     /// exécute le serveur (voir [`ServerConfig::local_gm_login`]).
     pub local_gm_login: bool,
+    pub backups: Arc<Backups>,
     pub(crate) limits: auth::Limits,
 }
 
 impl AppState {
-    pub fn new(db: Database, local_gm_login: bool) -> Self {
+    pub fn new(db: Database, local_gm_login: bool, backups: Backups) -> Self {
         Self {
             db,
             local_gm_login,
+            backups: Arc::new(backups),
             limits: auth::Limits::default(),
+        }
+    }
+
+    /// Inscrit un changement dans l'historique.
+    ///
+    /// L'entrée est écrite juste après le changement, hors de sa transaction :
+    /// si elle ne peut pas l'être (disque plein…), le changement reste fait et
+    /// l'échec est journalisé plutôt que renvoyé au client.
+    pub(crate) async fn record(&self, change: NewChange<'_>) {
+        if let Err(error) = self.db.record_change(&change).await {
+            tracing::error!(%error, action = change.action.as_str(), "historique : écriture impossible");
         }
     }
 }
@@ -94,7 +110,9 @@ pub struct RunningServer {
     addr: SocketAddr,
     shutdown: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    automatic_backups: JoinHandle<()>,
     db: Database,
+    backups: Arc<Backups>,
 }
 
 impl RunningServer {
@@ -108,12 +126,14 @@ impl RunningServer {
         format!("http://{}", self.addr)
     }
 
-    /// Arrête le serveur puis ferme la base de données.
+    /// Arrête le serveur, fait une sauvegarde automatique si des changements ont
+    /// eu lieu depuis la dernière, puis ferme la base de données.
     ///
     /// Les requêtes en cours ont [`SHUTDOWN_GRACE`] pour se terminer ; passé ce
     /// délai (connexion laissée ouverte par un client, par exemple) elles sont
     /// interrompues, pour que la fermeture de l'application ne reste pas bloquée.
     pub async fn stop(mut self) {
+        self.automatic_backups.abort();
         let _ = self.shutdown.send(());
         match tokio::time::timeout(SHUTDOWN_GRACE, &mut self.task).await {
             Ok(Ok(())) => {}
@@ -126,6 +146,7 @@ impl RunningServer {
                 let _ = self.task.await;
             }
         }
+        backups::run_automatic(&self.db, &self.backups, Duration::ZERO).await;
         self.db.close().await;
     }
 }
@@ -202,8 +223,23 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         }
         HostPolicy::Any
     };
-    let app = router(AppState::new(db.clone(), config.local_gm_login), policy)
-        .into_make_service_with_connect_info::<SocketAddr>();
+    let backups = Backups::new(config.data_dir.join(backups::BACKUP_DIR));
+    backups.clean_up();
+    let state = AppState::new(db.clone(), config.local_gm_login, backups);
+    let backups = state.backups.clone();
+    let automatic_backups = tokio::spawn({
+        let db = db.clone();
+        let backups = backups.clone();
+        async move {
+            // Premier passage immédiat : rattrape une fermeture sans sauvegarde.
+            let mut ticker = tokio::time::interval(backups::AUTOMATIC_CHECK_EVERY);
+            loop {
+                ticker.tick().await;
+                backups::run_automatic(&db, &backups, backups::AUTOMATIC_EVERY).await;
+            }
+        }
+    });
+    let app = router(state, policy).into_make_service_with_connect_info::<SocketAddr>();
 
     let (shutdown, shutdown_signal) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
@@ -222,6 +258,8 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         addr,
         shutdown,
         task,
+        automatic_backups,
         db,
+        backups,
     })
 }

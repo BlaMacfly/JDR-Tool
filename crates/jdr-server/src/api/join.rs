@@ -6,7 +6,8 @@ use axum::Router;
 use axum::extract::{ConnectInfo, State};
 use axum::http::HeaderMap;
 use axum::routing::post;
-use jdr_core::{AccessCode, Campaign, MembershipStatus, Role};
+use jdr_core::{AccessCode, Campaign, ChangeAction, MembershipStatus, Role};
+use jdr_db::NewChange;
 use jdr_shared::{CampaignPublicSummary, JoinLookupRequest, PlayerCampaignView};
 
 use super::player::player_view;
@@ -104,6 +105,19 @@ async fn join(
                 status = status.as_str(),
                 "demande d'accès à une campagne"
             );
+            let action = if status == MembershipStatus::Approved {
+                ChangeAction::MemberJoined
+            } else {
+                ChangeAction::MemberRequested
+            };
+            state
+                .record(NewChange::in_campaign(
+                    campaign.id,
+                    &player,
+                    action,
+                    &player.display_name,
+                ))
+                .await;
             status
         }
     };

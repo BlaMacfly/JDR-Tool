@@ -8,8 +8,10 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use jdr_core::{
-    Campaign, CampaignId, Character, CharacterId, CharacterProfile, MembershipStatus, User, UserId,
+    Campaign, CampaignId, ChangeAction, Character, CharacterId, CharacterProfile, MembershipStatus,
+    User, UserId,
 };
+use jdr_db::NewChange;
 use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
 
 use super::{ApiJson, ApiResult};
@@ -253,6 +255,14 @@ async fn leave_campaign(
     }
     state.db.remove_member(campaign.id, player.id).await?;
     tracing::info!(campaign = %campaign.id, player = %player.id, "un joueur quitte la campagne");
+    state
+        .record(NewChange::in_campaign(
+            campaign.id,
+            &player,
+            ChangeAction::MemberLeft,
+            &player.display_name,
+        ))
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -285,6 +295,17 @@ async fn claim_character(
         player = %player.id,
         "personnage choisi par un joueur"
     );
+    state
+        .record(
+            NewChange::in_campaign(
+                campaign.id,
+                &player,
+                ChangeAction::CharacterClaimed,
+                &character.name,
+            )
+            .with_detail(&player.display_name),
+        )
+        .await;
     let character = state.db.character(campaign.id, character.id).await?;
     Ok(ApiJson(character.into()))
 }
@@ -311,6 +332,17 @@ async fn release_character(
     {
         return Err(AppError::Forbidden(CHARACTER_NOT_YOURS));
     }
+    state
+        .record(
+            NewChange::in_campaign(
+                campaign.id,
+                &player,
+                ChangeAction::CharacterReleased,
+                &character.name,
+            )
+            .with_detail(&player.display_name),
+        )
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -328,6 +360,14 @@ async fn edit_character(
         .update_character_profile(character.campaign_id, character.id, player.id, &profile)
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    state
+        .record(NewChange::in_campaign(
+            updated.campaign_id,
+            &player,
+            ChangeAction::CharacterUpdated,
+            &updated.name,
+        ))
+        .await;
     Ok(ApiJson(updated.into()))
 }
 
@@ -343,6 +383,14 @@ async fn set_portrait(
         .set_character_portrait(character.campaign_id, character.id, Some(&image))
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    state
+        .record(NewChange::in_campaign(
+            updated.campaign_id,
+            &player,
+            ChangeAction::CharacterPortraitChanged,
+            &updated.name,
+        ))
+        .await;
     Ok(ApiJson(updated.into()))
 }
 
@@ -358,5 +406,13 @@ async fn remove_portrait(
         .set_character_portrait(character.campaign_id, character.id, None)
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    state
+        .record(NewChange::in_campaign(
+            updated.campaign_id,
+            &player,
+            ChangeAction::CharacterPortraitRemoved,
+            &updated.name,
+        ))
+        .await;
     Ok(ApiJson(updated.into()))
 }

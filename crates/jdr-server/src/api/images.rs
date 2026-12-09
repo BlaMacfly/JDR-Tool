@@ -5,8 +5,8 @@ use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::{get, put};
-use jdr_core::{AssetId, Campaign, Role};
-use jdr_db::StoredImage;
+use jdr_core::{AssetId, Campaign, ChangeAction, Role};
+use jdr_db::{NewChange, StoredImage};
 use jdr_shared::Empty;
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
@@ -86,6 +86,14 @@ async fn set_illustration(
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     tracing::info!(%id, bytes = image.info.byte_size, "illustration de campagne importée");
+    state
+        .record(NewChange::in_campaign(
+            id,
+            &gm,
+            ChangeAction::IllustrationChanged,
+            &campaign.name,
+        ))
+        .await;
     Ok(ApiJson(campaign))
 }
 
@@ -96,10 +104,27 @@ async fn remove_illustration(
     ApiJson(Empty {}): ApiJson<Empty>,
 ) -> ApiResult<ApiJson<Campaign>> {
     let id = owned_campaign(&state, &gm, &id).await?;
+    let had_one = state
+        .db
+        .campaign(id)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?
+        .illustration
+        .is_some();
     let campaign = state
         .db
         .set_campaign_illustration(id, None)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    if had_one {
+        state
+            .record(NewChange::in_campaign(
+                id,
+                &gm,
+                ChangeAction::IllustrationRemoved,
+                &campaign.name,
+            ))
+            .await;
+    }
     Ok(ApiJson(campaign))
 }

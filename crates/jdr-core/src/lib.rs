@@ -8,6 +8,8 @@
 pub mod access_code;
 pub mod campaign;
 pub mod character;
+pub mod export;
+pub mod history;
 pub mod id;
 pub mod image;
 pub mod membership;
@@ -18,6 +20,8 @@ pub mod validation;
 pub use access_code::{AccessCode, AccessCodeError};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
 pub use character::{Character, CharacterDraft, CharacterProfile};
+pub use export::{CampaignExport, ImportError};
+pub use history::{ChangeAction, ChangeEntry};
 pub use id::{AssetId, BackupId, CampaignId, CharacterId, GameSessionId, LogEntryId, UserId};
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};

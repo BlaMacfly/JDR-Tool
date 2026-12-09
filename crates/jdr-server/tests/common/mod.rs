@@ -15,6 +15,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use jdr_core::{Campaign, User};
 use jdr_db::Database;
+use jdr_server::backups::Backups;
 use jdr_server::{AppState, HostPolicy};
 use jdr_shared::Me;
 use serde::de::DeserializeOwned;
@@ -61,6 +62,8 @@ impl Reply {
 #[derive(Clone)]
 pub struct TestServer {
     pub state: AppState,
+    /// Dossier des sauvegardes, effacé avec le dernier clone du serveur.
+    pub dir: Arc<tempfile::TempDir>,
 }
 
 impl TestServer {
@@ -69,10 +72,17 @@ impl TestServer {
     }
 
     pub async fn with_local_login(enabled: bool) -> Self {
-        let db = Database::in_memory().await.unwrap();
+        // Une vraie base sur disque, comme en service : les sauvegardes en
+        // dépendent.
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("jdr-tool.db"))
+            .await
+            .unwrap();
         db.ensure_gm_account().await.unwrap();
+        let backups = Backups::new(dir.path().join("sauvegardes"));
         Self {
-            state: AppState::new(db, enabled),
+            state: AppState::new(db, enabled, backups),
+            dir: Arc::new(dir),
         }
     }
 

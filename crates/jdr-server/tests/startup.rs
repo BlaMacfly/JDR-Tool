@@ -69,6 +69,20 @@ async fn serves_over_tcp_and_persists_across_restarts() {
     assert!(response.starts_with("HTTP/1.1 201"), "{response}");
     server.stop().await;
 
+    // À l'arrêt, les changements de la séance de travail sont sauvegardés.
+    let backups = || {
+        std::fs::read_dir(dir.path().join("donnees").join("sauvegardes"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let saved = backups();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].ends_with("-auto.db"), "{saved:?}");
+
     // Second lancement sur le même dossier : la campagne et la session du MJ
     // sont toujours là.
     let server = jdr_server::start(config).await.unwrap();
@@ -84,6 +98,8 @@ async fn serves_over_tcp_and_persists_across_restarts() {
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.contains("Persistante"), "{response}");
     server.stop().await;
+    // Rien n'a changé depuis : pas de nouvelle sauvegarde.
+    assert_eq!(backups(), saved);
 }
 
 #[tokio::test]
