@@ -6,8 +6,8 @@
 
 use chrono::{DateTime, Utc};
 use jdr_core::{
-    Campaign, CampaignId, CampaignStatus, FieldError, JoinPolicy, MembershipStatus, PlayerCounts,
-    Role, User,
+    AssetId, Campaign, CampaignId, CampaignStatus, Character, CharacterId, FieldError, GameSession,
+    GameSessionStatus, JoinPolicy, MembershipStatus, PlayerCounts, Role, User, UserId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,90 @@ pub mod routes {
 
     pub fn player_campaign_leave(id: impl std::fmt::Display) -> String {
         format!("{PLAYER_CAMPAIGNS}/{id}/leave")
+    }
+
+    /// Une image importée, servie à qui a le droit de la voir.
+    pub fn asset(id: impl std::fmt::Display) -> String {
+        format!("/api/assets/{id}")
+    }
+
+    pub fn campaign_illustration(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/illustration")
+    }
+
+    pub fn campaign_sessions(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/sessions")
+    }
+
+    pub fn campaign_session(id: impl std::fmt::Display, session: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/sessions/{session}")
+    }
+
+    pub fn campaign_session_status(
+        id: impl std::fmt::Display,
+        session: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/sessions/{session}/status")
+    }
+
+    pub fn campaign_characters(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/characters")
+    }
+
+    pub fn campaign_character(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}")
+    }
+
+    pub fn campaign_character_owner(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/owner")
+    }
+
+    pub fn campaign_character_transfer(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/transfer")
+    }
+
+    pub fn campaign_character_portrait(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/portrait")
+    }
+
+    pub fn player_character(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}")
+    }
+
+    pub fn player_character_claim(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/claim")
+    }
+
+    pub fn player_character_release(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/release")
+    }
+
+    pub fn player_character_portrait(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/portrait")
     }
 }
 
@@ -132,6 +216,11 @@ pub struct CampaignPublicSummary {
 }
 
 /// Une campagne vue depuis l'espace d'un joueur.
+///
+/// Construite champ par champ par le serveur : les notes du MJ (sur la
+/// campagne comme sur les personnages) et le code d'accès n'y figurent jamais.
+/// Les détails (séances, personnages, groupe) ne sont remplis que pour un
+/// joueur accepté, sur la page de la campagne.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerCampaignView {
     pub id: CampaignId,
@@ -141,9 +230,142 @@ pub struct PlayerCampaignView {
     pub public_description: String,
     pub gm_name: String,
     pub membership: MembershipStatus,
-    /// Les autres joueurs acceptés, si le joueur est accepté et que le MJ
-    /// permet de les voir ; `None` sinon.
-    pub party: Option<Vec<String>>,
+    pub illustration: Option<AssetId>,
+    /// Séance commencée (en cours ou en pause).
+    pub live_session: Option<SessionSummary>,
+    /// Prochaine séance prévue.
+    pub next_session: Option<SessionSummary>,
+    /// Les personnages confiés à ce joueur.
+    pub my_characters: Vec<OwnCharacter>,
+    /// Les joueurs acceptés et leurs personnages, si le MJ permet de les voir ;
+    /// `None` sinon.
+    pub party: Option<Vec<PartyMember>>,
+    /// Les personnages libres parmi lesquels choisir, si le MJ le permet et que
+    /// le joueur n'en a pas encore ; `None` sinon.
+    pub available_characters: Option<Vec<CharacterCard>>,
+    /// Le joueur peut choisir un personnage libre, et rendre le sien.
+    pub can_choose_characters: bool,
+    /// Le joueur peut modifier la présentation de ses personnages.
+    pub can_edit_characters: bool,
+}
+
+impl PlayerCampaignView {
+    /// Toutes les images que cette vue montre : ce sont exactement celles que
+    /// le joueur a le droit de télécharger.
+    pub fn images(&self) -> Vec<AssetId> {
+        let cards = self
+            .party
+            .iter()
+            .flatten()
+            .flat_map(|member| &member.characters)
+            .chain(self.available_characters.iter().flatten())
+            .filter_map(|card| card.portrait);
+        self.illustration
+            .into_iter()
+            .chain(self.my_characters.iter().filter_map(|c| c.portrait))
+            .chain(cards)
+            .collect()
+    }
+}
+
+/// Une séance, vue par un joueur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub number: u32,
+    pub title: String,
+    pub status: GameSessionStatus,
+    pub scheduled_for: Option<DateTime<Utc>>,
+    pub opened_at: Option<DateTime<Utc>>,
+}
+
+impl From<GameSession> for SessionSummary {
+    fn from(session: GameSession) -> Self {
+        Self {
+            number: session.number,
+            title: session.title,
+            status: session.status,
+            scheduled_for: session.scheduled_for,
+            opened_at: session.opened_at,
+        }
+    }
+}
+
+/// Un personnage vu par un autre joueur que le sien : son nom, son concept,
+/// son portrait.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterCard {
+    pub id: CharacterId,
+    pub name: String,
+    pub concept: String,
+    pub portrait: Option<AssetId>,
+}
+
+impl From<&Character> for CharacterCard {
+    fn from(character: &Character) -> Self {
+        Self {
+            id: character.id,
+            name: character.name.clone(),
+            concept: character.concept.clone(),
+            portrait: character.portrait,
+        }
+    }
+}
+
+/// Un personnage vu par le joueur à qui il est confié (sans les notes du MJ).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnCharacter {
+    pub id: CharacterId,
+    pub name: String,
+    pub concept: String,
+    pub description: String,
+    pub portrait: Option<AssetId>,
+}
+
+impl From<Character> for OwnCharacter {
+    fn from(character: Character) -> Self {
+        Self {
+            id: character.id,
+            name: character.name,
+            concept: character.concept,
+            description: character.description,
+            portrait: character.portrait,
+        }
+    }
+}
+
+/// Un joueur du groupe et ses personnages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyMember {
+    pub name: String,
+    pub characters: Vec<CharacterCard>,
+}
+
+/// Un personnage dans la liste du MJ, avec le nom du joueur à qui il est confié.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GmCharacter {
+    #[serde(flatten)]
+    pub character: Character,
+    pub owner_name: Option<String>,
+}
+
+/// Corps de `POST /api/campaigns/{id}/sessions/{session}/status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStatusChange {
+    pub status: GameSessionStatus,
+}
+
+/// Corps de `PUT /api/campaigns/{id}/characters/{character}/owner` : le
+/// joueur à qui confier le personnage, ou `null` pour le reprendre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterOwnerChange {
+    pub owner: Option<UserId>,
+}
+
+/// Corps de `POST /api/campaigns/{id}/characters/{character}/transfer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterTransfer {
+    /// Campagne d'arrivée, du même MJ.
+    pub campaign: CampaignId,
 }
 
 /// Une campagne dans la liste du MJ, avec le nombre de ses joueurs.

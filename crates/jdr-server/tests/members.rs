@@ -58,6 +58,13 @@ async fn decide(gm: &Browser, campaign: &Campaign, player: &Me, status: &str) ->
     .json()
 }
 
+/// Noms des joueurs du groupe, tel que le joueur le voit.
+fn party_names(view: &PlayerCampaignView) -> Option<Vec<String>> {
+    view.party
+        .as_ref()
+        .map(|party| party.iter().map(|member| member.name.clone()).collect())
+}
+
 async fn view(player: &Browser, campaign: &Campaign) -> PlayerCampaignView {
     player
         .get(&format!("/api/player/campaigns/{}", campaign.id))
@@ -120,7 +127,7 @@ async fn a_player_joins_after_the_game_master_approves() {
     assert_eq!(member.status, Approved);
     let seen = view(&alice, &campaign).await;
     assert_eq!(seen.membership, Approved);
-    assert_eq!(seen.party, Some(vec!["Alice".to_owned()]));
+    assert_eq!(party_names(&seen), Some(vec!["Alice".to_owned()]));
     assert_eq!(seen.gm_name, "Maître du jeu");
 
     let mine: Vec<PlayerCampaignView> = alice.get("/api/player/campaigns").await.json();
@@ -242,7 +249,7 @@ async fn the_party_is_hidden_when_the_game_master_wants() {
 
     set_access(&gm, &campaign, "open", true).await;
     assert_eq!(
-        view(&alice, &campaign).await.party,
+        party_names(&view(&alice, &campaign).await),
         Some(vec!["Alice".to_owned()])
     );
 }

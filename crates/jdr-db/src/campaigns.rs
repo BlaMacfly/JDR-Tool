@@ -6,6 +6,7 @@ use jdr_core::{
 };
 use rand::RngExt;
 
+use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id, release_unused_blobs};
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::{Database, DbError, DbResult};
 
@@ -20,7 +21,8 @@ const ACCESS_CODE_ATTEMPTS: usize = 8;
 macro_rules! campaign_columns {
     () => {
         "c.id, c.name, c.description, c.public_description, c.universe, c.access_code, \
-         c.status, c.join_policy, c.players_see_party, c.created_at, c.updated_at"
+         c.status, c.join_policy, c.players_see_party, c.players_choose_characters, \
+         c.players_edit_characters, c.illustration_id, c.created_at, c.updated_at"
     };
 }
 pub(crate) use campaign_columns;
@@ -36,6 +38,9 @@ pub(crate) struct CampaignRow {
     status: String,
     join_policy: String,
     players_see_party: bool,
+    players_choose_characters: bool,
+    players_edit_characters: bool,
+    illustration_id: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -58,7 +63,13 @@ impl TryFrom<CampaignRow> for Campaign {
                 join_policy: JoinPolicy::from_code(&row.join_policy)
                     .ok_or_else(|| corrupt("campaigns.join_policy", row.join_policy.clone()))?,
                 players_see_party: row.players_see_party,
+                players_choose_characters: row.players_choose_characters,
+                players_edit_characters: row.players_edit_characters,
             },
+            illustration: parse_asset_id(
+                "campaigns.illustration_id",
+                row.illustration_id.as_deref(),
+            )?,
             created_at: parse_timestamp("campaigns.created_at", &row.created_at)?,
             updated_at: parse_timestamp("campaigns.updated_at", &row.updated_at)?,
         })
@@ -240,11 +251,15 @@ impl Database {
         access: &CampaignAccess,
     ) -> DbResult<Campaign> {
         let result = sqlx::query(
-            "UPDATE campaigns SET join_policy = ?, players_see_party = ?, updated_at = ? \
+            "UPDATE campaigns \
+             SET join_policy = ?, players_see_party = ?, players_choose_characters = ?, \
+                 players_edit_characters = ?, updated_at = ? \
              WHERE id = ?",
         )
         .bind(access.join_policy.as_str())
         .bind(access.players_see_party)
+        .bind(access.players_choose_characters)
+        .bind(access.players_edit_characters)
         .bind(now())
         .bind(id.to_string())
         .execute(&self.pool)
@@ -278,16 +293,52 @@ impl Database {
         Err(DbError::AccessCodeExhausted)
     }
 
-    /// Supprime définitivement une campagne.
+    /// Remplace (ou retire, avec `None`) l'illustration de la campagne.
+    pub async fn set_campaign_illustration(
+        &self,
+        id: CampaignId,
+        image: Option<&NewImage>,
+    ) -> DbResult<Campaign> {
+        let mut tx = self.pool.begin().await?;
+        let previous: Option<Option<String>> =
+            sqlx::query_scalar("SELECT illustration_id FROM campaigns WHERE id = ?")
+                .bind(id.to_string())
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(previous) = previous else {
+            return Err(DbError::NotFound);
+        };
+
+        let illustration = match image {
+            Some(image) => Some(insert_image(&mut tx, id, image).await?),
+            None => None,
+        };
+        sqlx::query("UPDATE campaigns SET illustration_id = ?, updated_at = ? WHERE id = ?")
+            .bind(illustration.map(|id| id.to_string()))
+            .bind(now())
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        if let Some(previous) = parse_asset_id("campaigns.illustration_id", previous.as_deref())? {
+            delete_image(&mut tx, previous).await?;
+        }
+        tx.commit().await?;
+        self.campaign(id).await
+    }
+
+    /// Supprime définitivement une campagne, avec tout ce qui lui appartient
+    /// (joueurs, séances, personnages, images).
     pub async fn delete_campaign(&self, id: CampaignId) -> DbResult<()> {
+        let mut tx = self.pool.begin().await?;
         let result = sqlx::query("DELETE FROM campaigns WHERE id = ?")
             .bind(id.to_string())
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
-
         if result.rows_affected() == 0 {
             return Err(DbError::NotFound);
         }
+        release_unused_blobs(&mut tx).await?;
+        tx.commit().await?;
         Ok(())
     }
 }

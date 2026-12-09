@@ -1,8 +1,11 @@
 //! Une campagne vue par un joueur : l'état de sa demande, la présentation
-//! écrite par le MJ, le groupe.
+//! écrite par le MJ, les séances, son personnage, le groupe.
 
-use jdr_core::{CampaignId, MembershipStatus};
-use jdr_shared::{Empty, ErrorCode, PlayerCampaignView, routes};
+use jdr_core::{CampaignId, CharacterId, CharacterProfile, FieldError, MembershipStatus};
+use jdr_shared::{
+    CharacterCard, Empty, ErrorCode, OwnCharacter, PartyMember, PlayerCampaignView, SessionSummary,
+    routes,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
@@ -10,7 +13,10 @@ use leptos_router::hooks::{use_navigate, use_params_map};
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::use_auth;
-use crate::components::{ErrorNotice, Loading, MembershipBadge, StatusBadge};
+use crate::components::{
+    ErrorNotice, ImagePicker, Loading, MembershipBadge, Portrait, StatusBadge, TextArea, TextField,
+};
+use crate::js;
 
 #[component]
 pub fn PlayerCampaignPage() -> impl IntoView {
@@ -88,7 +94,29 @@ fn PlayerCampaign() -> impl IntoView {
     }
 
     let membership = Memo::new(move |_| data.with(|d| d.as_ref().map(|d| d.membership)));
+    let approved = move || membership.get() == Some(MembershipStatus::Approved);
     let party = Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.party.clone())));
+    let illustration = Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.illustration)));
+    let sessions = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .map(|d| (d.live_session.clone(), d.next_session.clone()))
+        })
+    });
+    let my_ids = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .map(|d| d.my_characters.iter().map(|c| c.id).collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+    });
+    let available =
+        Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.available_characters.clone())));
+    let can_edit =
+        Memo::new(move |_| data.with(|d| d.as_ref().is_some_and(|d| d.can_edit_characters)));
+    let can_choose =
+        Memo::new(move |_| data.with(|d| d.as_ref().is_some_and(|d| d.can_choose_characters)));
+    let reload = move || load(true);
     let text = move |pick: fn(&PlayerCampaignView) -> String| {
         move || data.with(|d| d.as_ref().map(pick).unwrap_or_default())
     };
@@ -114,6 +142,9 @@ fn PlayerCampaign() -> impl IntoView {
             <Loading />
         </Show>
         <Show when=move || data.with(Option::is_some)>
+            {move || illustration.get().map(|id| view! {
+                <img class="illustration illustration-banner" src=routes::asset(id) alt="" />
+            })}
             <header class="page-header">
                 <div>
                     <p class="kicker">"Campagne"</p>
@@ -137,14 +168,7 @@ fn PlayerCampaign() -> impl IntoView {
                         </p>
                     }
                     .into_any(),
-                    MembershipStatus::Approved => view! {
-                        <p class="notice notice-info">
-                            "Vous faites partie de la campagne. Votre personnage, la carte et "
-                            "les dés partagés apparaîtront ici au fil des prochaines étapes du "
-                            "développement de JDR Tool."
-                        </p>
-                    }
-                    .into_any(),
+                    MembershipStatus::Approved => ().into_any(),
                     MembershipStatus::Refused => view! {
                         <div class="notice notice-info">
                             <p>"Le maître du jeu a refusé votre demande."</p>
@@ -158,6 +182,53 @@ fn PlayerCampaign() -> impl IntoView {
                     MembershipStatus::Banned => ().into_any(),
                 })}
             </div>
+            <Show when=approved>
+                {move || sessions.get().and_then(|(live, next)| {
+                    (live.is_some() || next.is_some()).then(|| view! {
+                        <SessionNotice live=live next=next />
+                    })
+                })}
+                {move || id.get().map(|campaign| view! {
+                    <div class="panel">
+                        <h2>{move || if my_ids.with(|ids| ids.len() > 1) { "Mes personnages" } else { "Mon personnage" }}</h2>
+                        <For
+                            each=move || my_ids.get()
+                            key=|id| *id
+                            children=move |character| view! {
+                                <MyCharacter
+                                    campaign=campaign
+                                    id=character
+                                    data=data
+                                    can_edit=can_edit
+                                    can_choose=can_choose
+                                    on_changed=reload
+                                />
+                            }
+                        />
+                        <Show when=move || my_ids.with(Vec::is_empty)>
+                            {move || match available.get() {
+                                None => view! {
+                                    <p class="muted">
+                                        "Le maître du jeu ne vous a pas encore confié de personnage."
+                                    </p>
+                                }
+                                .into_any(),
+                                Some(free) if free.is_empty() => view! {
+                                    <p class="muted">
+                                        "Vous pourrez choisir votre personnage dès que le maître du "
+                                        "jeu en aura créé."
+                                    </p>
+                                }
+                                .into_any(),
+                                Some(free) => view! {
+                                    <ChooseCharacter campaign=campaign free=free on_changed=reload />
+                                }
+                                .into_any(),
+                            }}
+                        </Show>
+                    </div>
+                })}
+            </Show>
             {move || {
                 let description = data.with(|d| {
                     d.as_ref().map(|d| d.public_description.clone()).unwrap_or_default()
@@ -169,16 +240,362 @@ fn PlayerCampaign() -> impl IntoView {
                     </div>
                 })
             }}
-            {move || party.get().map(|names| view! {
-                <div class="panel">
-                    <h2>"Le groupe"</h2>
-                    <ul class="party">
-                        {names.into_iter().map(|name| view! { <li>{name}</li> }).collect_view()}
-                    </ul>
-                </div>
-            })}
+            {move || party.get().map(|members| view! { <Party members=members /> })}
             {move || id.get().map(|id| view! { <LeavePanel id=id membership=membership /> })}
         </Show>
+    }
+}
+
+/// Séance en cours et prochaine séance.
+#[component]
+fn SessionNotice(live: Option<SessionSummary>, next: Option<SessionSummary>) -> impl IntoView {
+    view! {
+        <div class="panel">
+            <h2>"Séances"</h2>
+            {live.map(|session| {
+                let paused = session.status == jdr_core::GameSessionStatus::Paused;
+                view! {
+                    <p class="session-banner" class:session-paused=paused role="status">
+                        <strong>{if paused { "Séance en pause : " } else { "Séance en cours : " }}</strong>
+                        {session.title}
+                    </p>
+                }
+            })}
+            {next.map(|session| view! {
+                <p>
+                    <strong>"Prochaine séance : "</strong>
+                    {session.title}
+                    " — "
+                    {match session.scheduled_for {
+                        Some(date) => format!("le {}", js::format_date(&date.to_rfc3339())),
+                        None => "date à fixer".to_owned(),
+                    }}
+                </p>
+            })}
+        </div>
+    }
+}
+
+/// Un personnage confié au joueur : sa fiche, et sa modification si le MJ le
+/// permet. Lit la vue à jour : le rafraîchissement régulier la met à jour sans
+/// effacer une saisie en cours.
+#[component]
+fn MyCharacter(
+    campaign: CampaignId,
+    id: CharacterId,
+    data: RwSignal<Option<PlayerCampaignView>>,
+    can_edit: Memo<bool>,
+    can_choose: Memo<bool>,
+    on_changed: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let auth = use_auth();
+    let character = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .and_then(|d| d.my_characters.iter().find(|c| c.id == id).cloned())
+        })
+    });
+    let field = move |pick: fn(&OwnCharacter) -> String| {
+        move || character.with(|c| c.as_ref().map(pick).unwrap_or_default())
+    };
+    let portrait = Signal::derive(move || character.with(|c| c.as_ref().and_then(|c| c.portrait)));
+
+    let editing = RwSignal::new(false);
+    let releasing = RwSignal::new(false);
+    let name = RwSignal::new(String::new());
+    let concept = RwSignal::new(String::new());
+    let description = RwSignal::new(String::new());
+    let field_errors = RwSignal::new(Vec::<FieldError>::new());
+    let failure = RwSignal::new(None::<ClientError>);
+    let busy = RwSignal::new(false);
+
+    let fail = move |error: ClientError| {
+        auth.handle(&error);
+        failure.set(Some(error));
+    };
+    let start_editing = move |_| {
+        if let Some(current) = character.get_untracked() {
+            name.set(current.name);
+            concept.set(current.concept);
+            description.set(current.description);
+        }
+        field_errors.set(vec![]);
+        failure.set(None);
+        editing.set(true);
+    };
+    let submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if busy.get_untracked() {
+            return;
+        }
+        failure.set(None);
+        let profile = CharacterProfile {
+            name: name.get_untracked(),
+            concept: concept.get_untracked(),
+            description: description.get_untracked(),
+        };
+        let profile = match profile.normalized() {
+            Ok(profile) => profile,
+            Err(errors) => {
+                field_errors.set(errors.fields);
+                return;
+            }
+        };
+        busy.set(true);
+        spawn_local(async move {
+            match api::put::<_, OwnCharacter>(&routes::player_character(campaign, id), &profile)
+                .await
+            {
+                Ok(_) => {
+                    editing.set(false);
+                    on_changed();
+                }
+                Err(error) => {
+                    field_errors.set(error.fields.clone());
+                    if error.fields.is_empty() {
+                        fail(error);
+                    }
+                }
+            }
+            busy.set(false);
+        });
+    };
+    let upload = move |file: web_sys::File| {
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::upload_image::<OwnCharacter>(
+                &routes::player_character_portrait(campaign, id),
+                &file,
+            )
+            .await
+            {
+                Ok(_) => on_changed(),
+                Err(error) => fail(error),
+            }
+            busy.set(false);
+        });
+    };
+    let remove_portrait = move |_| {
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::delete_with(&routes::player_character_portrait(campaign, id), &Empty {})
+                .await
+            {
+                Ok(()) => on_changed(),
+                Err(error) => fail(error),
+            }
+            busy.set(false);
+        });
+    };
+    let release = move |_| {
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::post_unit(&routes::player_character_release(campaign, id), &Empty {}).await {
+                Ok(()) => on_changed(),
+                Err(error) => fail(error),
+            }
+            releasing.set(false);
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <div class="my-character">
+            <div class="character-identity">
+                <Portrait image=portrait name=Signal::derive(field(|c| c.name.clone())) size="portrait-large" />
+                <div class="character-identity-text">
+                    <h3>{field(|c| c.name.clone())}</h3>
+                    <p class="muted">{field(|c| c.concept.clone())}</p>
+                    <Show when=move || can_edit.get()>
+                        <div class="form-actions">
+                            <ImagePicker
+                                label=Signal::derive(move || {
+                                    if portrait.get().is_some() { "Changer le portrait" } else { "Ajouter un portrait" }
+                                })
+                                on_pick=upload
+                                busy=busy
+                            />
+                            <Show when=move || portrait.get().is_some()>
+                                <button
+                                    type="button"
+                                    class="button button-small"
+                                    disabled=move || busy.get()
+                                    on:click=remove_portrait
+                                >
+                                    "Retirer le portrait"
+                                </button>
+                            </Show>
+                        </div>
+                    </Show>
+                </div>
+            </div>
+            <Show
+                when=move || editing.get()
+                fallback=move || view! {
+                    {move || {
+                        let text = field(|c| c.description.clone())();
+                        (!text.is_empty()).then(|| view! { <p class="prose">{text}</p> })
+                    }}
+                    <div class="form-actions">
+                        <Show when=move || can_edit.get()>
+                            <button type="button" class="button" on:click=start_editing>
+                                "Modifier la fiche"
+                            </button>
+                        </Show>
+                        <Show when=move || can_choose.get() && !releasing.get()>
+                            <button type="button" class="button" on:click=move |_| releasing.set(true)>
+                                "Rendre ce personnage…"
+                            </button>
+                        </Show>
+                    </div>
+                }
+            >
+                <form class="form" on:submit=submit novalidate>
+                    <TextField label="Nom" name="name" value=name errors=field_errors />
+                    <TextField label="Concept" name="concept" value=concept errors=field_errors />
+                    <TextArea label="Présentation" name="description" value=description errors=field_errors rows=6 />
+                    <div class="form-actions">
+                        <button type="submit" class="button button-primary" disabled=move || busy.get()>
+                            "Enregistrer"
+                        </button>
+                        <button type="button" class="button" on:click=move |_| editing.set(false)>
+                            "Annuler"
+                        </button>
+                    </div>
+                </form>
+            </Show>
+            <Show when=move || releasing.get()>
+                <div class="notice notice-info">
+                    <p>
+                        "Rendre ce personnage ? Il redeviendra libre, et un autre joueur pourra "
+                        "le choisir."
+                    </p>
+                    <div class="form-actions">
+                        <button
+                            type="button"
+                            class="button button-small button-danger"
+                            disabled=move || busy.get()
+                            on:click=release
+                        >
+                            "Rendre"
+                        </button>
+                        <button type="button" class="button button-small" on:click=move |_| releasing.set(false)>
+                            "Annuler"
+                        </button>
+                    </div>
+                </div>
+            </Show>
+            {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+        </div>
+    }
+}
+
+/// Choix d'un personnage libre, quand le MJ le permet.
+#[component]
+fn ChooseCharacter(
+    campaign: CampaignId,
+    free: Vec<CharacterCard>,
+    on_changed: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    let auth = use_auth();
+    let failure = RwSignal::new(None::<ClientError>);
+    let busy = RwSignal::new(false);
+    let claim = move |character: CharacterId| {
+        if busy.get_untracked() {
+            return;
+        }
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::post::<_, OwnCharacter>(
+                &routes::player_character_claim(campaign, character),
+                &Empty {},
+            )
+            .await
+            {
+                Ok(_) => on_changed(),
+                Err(error) => {
+                    auth.handle(&error);
+                    failure.set(Some(error));
+                    // Un autre joueur a pu le prendre entre-temps.
+                    on_changed();
+                }
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <p class="muted">"Choisissez votre personnage parmi ceux que le maître du jeu a préparés :"</p>
+        {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+        <ul class="card-list">
+            {free
+                .into_iter()
+                .map(|card| {
+                    let id = card.id;
+                    view! {
+                        <li class="character-card">
+                            <Portrait image=card.portrait name=card.name.clone() />
+                            <span class="character-card-text">
+                                <span class="character-card-name">{card.name}</span>
+                                <span class="character-card-concept">{card.concept}</span>
+                            </span>
+                            <button
+                                type="button"
+                                class="button button-small button-primary"
+                                disabled=move || busy.get()
+                                on:click=move |_| claim(id)
+                            >
+                                "Choisir"
+                            </button>
+                        </li>
+                    }
+                })
+                .collect_view()}
+        </ul>
+    }
+}
+
+/// Les joueurs acceptés et leurs personnages.
+#[component]
+fn Party(members: Vec<PartyMember>) -> impl IntoView {
+    view! {
+        <div class="panel">
+            <h2>"Le groupe"</h2>
+            <ul class="party-list">
+                {members
+                    .into_iter()
+                    .map(|member| view! {
+                        <li class="party-member">
+                            <span class="party-player">{member.name}</span>
+                            {if member.characters.is_empty() {
+                                view! { <span class="muted">"Pas encore de personnage"</span> }.into_any()
+                            } else {
+                                member
+                                    .characters
+                                    .into_iter()
+                                    .map(|card| view! {
+                                        <span class="party-character">
+                                            <Portrait image=card.portrait name=card.name.clone() size="portrait-small" />
+                                            <span>
+                                                <span class="character-card-name">{card.name}</span>
+                                                {(!card.concept.is_empty()).then(|| view! {
+                                                    <span class="character-card-concept">{card.concept}</span>
+                                                })}
+                                            </span>
+                                        </span>
+                                    })
+                                    .collect_view()
+                                    .into_any()
+                            }}
+                        </li>
+                    })
+                    .collect_view()}
+            </ul>
+        </div>
     }
 }
 

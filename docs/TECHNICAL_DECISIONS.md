@@ -15,8 +15,9 @@ Sommaire :
 7. [Identités et connexion](#7-identités-et-connexion)
 8. [Interface embarquée dans le binaire du serveur](#8-interface-embarquée-dans-le-binaire-du-serveur)
 9. [Signature numérique des versions publiées](#9-signature-numérique-des-versions-publiées)
-10. [Décisions ouvertes](#10-décisions-ouvertes)
-11. [Risques techniques identifiés](#11-risques-techniques-identifiés)
+10. [Images stockées dans la base](#10-images-stockées-dans-la-base)
+11. [Décisions ouvertes](#11-décisions-ouvertes)
+12. [Risques techniques identifiés](#12-risques-techniques-identifiés)
 
 ---
 
@@ -275,7 +276,44 @@ d'identité). Sur Android, en revanche, l'auto-signature est la norme.
 publier des mises à jour reconnues comme telles, en particulier sur Android où
 une application ne peut être mise à jour que par un APK signé avec la même clé.
 
-## 10. Décisions ouvertes
+## 10. Images stockées dans la base
+
+**Décision.** Les images importées (illustrations, portraits) sont enregistrées
+dans la base SQLite elle-même (`asset_blobs`), une seule fois par contenu
+identique, et décrites par une ligne `assets` par usage. Elles sont envoyées
+telles quelles dans le corps de la requête (`PUT`, `Content-Type: image/…`) et
+servies par `GET /api/assets/{id}`.
+
+**Pourquoi.**
+
+- *Une sauvegarde complète en un seul fichier* : copier la base (ou, bientôt,
+  la sauvegarde à chaud `VACUUM INTO`) emporte les images ; un export de
+  campagne pourra les inclure sans parcourir un dossier à part.
+- *Cohérence transactionnelle* : remplacer un portrait, supprimer un personnage
+  ou une campagne efface l'image et, si plus rien ne s'en sert, son contenu,
+  dans la même transaction. Aucun fichier orphelin ni lien mort possible.
+- *Droits d'accès simples* : une image n'est servie qu'à qui la voit dans sa vue
+  de la campagne ; un dossier servi tel quel aurait demandé une seconde règle.
+- *Format vérifié* : le format est lu dans le contenu (`imagesize`, qui ne lit
+  que l'en-tête, sans décoder l'image) ; SVG et HTML sont refusés, car ils
+  peuvent porter du script.
+
+**Écarté.**
+
+- *Un dossier de fichiers à côté de la base* : sauvegardes en deux morceaux qui
+  peuvent diverger, nettoyage des fichiers orphelins à écrire.
+- *Un envoi `multipart/form-data`* : ce type est « simple » pour un navigateur,
+  donc envoyable par un formulaire d'une autre page sans contrôle préalable ;
+  exiger un type `image/…` garde la même protection que pour le JSON.
+- *Redimensionner ou recompresser à l'import* : demanderait un décodeur
+  d'images complet dans le serveur, avec la surface d'attaque qui va avec ; la
+  limite de 10 Mo et de 8 192 pixels de côté suffit pour l'instant.
+
+**Ce que ça coûte.** La base grossit avec les images (10 Mo au plus chacune) ;
+au-delà de quelques centaines de Mo, l'ajout de vignettes réduites sera à
+envisager. Les cartes de la phase 4, plus lourdes, réévalueront ce choix.
+
+## 11. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -328,7 +366,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 11. Risques techniques identifiés
+## 12. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

@@ -15,6 +15,7 @@ mod api;
 pub mod auth;
 mod error;
 mod guard;
+mod images;
 mod web;
 
 use std::net::SocketAddr;

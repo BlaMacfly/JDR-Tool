@@ -9,9 +9,12 @@
 
 mod auth;
 mod campaigns;
+mod characters;
+mod images;
 mod join;
 mod members;
 mod player;
+mod sessions;
 
 use axum::extract::FromRequest;
 use axum::response::{IntoResponse, Response};
@@ -45,9 +48,12 @@ pub fn router() -> Router<AppState> {
         .route("/health", get(health))
         .merge(auth::routes())
         .merge(campaigns::routes())
+        .merge(characters::routes())
+        .merge(images::routes())
         .merge(join::routes())
         .merge(members::routes())
         .merge(player::routes())
+        .merge(sessions::routes())
         .fallback(unknown_route)
 }
 

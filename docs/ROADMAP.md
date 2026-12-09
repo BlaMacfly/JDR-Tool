@@ -106,11 +106,16 @@ l'application complète).
   refus du MJ, règles d'accès (sur accord, ouverte, fermée), code renouvelable
 - ✅ Gestion des joueurs : accepter, refuser, retirer, exclure et lever
   l'exclusion ; visibilité du groupe ; code de reconnexion pour changer
-  d'appareil (les permissions sur les personnages viendront avec eux)
-- ⬜ Séances de jeu : créer, ouvrir, fermer, mettre en pause
-- ⬜ Personnages rattachés à une campagne, association à un joueur, transfert
-  entre campagnes
-- ⬜ Illustrations (import de fichiers)
+  d'appareil
+- ✅ Séances de jeu : prévoir (titre, date), ouvrir, mettre en pause, reprendre,
+  terminer ; une seule séance commencée à la fois ; séance en cours et
+  prochaine séance affichées aux joueurs
+- ✅ Personnages rattachés à une campagne : fiche (nom, concept, présentation,
+  notes privées du MJ), portrait, attribution à un joueur accepté, choix libre
+  ou modification par les joueurs si le MJ le permet, transfert entre
+  campagnes
+- ✅ Illustrations : import d'images (PNG, JPEG, WebP, GIF) pour la campagne et
+  les portraits, stockées dans la base, servies selon les droits de chacun
 - ⬜ Historique des modifications importantes
 - ⬜ Sauvegardes automatiques et manuelles, restauration
 - ⬜ Export et import d'une campagne (format documenté et versionné)

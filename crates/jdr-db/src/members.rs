@@ -4,6 +4,7 @@ use chrono::{Duration, Utc};
 use jdr_core::{Campaign, CampaignId, Member, MembershipStatus, PlayerCounts, User, UserId};
 
 use crate::campaigns::{CampaignRow, campaign_columns};
+use crate::characters::release_characters_of;
 use crate::convert::{
     corrupt, format_timestamp, now, parse_id, parse_optional_timestamp, parse_timestamp,
 };
@@ -164,6 +165,7 @@ impl Database {
         from: MembershipStatus,
         to: MembershipStatus,
     ) -> DbResult<Member> {
+        let mut tx = self.pool.begin().await?;
         let result = sqlx::query(
             "UPDATE campaign_members SET status = ?, decided_at = ? \
              WHERE campaign_id = ? AND user_id = ? AND role = 'player' AND status = ?",
@@ -173,28 +175,53 @@ impl Database {
         .bind(campaign.to_string())
         .bind(user.to_string())
         .bind(from.as_str())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if result.rows_affected() == 0 {
             return Err(DbError::NotFound);
         }
+        // Seul un joueur accepté garde ses personnages.
+        if to != MembershipStatus::Approved {
+            release_characters_of(&mut tx, campaign, user).await?;
+        }
+        tx.commit().await?;
         self.member(campaign, user).await
     }
 
-    /// Retire un joueur de la campagne. Il pourra redemander à la rejoindre.
+    /// Retire un joueur de la campagne (ses personnages redeviennent libres).
+    /// Il pourra redemander à la rejoindre.
     pub async fn remove_member(&self, campaign: CampaignId, user: UserId) -> DbResult<()> {
+        let mut tx = self.pool.begin().await?;
         let result = sqlx::query(
             "DELETE FROM campaign_members \
              WHERE campaign_id = ? AND user_id = ? AND role = 'player'",
         )
         .bind(campaign.to_string())
         .bind(user.to_string())
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
         if result.rows_affected() == 0 {
             return Err(DbError::NotFound);
         }
+        release_characters_of(&mut tx, campaign, user).await?;
+        tx.commit().await?;
         Ok(())
+    }
+
+    /// Joueurs acceptés de la campagne : identifiant et nom, par ordre
+    /// alphabétique.
+    pub async fn approved_players(&self, campaign: CampaignId) -> DbResult<Vec<(UserId, String)>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT u.id, u.display_name FROM campaign_members m JOIN users u ON u.id = m.user_id \
+             WHERE m.campaign_id = ? AND m.role = 'player' AND m.status = 'approved' \
+             ORDER BY u.display_name, u.id",
+        )
+        .bind(campaign.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(id, name)| Ok((parse_id("users.id", &id)?, name)))
+            .collect()
     }
 
     /// Les campagnes d'un joueur, hors exclusions, la plus récemment modifiée
@@ -219,18 +246,6 @@ impl Database {
                 })
             })
             .collect()
-    }
-
-    /// Noms des joueurs acceptés dans la campagne, par ordre alphabétique.
-    pub async fn party(&self, campaign: CampaignId) -> DbResult<Vec<String>> {
-        Ok(sqlx::query_scalar(
-            "SELECT u.display_name FROM campaign_members m JOIN users u ON u.id = m.user_id \
-             WHERE m.campaign_id = ? AND m.role = 'player' AND m.status = 'approved' \
-             ORDER BY u.display_name, u.id",
-        )
-        .bind(campaign.to_string())
-        .fetch_all(&self.pool)
-        .await?)
     }
 
     /// Le maître du jeu de la campagne.

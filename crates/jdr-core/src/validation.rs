@@ -78,6 +78,11 @@ impl Collector {
         }
     }
 
+    /// Reprend les erreurs d'une validation partielle.
+    pub(crate) fn extend(&mut self, errors: ValidationErrors) {
+        self.fields.extend(errors.fields);
+    }
+
     pub(crate) fn finish(self) -> Result<(), ValidationErrors> {
         if self.fields.is_empty() {
             Ok(())

@@ -80,7 +80,10 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 | `access_code` | TEXT | unique | code d'accès des joueurs, forme canonique (8 caractères) |
 | `status` | TEXT | `preparation` \| `active` \| `archived` | état de la campagne ; seule une campagne `active` accueille de nouveaux joueurs |
 | `join_policy` | TEXT | `approval` \| `open` \| `closed`, défaut `approval` | effet du code d'accès : demande soumise au MJ, entrée directe, ou plus d'entrée |
-| `players_see_party` | INTEGER | 0 ou 1, défaut 1 | les joueurs acceptés voient la liste du groupe |
+| `players_see_party` | INTEGER | 0 ou 1, défaut 1 | les joueurs acceptés voient le groupe et ses personnages |
+| `players_choose_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur sans personnage peut en choisir un libre |
+| `players_edit_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur peut modifier la présentation de son personnage (jamais les notes du MJ) |
+| `illustration_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | illustration de la campagne |
 | `created_at` | TEXT | | date de création |
 | `updated_at` | TEXT | indexée | date de dernière modification |
 
@@ -159,18 +162,92 @@ Un seul code actif par personne : en émettre un nouveau efface le précédent.
 Le code est effacé dès qu'il sert ; les codes expirés sont purgés avec les
 sessions expirées.
 
+### `asset_blobs` et `assets`
+
+Images importées (illustrations, portraits). Elles sont stockées **dans la
+base** : une copie de la base est une sauvegarde complète, images comprises.
+
+`asset_blobs` contient les octets, une seule fois par contenu identique :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `sha256` | TEXT | clé primaire | empreinte SHA-256 du contenu, en hexadécimal |
+| `data` | BLOB | | contenu du fichier |
+
+`assets` décrit chaque image, rattachée à une campagne et à un seul usage :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 ; c'est l'adresse de l'image (`/api/assets/{id}`) |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée | campagne propriétaire |
+| `sha256` | TEXT | → `asset_blobs`, indexée | contenu |
+| `format` | TEXT | `png` \| `jpeg` \| `webp` \| `gif` | format reconnu dans le contenu (pas celui déclaré à l'envoi) |
+| `byte_size` | INTEGER | > 0 | poids (10 Mo au plus) |
+| `width`, `height` | INTEGER | > 0 | dimensions (8 192 pixels de côté au plus) |
+| `created_at` | TEXT | | date d'import |
+
+Une image n'est jamais modifiée : la remplacer en crée une nouvelle, sous un
+autre identifiant, et supprime l'ancienne. Un contenu (`asset_blobs`) dont plus
+aucune image ne se sert est effacé dans la même transaction.
+
+### `game_sessions`
+
+Séances de jeu d'une campagne.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne |
+| `number` | INTEGER | > 0, unique dans la campagne | numéro d'ordre (le suivant du plus grand existant) |
+| `title` | TEXT | non vide | titre (120 caractères max.) ; « Séance n » à défaut |
+| `status` | TEXT | `planned` \| `open` \| `paused` \| `closed` | prévue, en cours, en pause, terminée |
+| `scheduled_for` | TEXT | facultatif | date prévue |
+| `opened_at` | TEXT | facultatif | première ouverture (inchangée par une reprise après pause) |
+| `closed_at` | TEXT | facultatif | fin |
+| `created_at` | TEXT | | date de création |
+
+Transitions (`GameSessionStatus::can_become`) : une séance prévue ou en pause
+s'ouvre ; une séance en cours se met en pause ; une séance en cours ou en pause
+se termine. Une campagne n'a **qu'une séance commencée à la fois** : un index
+unique partiel (`WHERE status IN ('open', 'paused')`) le garantit, même face à
+deux demandes simultanées. Une séance commencée ne se supprime pas ; seule une
+campagne « En cours » peut en ouvrir une.
+
+### `characters`
+
+Personnages d'une campagne.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne (change lors d'un transfert) |
+| `name` | TEXT | non vide | nom (120 caractères max.) |
+| `concept` | TEXT | défaut `''` | concept en une ligne (160 caractères max.) |
+| `description` | TEXT | défaut `''` | présentation, visible par le joueur du personnage (5 000 caractères max.) |
+| `gm_notes` | TEXT | défaut `''` | notes du MJ, jamais montrées aux joueurs (5 000 caractères max.) |
+| `portrait_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | portrait |
+| `owner_id` | TEXT | → `users`, mise à `NULL`, indexée | joueur à qui le personnage est confié |
+| `created_at`, `updated_at` | TEXT | | création, dernière modification |
+
+Un personnage n'est confié qu'à un **joueur accepté** de sa campagne : la
+condition est vérifiée dans la requête même qui l'attribue. Quand un joueur
+quitte la campagne, en est retiré, refusé ou exclu, ses personnages redeviennent
+libres dans la même transaction. Un joueur qui choisit lui-même (si le MJ le
+permet) ne prend qu'un personnage libre, et seulement s'il n'en a pas déjà un.
+Un transfert vers une autre campagne du même MJ emporte le portrait ; le
+personnage reste confié à son joueur si celui-ci est accepté dans la campagne
+d'arrivée, sinon il y devient libre.
+
 ## Modèle prévu
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
 créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
-### Phase 2 — utilisateurs et sessions
+### Phase 2 — historique
 
 | Table | Contenu |
 |---|---|
-| `game_sessions` | séances de jeu d'une campagne : ouverte/fermée/en pause, dates |
 | `change_log` | historique des modifications importantes : qui, quand, quoi (entité, action, avant/après en JSON) |
-| `assets` | fichiers importés (illustrations, portraits, cartes) : empreinte, type, taille, chemin |
 
 ### Phase 3 — personnages
 
@@ -178,7 +255,7 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 |---|---|
 | `rank_scales`, `ranks` | échelles de rangs qualitatifs définies par le MJ : ordre, nom, description, couleur, icône, valeur interne facultative |
 | `stat_definitions` | statistiques de la campagne (Force, Agilité… ou toute autre), échelle associée |
-| `characters` | fiche : identité, progression, état ; propriétaire éventuel (`campaign_members`) ; catégorie (PJ, PNJ, créature, boss…) |
+| `characters` (compléments) | progression, état, catégorie (PJ, PNJ, créature, boss…) |
 | `character_stats` | rang (et valeur interne facultative) d'un personnage pour une statistique |
 | `skills`, `character_skills` | compétences et capacités, rang de maîtrise |
 | `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |

@@ -1,47 +1,68 @@
-//! Espace du joueur : ses campagnes, et ce qu'il a le droit d'en voir.
+//! Espace du joueur : ses campagnes, ce qu'il a le droit d'en voir, et ses
+//! personnages.
+
+use std::collections::HashMap;
 
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, post};
-use jdr_core::{Campaign, CampaignId, MembershipStatus, User};
-use jdr_shared::{Empty, PlayerCampaignView};
+use axum::routing::{get, post, put};
+use jdr_core::{
+    Campaign, CampaignId, Character, CharacterId, CharacterProfile, MembershipStatus, User, UserId,
+};
+use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
 
 use super::{ApiJson, ApiResult};
 use crate::AppState;
 use crate::auth::Player;
 use crate::error::AppError;
+use crate::images::{ImageUpload, UPLOAD_BODY_LIMIT};
 
 const NOT_A_MEMBER: &str = "Vous ne faites pas partie de cette campagne.";
 const BANNED: &str = "Le maître du jeu vous a retiré l'accès à cette campagne.";
+const NOT_YET_APPROVED: &str = "Le maître du jeu n'a pas encore accepté votre demande.";
+const CHARACTER_NOT_YOURS: &str = "Ce personnage ne vous est pas confié.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/player/campaigns", get(my_campaigns))
         .route("/player/campaigns/{id}", get(my_campaign))
         .route("/player/campaigns/{id}/leave", post(leave_campaign))
+        .route(
+            "/player/campaigns/{id}/characters/{character}",
+            put(edit_character),
+        )
+        .route(
+            "/player/campaigns/{id}/characters/{character}/claim",
+            post(claim_character),
+        )
+        .route(
+            "/player/campaigns/{id}/characters/{character}/release",
+            post(release_character),
+        )
+        .route(
+            "/player/campaigns/{id}/characters/{character}/portrait",
+            put(set_portrait)
+                .delete(remove_portrait)
+                .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
 }
 
 /// Ce que le joueur voit d'une campagne, selon l'état de sa demande.
 ///
-/// Construit champ par champ à partir de la campagne : la description du MJ
-/// et le code d'accès n'y figurent jamais.
+/// Construit champ par champ : les notes du MJ (campagne et personnages) et
+/// le code d'accès n'y figurent jamais. Les détails (séances, personnages,
+/// groupe) ne sont donnés qu'à un joueur accepté, et seulement si `detail`
+/// (page de la campagne ; la liste des campagnes s'en passe).
 pub(crate) async fn player_view(
     state: &AppState,
     campaign: Campaign,
+    player: &User,
     membership: MembershipStatus,
-    with_party: bool,
+    detail: bool,
 ) -> ApiResult<PlayerCampaignView> {
     let gm = state.db.campaign_gm(campaign.id).await?;
-    let party = if with_party
-        && membership == MembershipStatus::Approved
-        && campaign.access.players_see_party
-    {
-        Some(state.db.party(campaign.id).await?)
-    } else {
-        None
-    };
-    Ok(PlayerCampaignView {
+    let mut view = PlayerCampaignView {
         id: campaign.id,
         name: campaign.name,
         universe: campaign.universe,
@@ -49,8 +70,81 @@ pub(crate) async fn player_view(
         public_description: campaign.public_description,
         gm_name: gm.display_name,
         membership,
-        party,
-    })
+        illustration: campaign.illustration,
+        live_session: None,
+        next_session: None,
+        my_characters: Vec::new(),
+        party: None,
+        available_characters: None,
+        can_choose_characters: false,
+        can_edit_characters: false,
+    };
+    if !detail || membership != MembershipStatus::Approved {
+        return Ok(view);
+    }
+
+    let id = campaign.id;
+    let access = campaign.access;
+    view.live_session = state.db.live_session(id).await?.map(Into::into);
+    view.next_session = state.db.next_session(id).await?.map(Into::into);
+    let mine = state.db.characters_of_player(id, player.id).await?;
+    if access.players_choose_characters && mine.is_empty() {
+        let free = state.db.unassigned_characters(id).await?;
+        view.available_characters = Some(free.iter().map(CharacterCard::from).collect());
+    }
+    if access.players_see_party {
+        view.party = Some(party(state, id).await?);
+    }
+    view.my_characters = mine.into_iter().map(OwnCharacter::from).collect();
+    view.can_choose_characters = access.players_choose_characters;
+    view.can_edit_characters = access.players_edit_characters;
+    Ok(view)
+}
+
+/// Les joueurs acceptés et les personnages qui leur sont confiés.
+async fn party(state: &AppState, campaign: CampaignId) -> ApiResult<Vec<PartyMember>> {
+    let mut by_owner: HashMap<UserId, Vec<CharacterCard>> = HashMap::new();
+    for entry in state.db.characters(campaign).await? {
+        if let Some(owner) = entry.character.owner {
+            by_owner
+                .entry(owner)
+                .or_default()
+                .push(CharacterCard::from(&entry.character));
+        }
+    }
+    Ok(state
+        .db
+        .approved_players(campaign)
+        .await?
+        .into_iter()
+        .map(|(id, name)| PartyMember {
+            name,
+            characters: by_owner.remove(&id).unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// Ce que le joueur voit de la campagne, s'il en est membre et n'en est pas
+/// exclu : sert à décider s'il peut télécharger une image.
+pub(crate) async fn visible_view(
+    state: &AppState,
+    campaign: CampaignId,
+    player: &User,
+) -> ApiResult<Option<PlayerCampaignView>> {
+    let Some(status) = state.db.membership(campaign, player.id).await? else {
+        return Ok(None);
+    };
+    if status == MembershipStatus::Banned {
+        return Ok(None);
+    }
+    let campaign = state
+        .db
+        .campaign(campaign)
+        .await
+        .map_err(|e| AppError::from_db(e, NOT_A_MEMBER))?;
+    Ok(Some(
+        player_view(state, campaign, player, status, true).await?,
+    ))
 }
 
 /// Campagne dont le joueur est membre (exclusions comprises : à lui de le
@@ -74,13 +168,57 @@ async fn joined_campaign(
     Ok((campaign, status))
 }
 
+/// Campagne dont le joueur est un membre accepté.
+async fn approved_campaign(state: &AppState, player: &User, raw_id: &str) -> ApiResult<Campaign> {
+    match joined_campaign(state, player, raw_id).await? {
+        (campaign, MembershipStatus::Approved) => Ok(campaign),
+        (_, MembershipStatus::Banned) => Err(AppError::Forbidden(BANNED)),
+        _ => Err(AppError::Forbidden(NOT_YET_APPROVED)),
+    }
+}
+
+/// Personnage de la campagne désigné dans l'adresse.
+async fn campaign_character(
+    state: &AppState,
+    campaign: CampaignId,
+    raw_id: &str,
+) -> ApiResult<Character> {
+    const NOT_FOUND: &str = "Ce personnage n'existe pas ou n'est plus dans la campagne.";
+    let id: CharacterId = raw_id.parse().map_err(|_| AppError::NotFound(NOT_FOUND))?;
+    state
+        .db
+        .character(campaign, id)
+        .await
+        .map_err(|e| AppError::from_db(e, NOT_FOUND))
+}
+
+/// Personnage confié à ce joueur, qu'il a le droit de modifier.
+async fn editable_character(
+    state: &AppState,
+    player: &User,
+    raw_campaign: &str,
+    raw_character: &str,
+) -> ApiResult<Character> {
+    let campaign = approved_campaign(state, player, raw_campaign).await?;
+    if !campaign.access.players_edit_characters {
+        return Err(AppError::Forbidden(
+            "Le maître du jeu ne permet pas aux joueurs de modifier leurs personnages.",
+        ));
+    }
+    let character = campaign_character(state, campaign.id, raw_character).await?;
+    if character.owner != Some(player.id) {
+        return Err(AppError::Forbidden(CHARACTER_NOT_YOURS));
+    }
+    Ok(character)
+}
+
 async fn my_campaigns(
     State(state): State<AppState>,
     Player(player): Player,
 ) -> ApiResult<ApiJson<Vec<PlayerCampaignView>>> {
     let mut views = Vec::new();
     for joined in state.db.player_campaigns(player.id).await? {
-        views.push(player_view(&state, joined.campaign, joined.status, false).await?);
+        views.push(player_view(&state, joined.campaign, &player, joined.status, false).await?);
     }
     Ok(ApiJson(views))
 }
@@ -95,10 +233,13 @@ async fn my_campaign(
         return Err(AppError::Forbidden(BANNED));
     }
     state.db.touch_membership(campaign.id, player.id).await?;
-    Ok(ApiJson(player_view(&state, campaign, status, true).await?))
+    Ok(ApiJson(
+        player_view(&state, campaign, &player, status, true).await?,
+    ))
 }
 
-/// Le joueur quitte la campagne (ou retire sa demande).
+/// Le joueur quitte la campagne (ou retire sa demande). Ses personnages
+/// redeviennent libres.
 async fn leave_campaign(
     State(state): State<AppState>,
     Player(player): Player,
@@ -113,4 +254,109 @@ async fn leave_campaign(
     state.db.remove_member(campaign.id, player.id).await?;
     tracing::info!(campaign = %campaign.id, player = %player.id, "un joueur quitte la campagne");
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Le joueur choisit un personnage libre, si le MJ le permet.
+async fn claim_character(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    let campaign = approved_campaign(&state, &player, &id).await?;
+    if !campaign.access.players_choose_characters {
+        return Err(AppError::Forbidden(
+            "Le maître du jeu attribue lui-même les personnages.",
+        ));
+    }
+    let character = campaign_character(&state, campaign.id, &character).await?;
+    if !state
+        .db
+        .claim_character(campaign.id, character.id, player.id)
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "Ce personnage n'est plus libre, ou vous en avez déjà un.".into(),
+        ));
+    }
+    tracing::info!(
+        campaign = %campaign.id,
+        character = %character.id,
+        player = %player.id,
+        "personnage choisi par un joueur"
+    );
+    let character = state.db.character(campaign.id, character.id).await?;
+    Ok(ApiJson(character.into()))
+}
+
+/// Le joueur rend le personnage qu'il avait choisi, pour en prendre un autre.
+async fn release_character(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<StatusCode> {
+    let campaign = approved_campaign(&state, &player, &id).await?;
+    // Sans choix libre, les personnages sont l'affaire du MJ.
+    if !campaign.access.players_choose_characters {
+        return Err(AppError::Forbidden(
+            "Le maître du jeu attribue lui-même les personnages.",
+        ));
+    }
+    let character = campaign_character(&state, campaign.id, &character).await?;
+    if !state
+        .db
+        .release_character(campaign.id, character.id, player.id)
+        .await?
+    {
+        return Err(AppError::Forbidden(CHARACTER_NOT_YOURS));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Le joueur modifie la présentation de son personnage, si le MJ le permet.
+async fn edit_character(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(profile): ApiJson<CharacterProfile>,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    let character = editable_character(&state, &player, &id, &character).await?;
+    let profile = profile.normalized()?;
+    let updated = state
+        .db
+        .update_character_profile(character.campaign_id, character.id, player.id, &profile)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    Ok(ApiJson(updated.into()))
+}
+
+async fn set_portrait(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ImageUpload(image): ImageUpload,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    let character = editable_character(&state, &player, &id, &character).await?;
+    let updated = state
+        .db
+        .set_character_portrait(character.campaign_id, character.id, Some(&image))
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    Ok(ApiJson(updated.into()))
+}
+
+async fn remove_portrait(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    let character = editable_character(&state, &player, &id, &character).await?;
+    let updated = state
+        .db
+        .set_character_portrait(character.campaign_id, character.id, None)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+    Ok(ApiJson(updated.into()))
 }

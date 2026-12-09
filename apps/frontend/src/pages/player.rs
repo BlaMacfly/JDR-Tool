@@ -89,7 +89,8 @@ fn MyCampaigns() -> impl IntoView {
         on_cleanup(move || handle.clear());
     }
 
-    move || match campaigns.get() {
+    move || {
+        match campaigns.get() {
         Load::Loading => view! { <Loading /> }.into_any(),
         Load::Failed(error) => view! { <ErrorNotice error=error /> }.into_any(),
         Load::Ready(list) if list.is_empty() => ().into_any(),
@@ -103,6 +104,9 @@ fn MyCampaigns() -> impl IntoView {
                             let href = format!("/joueur/campagnes/{}", campaign.id);
                             view! {
                                 <li class="member">
+                                    {campaign.illustration.map(|id| view! {
+                                        <img class="campaign-thumb" src=routes::asset(id) alt="" loading="lazy" />
+                                    })}
                                     <div class="member-who">
                                         <A href=href attr:class="member-name">{campaign.name}</A>
                                         <span class="member-meta">
@@ -123,6 +127,7 @@ fn MyCampaigns() -> impl IntoView {
             </div>
         }
         .into_any(),
+    }
     }
 }
 

@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::access_code::AccessCode;
-use crate::id::CampaignId;
+use crate::id::{AssetId, CampaignId};
 use crate::membership::CampaignAccess;
 use crate::validation::{Collector, ValidationErrors, collapse_spaces};
 
@@ -71,6 +71,8 @@ pub struct Campaign {
     pub access_code: AccessCode,
     pub status: CampaignStatus,
     pub access: CampaignAccess,
+    /// Illustration de la campagne, montrée à ses joueurs.
+    pub illustration: Option<AssetId>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

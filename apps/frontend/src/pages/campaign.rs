@@ -1,17 +1,63 @@
-//! Fiche d'une campagne côté MJ : informations, joueurs, invitation, suppression.
+//! Fiche d'une campagne côté MJ, en onglets : informations et illustration,
+//! joueurs et invitation, personnages, séances.
 
-use jdr_core::{Campaign, CampaignStatus, CampaignUpdate, FieldError};
-use jdr_shared::routes;
+use jdr_core::{AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError};
+use jdr_shared::{Empty, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
-use leptos_router::hooks::{use_navigate, use_params_map};
+use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 
 use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
-use crate::components::{ErrorNotice, Loading, StatusBadge, TextArea, TextField};
+use crate::components::{ErrorNotice, ImagePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
-use crate::pages::members::{AccessRulesPanel, InvitePanel, PlayersPanel};
+use crate::pages::characters::CharactersPanel;
+use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
+use crate::pages::sessions::SessionsPanel;
+
+/// Onglets de la fiche, choisis par le paramètre `onglet` de l'adresse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Campaign,
+    Players,
+    Characters,
+    Sessions,
+}
+
+impl Tab {
+    const ALL: [Self; 4] = [
+        Self::Campaign,
+        Self::Players,
+        Self::Characters,
+        Self::Sessions,
+    ];
+
+    const fn code(self) -> &'static str {
+        match self {
+            Self::Campaign => "campagne",
+            Self::Players => "joueurs",
+            Self::Characters => "personnages",
+            Self::Sessions => "seances",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Campaign => "Campagne",
+            Self::Players => "Joueurs",
+            Self::Characters => "Personnages",
+            Self::Sessions => "Séances",
+        }
+    }
+
+    fn from_code(code: Option<&str>) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|tab| Some(tab.code()) == code)
+            .unwrap_or(Self::Campaign)
+    }
+}
 
 #[component]
 pub fn CampaignPage() -> impl IntoView {
@@ -75,6 +121,11 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
     let field_errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
     let save_state = RwSignal::new(SaveState::Idle);
+
+    let query = use_query_map();
+    let tab = Memo::new(move |_| Tab::from_code(query.read().get("onglet").as_deref()));
+    let feed = MembersFeed::start(initial.id);
+    let campaign_status = Signal::derive(move || saved.with(|c| c.status));
 
     // Vrai quand le formulaire diffère de ce qui est enregistré.
     let dirty = Memo::new(move |_| {
@@ -141,10 +192,33 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 <p class="kicker">"Campagne"</p>
                 <h1>{move || saved.with(|c| c.name.clone())}</h1>
             </div>
-            <StatusBadge status=Signal::derive(move || saved.with(|c| c.status)) />
+            <StatusBadge status=campaign_status />
         </header>
 
-        <div class="campaign-layout">
+        <nav class="tabs" aria-label="Sections de la campagne">
+            {Tab::ALL
+                .into_iter()
+                .map(|choice| view! {
+                    <a
+                        class="tab"
+                        href=format!("/mj/campagnes/{}?onglet={}", initial.id, choice.code())
+                        aria-current=move || (tab.get() == choice).then_some("page")
+                    >
+                        {choice.label()}
+                        {move || {
+                            let waiting = if choice == Tab::Players { feed.pending() } else { 0 };
+                            (waiting > 0).then(|| view! {
+                                <span class="badge badge-alert" title="Demandes en attente">{waiting}</span>
+                            })
+                        }}
+                    </a>
+                })
+                .collect_view()}
+        </nav>
+
+        // Tous les onglets restent montés : une saisie en cours survit au
+        // passage d'un onglet à l'autre.
+        <div class="campaign-layout" hidden=move || tab.get() != Tab::Campaign>
             <div class="campaign-main">
             <form class="panel form" on:submit=submit novalidate>
                 <h2>"Informations"</h2>
@@ -220,12 +294,10 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                     </span>
                 </div>
             </form>
-            <PlayersPanel campaign=initial.id status=Signal::derive(move || saved.with(|c| c.status)) />
             </div>
 
             <aside class="campaign-side">
-                <InvitePanel campaign=initial.id initial_code=initial.access_code.to_string() />
-                <AccessRulesPanel campaign=initial.id initial=initial.access />
+                <IllustrationPanel campaign=initial.id initial=initial.illustration />
                 <div class="panel">
                     <h2>"Repères"</h2>
                     <dl class="facts">
@@ -237,6 +309,97 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 </div>
                 <DeletePanel id=initial.id.to_string() />
             </aside>
+        </div>
+
+        <div class="campaign-layout" hidden=move || tab.get() != Tab::Players>
+            <div class="campaign-main">
+                <PlayersPanel campaign=initial.id status=campaign_status feed=feed />
+            </div>
+            <aside class="campaign-side">
+                <InvitePanel campaign=initial.id initial_code=initial.access_code.to_string() />
+                <AccessRulesPanel campaign=initial.id initial=initial.access />
+            </aside>
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Characters>
+            <CharactersPanel campaign=initial.id feed=feed />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Sessions>
+            <SessionsPanel campaign=initial.id status=campaign_status />
+        </div>
+    }
+}
+
+/// Image de la campagne, montrée aux joueurs en tête de sa page.
+#[component]
+fn IllustrationPanel(campaign: CampaignId, initial: Option<AssetId>) -> impl IntoView {
+    let auth = use_auth();
+    let illustration = RwSignal::new(initial);
+    let busy = RwSignal::new(false);
+    let failure = RwSignal::new(None::<ClientError>);
+
+    let fail = move |error: ClientError| {
+        auth.handle(&error);
+        failure.set(Some(error));
+    };
+    let upload = move |file: web_sys::File| {
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::upload_image::<Campaign>(&routes::campaign_illustration(campaign), &file)
+                .await
+            {
+                Ok(updated) => illustration.set(updated.illustration),
+                Err(error) => fail(error),
+            }
+            busy.set(false);
+        });
+    };
+    let remove = move |_| {
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match api::delete_with(&routes::campaign_illustration(campaign), &Empty {}).await {
+                Ok(()) => illustration.set(None),
+                Err(error) => fail(error),
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <div class="panel">
+            <h2>"Illustration"</h2>
+            {move || match illustration.get() {
+                Some(id) => view! {
+                    <img class="illustration" src=routes::asset(id) alt="Illustration de la campagne" />
+                }
+                .into_any(),
+                None => view! {
+                    <p class="muted">
+                        "Une image pour donner le ton : vos joueurs la verront en tête de la "
+                        "campagne."
+                    </p>
+                }
+                .into_any(),
+            }}
+            <div class="form-actions">
+                <ImagePicker
+                    label=Signal::derive(move || {
+                        if illustration.get().is_some() { "Changer d'image" } else { "Choisir une image" }
+                    })
+                    on_pick=upload
+                    busy=busy
+                />
+                <Show when=move || illustration.get().is_some()>
+                    <button type="button" class="button button-small" disabled=move || busy.get() on:click=remove>
+                        "Retirer"
+                    </button>
+                </Show>
+            </div>
+            <span class="field-hint">"PNG, JPEG, WebP ou GIF, 10 Mo au plus."</span>
+            {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
         </div>
     }
 }

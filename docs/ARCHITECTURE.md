@@ -143,7 +143,10 @@ Exemple : le MJ crée une campagne.
 | Page web malveillante envoyant des requêtes au serveur | contrôle de l'en-tête `Origin` (page locale en écoute locale, même origine sinon) ; écritures acceptées en JSON uniquement (donc soumises au contrôle préalable du navigateur) ; cookies `SameSite=Strict` |
 | Écoute des échanges sur le réseau | **non couvert par le serveur lui-même** (HTTP) : relais HTTPS recommandé hors réseau local ; chiffrement intégré prévu avec le relais (phase 7) |
 | Données invalides ou malformées | validation serveur systématique, erreurs typées |
-| Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`, `PlayerCampaignView`), construits champ par champ : la description du MJ et le code d'accès n'y figurent jamais, et un champ ajouté à la campagne n'est pas exposé par accident ; la liste du groupe n'est donnée qu'aux joueurs acceptés, si le MJ l'autorise |
+| Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`, `PlayerCampaignView`, `OwnCharacter`, `CharacterCard`), construits champ par champ : la description du MJ, ses notes sur les personnages et le code d'accès n'y figurent jamais, et un champ ajouté à la campagne ou au personnage n'est pas exposé par accident ; séances, personnages et groupe ne sont donnés qu'aux joueurs acceptés, le groupe seulement si le MJ l'autorise |
+| Image vue par qui ne devrait pas | une image n'est servie qu'au MJ de sa campagne, ou à un joueur dont la vue de la campagne la montre (`PlayerCampaignView::images`) : même règle que l'affichage, donc pas de second jeu de droits à tenir à jour ; une image interdite répond « introuvable » ; cache du navigateur `private` |
+| Fichier piégé envoyé comme image | format reconnu dans le contenu (PNG, JPEG, WebP, GIF ; jamais SVG ni HTML), servi avec ce type et `nosniff` ; 10 Mo et 8 192 pixels de côté au plus, refus avant de tout lire si le corps dépasse ; type déclaré obligatoirement « image », donc soumis au contrôle préalable du navigateur comme le JSON |
+| Joueur qui agit sur le personnage d'un autre | le serveur vérifie à chaque requête que le personnage lui est confié et que le MJ permet l'action (choisir, rendre, modifier) ; attribution réservée aux joueurs acceptés, vérifiée dans la requête même |
 | Injection SQL | requêtes paramétrées exclusivement |
 | Détails internes dans les erreurs | les erreurs de base sont journalisées, jamais renvoyées au client |
 | Interface périmée après une mise à jour | seuls les fichiers dont le nom porte l'empreinte de leur contenu sont gardés en cache ; les autres sont revalidés (`ETag`) à chaque chargement |
@@ -165,15 +168,18 @@ apps/frontend/
     ├── auth.rs           identité courante, connexion du MJ (`RequireGm`)
     ├── components.rs     champs de formulaire, pastilles, encarts
     ├── js.rs             les rares appels directs au navigateur
-    └── pages/            accueil, espace MJ, réglages du MJ, fiche campagne et
-                          gestion des joueurs, espace joueur, campagne vue du joueur
+    └── pages/            accueil, espace MJ, réglages du MJ, fiche campagne en
+                          onglets (campagne, joueurs, personnages, séances),
+                          espace joueur, campagne vue du joueur
 ```
 
 Deux espaces distincts — MJ (`/mj…`) et Joueur (`/joueur…`) — partagent les
 composants graphiques mais pas les écrans ; leurs droits sont appliqués par le
 serveur, jamais par l'interface seule. En attendant la synchronisation en temps
 réel (phase 7), les écrans qui suivent l'autre côté de la table (demandes des
-joueurs, décisions du MJ) interrogent le serveur toutes les 5 secondes.
+joueurs, décisions du MJ, personnages choisis ou modifiés, séances) interrogent
+le serveur toutes les 5 secondes ; un rafraîchissement ne remplace jamais une
+saisie en cours.
 
 ## Modules prévus
 

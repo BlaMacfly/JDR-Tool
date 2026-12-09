@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use gloo_net::http::{Request, RequestBuilder, Response};
-use jdr_core::FieldError;
+use jdr_core::image::check_byte_size;
+use jdr_core::{FieldError, ImageError, ImageFormat};
 use jdr_shared::{ApiError, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -139,4 +140,38 @@ pub async fn put_unit<B: Serialize>(path: &str, body: &B) -> Result<(), ClientEr
 
 pub async fn delete_with<B: Serialize>(path: &str, body: &B) -> Result<(), ClientError> {
     send_json(Request::delete(path), body).await
+}
+
+/// Envoie une image choisie par l'utilisateur (`PUT`, le fichier tel quel en
+/// corps, son type en `Content-Type`).
+///
+/// Le format et le poids sont vérifiés ici d'abord, pour répondre aussitôt
+/// sans envoyer 10 Mo pour rien ; le serveur refait toutes les vérifications.
+pub async fn upload_image<T: DeserializeOwned>(
+    path: &str,
+    file: &web_sys::File,
+) -> Result<T, ClientError> {
+    let media_type = file.type_();
+    let format = ImageFormat::from_media_type(&media_type)
+        .ok_or_else(|| ClientError::message(ImageError::UnsupportedFormat.to_string()))?;
+    // La taille d'un `File` est un nombre JavaScript, entier et positif.
+    check_byte_size(file.size() as u64).map_err(|error| ClientError::message(error.to_string()))?;
+    let request = Request::put(path)
+        .header("Content-Type", format.media_type())
+        .body(file.clone())
+        .map_err(|error| {
+            ClientError::message(format!("Requête impossible à construire ({error})."))
+        })?;
+    let response = send(request).await.map_err(|error| {
+        // Un refus de l'image porte sur le champ `image` : son message est
+        // la vraie raison, à montrer telle quelle.
+        match error.fields.first() {
+            Some(field) => ClientError {
+                message: field.message.clone(),
+                ..error
+            },
+            None => error,
+        }
+    })?;
+    decode(response).await
 }

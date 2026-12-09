@@ -29,19 +29,19 @@ d'abonnement, pas de serveur central.
 ## État du projet
 
 > **En développement — aucune version publiée.** Les fondations sont posées
-> (architecture, base de données, serveur, interface, application installable) et
-> permettent de créer et gérer des campagnes. Le reste du cahier des charges est
-> en cours de réalisation, phase par phase. La première version publiée sera
-> l'application complète.
+> (architecture, base de données, serveur, interface, application installable) ;
+> campagnes, joueurs, séances et personnages fonctionnent. Le reste du cahier des
+> charges est en cours de réalisation, phase par phase. La première version
+> publiée sera l'application complète.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes | Comptes, joueurs, séances de jeu |
-| Code d'accès par campagne, vérifiable côté joueur | Fiches de personnage, rangs qualitatifs, inventaire, dés |
-| Données enregistrées localement (SQLite) | Univers, cartes imbriquées, brouillard de guerre |
-| Application Windows et Linux, préversion Android, serveur avec interface web | Factions, politique, monde vivant |
-| Interface adaptée au téléphone | Magie et moteur de règles personnalisables |
-| | Jeu en temps réel, connexion sans redirection de port |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration | Historique, sauvegardes, export et import |
+| Compte du MJ, identités de joueurs sans mot de passe | Statistiques et rangs qualitatifs, inventaire, dés |
+| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Univers, cartes imbriquées, brouillard de guerre |
+| Séances : prévoir, ouvrir, mettre en pause, terminer | Factions, politique, monde vivant |
+| Personnages : fiche, portrait, attribution, transfert entre campagnes | Magie et moteur de règles personnalisables |
+| Application Windows et Linux, préversion Android, serveur avec interface web | Jeu en temps réel, connexion sans redirection de port |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 [feuille de route](docs/ROADMAP.md).

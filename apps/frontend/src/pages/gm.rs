@@ -103,6 +103,9 @@ fn CampaignCard(summary: GmCampaignSummary) -> impl IntoView {
     view! {
         <li>
             <A href=href attr:class="campaign-card">
+                {campaign.illustration.map(|id| view! {
+                    <img class="campaign-card-cover" src=routes::asset(id) alt="" loading="lazy" />
+                })}
                 <div class="campaign-card-top">
                     <StatusBadge status=status />
                     {(players.pending > 0).then(|| view! {

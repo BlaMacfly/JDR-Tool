@@ -162,6 +162,29 @@ impl Browser {
         body: Option<Value>,
         extra_headers: &[(&str, &str)],
     ) -> Reply {
+        let (content_type, body) = match body {
+            Some(json) => (Some("application/json"), json.to_string().into_bytes()),
+            None => (None, Vec::new()),
+        };
+        self.request_raw(method, uri, content_type, body, extra_headers)
+            .await
+    }
+
+    /// Envoie un fichier tel quel (une image), avec son type.
+    pub async fn upload(&self, uri: &str, content_type: &str, data: Vec<u8>) -> Reply {
+        self.request_raw(Method::PUT, uri, Some(content_type), data, &[])
+            .await
+    }
+
+    /// Envoie une requête avec les cookies du navigateur et un corps brut.
+    pub async fn request_raw(
+        &self,
+        method: Method,
+        uri: &str,
+        content_type: Option<&str>,
+        body: Vec<u8>,
+        extra_headers: &[(&str, &str)],
+    ) -> Reply {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
@@ -180,14 +203,10 @@ impl Browser {
         for (name, value) in extra_headers {
             request = request.header(*name, *value);
         }
-        let body = match body {
-            Some(json) => {
-                request = request.header(header::CONTENT_TYPE, "application/json");
-                Body::from(json.to_string())
-            }
-            None => Body::empty(),
-        };
-        self.send(request.body(body).unwrap()).await
+        if let Some(content_type) = content_type {
+            request = request.header(header::CONTENT_TYPE, content_type);
+        }
+        self.send(request.body(Body::from(body)).unwrap()).await
     }
 
     /// Envoie une requête déjà construite (cookies non ajoutés).

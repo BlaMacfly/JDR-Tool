@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
-use crate::auth::use_auth;
+use crate::auth::{Auth, use_auth};
 use crate::components::{ErrorNotice, Loading, MembershipBadge};
 use crate::js;
 
@@ -30,43 +30,89 @@ impl Action {
     }
 }
 
-#[component]
-pub fn PlayersPanel(
+/// Les membres d'une campagne, rafraîchis régulièrement pour suivre les
+/// demandes des joueurs. Partagés entre les onglets de la campagne.
+#[derive(Debug, Clone, Copy)]
+pub struct MembersFeed {
     campaign: CampaignId,
-    #[prop(into)] status: Signal<CampaignStatus>,
-) -> impl IntoView {
-    let auth = use_auth();
-    let members = RwSignal::new(Load::<Vec<Member>>::Loading);
-    let failure = RwSignal::new(None::<ClientError>);
-    let confirming = RwSignal::new(None::<(UserId, Action)>);
-    let codes = RwSignal::new(Vec::<(UserId, LoginCode)>::new());
-    let busy = RwSignal::new(false);
+    auth: Auth,
+    pub list: RwSignal<Load<Vec<Member>>>,
+}
 
-    let load = move || {
+impl MembersFeed {
+    /// Charge la liste, puis la rafraîchit tant que le composant appelant vit.
+    pub fn start(campaign: CampaignId) -> Self {
+        let feed = Self {
+            campaign,
+            auth: use_auth(),
+            list: RwSignal::new(Load::Loading),
+        };
+        feed.reload();
+        if let Ok(handle) = set_interval_with_handle(move || feed.reload(), REFRESH_EVERY) {
+            on_cleanup(move || handle.clear());
+        }
+        feed
+    }
+
+    pub fn reload(self) {
         spawn_local(async move {
-            match api::get::<Vec<Member>>(&routes::campaign_members(campaign)).await {
+            match api::get::<Vec<Member>>(&routes::campaign_members(self.campaign)).await {
                 Ok(list) => {
-                    let changed = members.with_untracked(|current| match current {
+                    let changed = self.list.with_untracked(|current| match current {
                         Load::Ready(current) => current != &list,
                         _ => true,
                     });
                     if changed {
-                        members.set(Load::Ready(list));
+                        self.list.set(Load::Ready(list));
                     }
                 }
                 Err(error) => {
-                    auth.handle(&error);
-                    if !matches!(members.get_untracked(), Load::Ready(_)) {
-                        members.set(Load::Failed(error));
+                    self.auth.handle(&error);
+                    if !matches!(self.list.get_untracked(), Load::Ready(_)) {
+                        self.list.set(Load::Failed(error));
                     }
                 }
             }
         });
-    };
-    load();
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
     }
+
+    /// Les joueurs acceptés : ceux à qui confier un personnage.
+    pub fn approved(self) -> Vec<(UserId, String)> {
+        self.list.with(|list| match list {
+            Load::Ready(list) => list
+                .iter()
+                .filter(|member| member.status == MembershipStatus::Approved)
+                .map(|member| (member.user.id, member.user.display_name.clone()))
+                .collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Nombre de demandes en attente.
+    pub fn pending(self) -> usize {
+        self.list.with(|list| match list {
+            Load::Ready(list) => list
+                .iter()
+                .filter(|member| member.status == MembershipStatus::Pending)
+                .count(),
+            _ => 0,
+        })
+    }
+}
+
+#[component]
+pub fn PlayersPanel(
+    campaign: CampaignId,
+    #[prop(into)] status: Signal<CampaignStatus>,
+    feed: MembersFeed,
+) -> impl IntoView {
+    let auth = use_auth();
+    let members = feed.list;
+    let failure = RwSignal::new(None::<ClientError>);
+    let confirming = RwSignal::new(None::<(UserId, Action)>);
+    let codes = RwSignal::new(Vec::<(UserId, LoginCode)>::new());
+    let busy = RwSignal::new(false);
+    let load = move || feed.reload();
 
     let act = move |user: UserId, action: Action| {
         if busy.get_untracked() {
@@ -415,21 +461,22 @@ pub fn AccessRulesPanel(campaign: CampaignId, initial: CampaignAccess) -> impl I
     let saved = RwSignal::new(initial);
     let policy = RwSignal::new(initial.join_policy);
     let see_party = RwSignal::new(initial.players_see_party);
+    let choose = RwSignal::new(initial.players_choose_characters);
+    let edit = RwSignal::new(initial.players_edit_characters);
     let failure = RwSignal::new(None::<ClientError>);
     let state = RwSignal::new("");
-    let dirty = Memo::new(move |_| {
-        saved.with(|saved| {
-            saved.join_policy != policy.get() || saved.players_see_party != see_party.get()
-        })
-    });
+    let current = move || CampaignAccess {
+        join_policy: policy.get(),
+        players_see_party: see_party.get(),
+        players_choose_characters: choose.get(),
+        players_edit_characters: edit.get(),
+    };
+    let dirty = Memo::new(move |_| saved.get() != current());
 
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
         failure.set(None);
-        let access = CampaignAccess {
-            join_policy: policy.get_untracked(),
-            players_see_party: see_party.get_untracked(),
-        };
+        let access = untrack(current);
         state.set("Enregistrement…");
         spawn_local(async move {
             match api::put::<_, Campaign>(&routes::campaign_access(campaign), &access).await {
@@ -482,7 +529,37 @@ pub fn AccessRulesPanel(campaign: CampaignId, initial: CampaignAccess) -> impl I
                     <span class="choice-text">
                         <span>"Les joueurs voient le groupe"</span>
                         <span class="choice-hint">
-                            "La liste des autres joueurs acceptés dans la campagne."
+                            "Les autres joueurs acceptés et leurs personnages (nom, concept, "
+                            "portrait)."
+                        </span>
+                    </span>
+                </label>
+                <label class="choice">
+                    <input
+                        type="checkbox"
+                        name="players_choose_characters"
+                        prop:checked=move || choose.get()
+                        on:change=move |ev| choose.set(event_target_checked(&ev))
+                    />
+                    <span class="choice-text">
+                        <span>"Les joueurs choisissent leur personnage"</span>
+                        <span class="choice-hint">
+                            "Un joueur sans personnage en prend un parmi ceux que vous n'avez "
+                            "confiés à personne."
+                        </span>
+                    </span>
+                </label>
+                <label class="choice">
+                    <input
+                        type="checkbox"
+                        name="players_edit_characters"
+                        prop:checked=move || edit.get()
+                        on:change=move |ev| edit.set(event_target_checked(&ev))
+                    />
+                    <span class="choice-text">
+                        <span>"Les joueurs modifient leur personnage"</span>
+                        <span class="choice-hint">
+                            "Nom, concept, présentation et portrait ; jamais vos notes."
                         </span>
                     </span>
                 </label>

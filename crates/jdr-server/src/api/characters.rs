@@ -1,0 +1,219 @@
+//! Personnages, côté maître du jeu : création, attribution aux joueurs,
+//! portrait, transfert vers une autre campagne.
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
+use jdr_core::{CampaignId, Character, CharacterDraft, CharacterId};
+use jdr_db::DbError;
+use jdr_shared::{CharacterOwnerChange, CharacterTransfer, Empty, GmCharacter};
+
+use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
+use super::{ApiJson, ApiResult};
+use crate::AppState;
+use crate::auth::Gm;
+use crate::error::{AppError, field_error};
+use crate::images::{ImageUpload, UPLOAD_BODY_LIMIT};
+
+const CHARACTER_NOT_FOUND: &str = "Ce personnage n'existe pas ou n'est plus dans la campagne.";
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/campaigns/{id}/characters",
+            get(list_characters).post(create_character),
+        )
+        .route(
+            "/campaigns/{id}/characters/{character}",
+            put(update_character).delete(delete_character),
+        )
+        .route(
+            "/campaigns/{id}/characters/{character}/owner",
+            put(change_owner),
+        )
+        .route(
+            "/campaigns/{id}/characters/{character}/transfer",
+            post(transfer_character),
+        )
+        .route(
+            "/campaigns/{id}/characters/{character}/portrait",
+            put(set_portrait)
+                .delete(remove_portrait)
+                .layer(DefaultBodyLimit::max(UPLOAD_BODY_LIMIT)),
+        )
+}
+
+/// Personnage désigné dans l'adresse, au sein d'une campagne du MJ.
+async fn campaign_character(
+    state: &AppState,
+    campaign: CampaignId,
+    raw_id: &str,
+) -> ApiResult<Character> {
+    let id: CharacterId = raw_id
+        .parse()
+        .map_err(|_| AppError::NotFound(CHARACTER_NOT_FOUND))?;
+    state
+        .db
+        .character(campaign, id)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))
+}
+
+async fn list_characters(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path(id): Path<String>,
+) -> ApiResult<ApiJson<Vec<GmCharacter>>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let characters = state
+        .db
+        .characters(id)
+        .await?
+        .into_iter()
+        .map(|entry| GmCharacter {
+            character: entry.character,
+            owner_name: entry.owner_name,
+        })
+        .collect();
+    Ok(ApiJson(characters))
+}
+
+async fn create_character(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path(id): Path<String>,
+    ApiJson(draft): ApiJson<CharacterDraft>,
+) -> ApiResult<(StatusCode, ApiJson<Character>)> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let draft = draft.normalized()?;
+    let character = state
+        .db
+        .create_character(id, &draft)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    tracing::info!(campaign = %id, character = %character.id, "personnage créé");
+    Ok((StatusCode::CREATED, ApiJson(character)))
+}
+
+async fn update_character(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(draft): ApiJson<CharacterDraft>,
+) -> ApiResult<ApiJson<Character>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let character = campaign_character(&state, id, &character).await?;
+    let draft = draft.normalized()?;
+    let updated = state
+        .db
+        .update_character(id, character.id, &draft)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    Ok(ApiJson(updated))
+}
+
+async fn delete_character(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<StatusCode> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let character = campaign_character(&state, id, &character).await?;
+    state
+        .db
+        .delete_character(id, character.id)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    tracing::info!(campaign = %id, character = %character.id, "personnage supprimé");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Confier le personnage à un joueur accepté, ou le reprendre (`owner: null`).
+async fn change_owner(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(change): ApiJson<CharacterOwnerChange>,
+) -> ApiResult<ApiJson<Character>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let character = campaign_character(&state, id, &character).await?;
+    let updated = state
+        .db
+        .set_character_owner(id, character.id, change.owner)
+        .await
+        .map_err(|e| match e {
+            // Le personnage existait à l'instant : c'est le joueur qui manque.
+            DbError::NotFound => field_error(
+                "owner",
+                "Ce joueur ne fait pas (ou plus) partie des joueurs acceptés de la campagne.",
+            ),
+            other => other.into(),
+        })?;
+    Ok(ApiJson(updated))
+}
+
+/// Déplacer le personnage vers une autre campagne du même MJ.
+async fn transfer_character(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(transfer): ApiJson<CharacterTransfer>,
+) -> ApiResult<ApiJson<Character>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let character = campaign_character(&state, id, &character).await?;
+    let target = owned_campaign(&state, &gm, &transfer.campaign.to_string())
+        .await
+        .map_err(|_| {
+            field_error(
+                "campaign",
+                "La campagne d'arrivée n'existe pas ou ne vous appartient pas.",
+            )
+        })?;
+    if target == id {
+        return Err(field_error(
+            "campaign",
+            "Le personnage est déjà dans cette campagne.",
+        ));
+    }
+    let moved = state
+        .db
+        .transfer_character(id, character.id, target)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    tracing::info!(from = %id, to = %target, character = %moved.id, "personnage transféré");
+    Ok(ApiJson(moved))
+}
+
+async fn set_portrait(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path((id, character)): Path<(String, String)>,
+    ImageUpload(image): ImageUpload,
+) -> ApiResult<ApiJson<Character>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let character = campaign_character(&state, id, &character).await?;
+    let updated = state
+        .db
+        .set_character_portrait(id, character.id, Some(&image))
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    Ok(ApiJson(updated))
+}
+
+async fn remove_portrait(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path((id, character)): Path<(String, String)>,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<ApiJson<Character>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let character = campaign_character(&state, id, &character).await?;
+    let updated = state
+        .db
+        .set_character_portrait(id, character.id, None)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+    Ok(ApiJson(updated))
+}

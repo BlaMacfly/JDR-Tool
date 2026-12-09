@@ -168,12 +168,22 @@ async fn the_party_lists_only_accepted_players() {
     s.db.request_membership(s.campaign, s.alice, Pending)
         .await
         .unwrap();
-    assert_eq!(s.db.party(s.campaign).await.unwrap(), ["Bruno"]);
+    assert_eq!(
+        s.db.approved_players(s.campaign).await.unwrap(),
+        [(s.bruno, "Bruno".to_owned())]
+    );
 
     s.db.decide_membership(s.campaign, s.alice, Pending, Approved)
         .await
         .unwrap();
-    assert_eq!(s.db.party(s.campaign).await.unwrap(), ["Alice", "Bruno"]);
+    let names: Vec<String> =
+        s.db.approved_players(s.campaign)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect();
+    assert_eq!(names, ["Alice", "Bruno"]);
 
     assert_eq!(
         s.db.player_counts_of_gm(s.gm.id).await.unwrap(),

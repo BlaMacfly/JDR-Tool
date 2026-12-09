@@ -107,12 +107,21 @@ impl JoinPolicy {
     }
 }
 
-/// Règles d'accès d'une campagne, réglées par le MJ.
+/// Règles d'accès et permissions des joueurs d'une campagne, réglées par le MJ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CampaignAccess {
     pub join_policy: JoinPolicy,
-    /// Les joueurs acceptés voient la liste des autres joueurs de la campagne.
+    /// Les joueurs acceptés voient la liste des autres joueurs de la campagne
+    /// et de leurs personnages.
     pub players_see_party: bool,
+    /// Un joueur accepté sans personnage peut choisir lui-même parmi ceux que
+    /// le MJ n'a confiés à personne.
+    #[serde(default)]
+    pub players_choose_characters: bool,
+    /// Un joueur peut modifier la présentation de son personnage (nom,
+    /// concept, présentation, portrait) ; jamais les notes du MJ.
+    #[serde(default)]
+    pub players_edit_characters: bool,
 }
 
 impl Default for CampaignAccess {
@@ -120,6 +129,8 @@ impl Default for CampaignAccess {
         Self {
             join_policy: JoinPolicy::default(),
             players_see_party: true,
+            players_choose_characters: false,
+            players_edit_characters: false,
         }
     }
 }
@@ -211,5 +222,9 @@ mod tests {
         let access = CampaignAccess::default();
         assert_eq!(access.join_policy, JoinPolicy::Approval);
         assert!(access.players_see_party);
+        // Les personnages restent entre les mains du MJ tant qu'il n'en décide
+        // pas autrement.
+        assert!(!access.players_choose_characters);
+        assert!(!access.players_edit_characters);
     }
 }

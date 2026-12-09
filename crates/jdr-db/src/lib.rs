@@ -7,11 +7,16 @@
 //! campagnes). Le schéma n'emploie que du SQL commun à PostgreSQL, dont la prise
 //! en charge est prévue avec le mode serveur distant (voir `docs/DATABASE.md`).
 
+mod assets;
 mod campaigns;
+mod characters;
 mod convert;
 mod members;
+mod sessions;
 mod users;
 
+pub use assets::{NewImage, StoredImage};
+pub use characters::OwnedCharacter;
 pub use members::PlayerCampaign;
 pub use users::{DEFAULT_GM_NAME, LOGIN_CODE_LIFETIME};
 
@@ -35,6 +40,10 @@ pub enum DbError {
     NotFound,
     #[error("impossible de générer un code d'accès unique")]
     AccessCodeExhausted,
+    /// L'opération contredit l'état actuel des données (une autre séance est
+    /// déjà commencée, par exemple).
+    #[error("opération contraire à l'état actuel des données")]
+    Conflict,
     #[error("donnée illisible en base ({context}) : {detail}")]
     Corrupt {
         context: &'static str,

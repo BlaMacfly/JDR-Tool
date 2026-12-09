@@ -1,7 +1,9 @@
 //! Composants partagés entre l'espace MJ et l'espace joueur.
 
-use jdr_core::{CampaignStatus, FieldError, MembershipStatus};
+use jdr_core::{AssetId, CampaignStatus, FieldError, ImageFormat, MembershipStatus};
+use jdr_shared::routes;
 use leptos::prelude::*;
+use web_sys::HtmlInputElement;
 
 use crate::api::ClientError;
 
@@ -117,4 +119,59 @@ pub fn ErrorNotice(error: ClientError) -> impl IntoView {
 #[component]
 pub fn Loading() -> impl IntoView {
     view! { <p class="loading" role="status">"Chargement…"</p> }
+}
+
+/// Bouton qui ouvre le choix d'une image sur l'appareil (PNG, JPEG, WebP, GIF).
+#[component]
+pub fn ImagePicker(
+    #[prop(into)] label: Signal<&'static str>,
+    on_pick: impl Fn(web_sys::File) + 'static,
+    #[prop(into)] busy: Signal<bool>,
+) -> impl IntoView {
+    view! {
+        <label class="button button-small file-button" class:disabled=move || busy.get()>
+            {move || if busy.get() { "Envoi…" } else { label.get() }}
+            <input
+                type="file"
+                class="visually-hidden"
+                accept=ImageFormat::accept_attribute()
+                disabled=move || busy.get()
+                on:change=move |ev| {
+                    let input: HtmlInputElement = event_target(&ev);
+                    if let Some(file) = input.files().and_then(|files| files.get(0)) {
+                        on_pick(file);
+                    }
+                    // Pour pouvoir choisir à nouveau le même fichier.
+                    input.set_value("");
+                }
+            />
+        </label>
+    }
+}
+
+/// Portrait d'un personnage, ou son initiale à défaut d'image.
+#[component]
+pub fn Portrait(
+    #[prop(into)] image: Signal<Option<AssetId>>,
+    #[prop(into)] name: Signal<String>,
+    /// `portrait-small` ou `portrait-large` ; taille moyenne par défaut.
+    #[prop(optional)]
+    size: &'static str,
+) -> impl IntoView {
+    let initial = move || {
+        name.with(|name| name.chars().next().map(|c| c.to_uppercase().to_string()))
+            .unwrap_or_default()
+    };
+    view! {
+        {move || match image.get() {
+            Some(id) => view! {
+                <img class=format!("portrait {size}") src=routes::asset(id) alt="" loading="lazy" />
+            }
+            .into_any(),
+            None => view! {
+                <span class=format!("portrait portrait-empty {size}") aria-hidden="true">{initial}</span>
+            }
+            .into_any(),
+        }}
+    }
 }

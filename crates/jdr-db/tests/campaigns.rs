@@ -123,9 +123,12 @@ async fn access_rules_have_safe_defaults_and_can_change() {
     assert_eq!(created.access, CampaignAccess::default());
     assert_eq!(created.public_description, "");
 
+    // Chaque réglage est inversé par rapport à sa valeur par défaut.
     let access = CampaignAccess {
         join_policy: JoinPolicy::Closed,
         players_see_party: false,
+        players_choose_characters: true,
+        players_edit_characters: true,
     };
     let updated = db
         .update_campaign_access(created.id, &access)

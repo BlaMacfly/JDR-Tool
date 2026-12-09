@@ -111,5 +111,7 @@ async fn join(
         return Err(AppError::Forbidden(BANNED));
     }
 
-    Ok(ApiJson(player_view(&state, campaign, status, true).await?))
+    Ok(ApiJson(
+        player_view(&state, campaign, &player, status, true).await?,
+    ))
 }
