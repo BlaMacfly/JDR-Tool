@@ -53,6 +53,11 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 | Le serveur local refuse les requêtes venues d'ailleurs | tests automatisés (`Host` étranger, `Origin` étranger, texte brut) |
 | Affichage sur petit écran | constaté en largeur 375 px : pas de défilement horizontal |
 | Application de bureau Windows : démarrage, fenêtre, fermeture propre | fenêtre réelle pilotée par script : accueil, création d'une campagne, retour à la liste ; arrêt avec code 0 et base refermée |
+| Installeurs Windows (`.exe`, `.msi`) | chaque version : installation sur une machine vierge, parcours dans la fenêtre, relance, désinstallation (workflow « Vérification d'une version ») |
+| Paquets Linux (`.deb`, `.rpm`, AppImage) | chaque version : installation par le gestionnaire de paquets dans six distributions, application lancée dans un affichage virtuel (workflow « Livrables ») |
+| APK Android | chaque version : installation sur émulateurs Android 14 et 16, navigation au doigt, saisie au clavier à l'écran, création d'une campagne |
+| Serveur autonome `jdr-server` | chaque version, sous Windows et Linux : interface et API servies, données retrouvées après redémarrage |
+| Fichiers publiés identiques aux fichiers essayés | chaque version passe par un brouillon : sommes de contrôle et signatures revérifiées sur les fichiers déposés avant de les rendre publics |
 
 39 tests automatisés (`cargo test`).
 
@@ -77,10 +82,13 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 
 | Plateforme | État en 0.1.0 |
 |---|---|
-| Windows (application) | vérifiée en conditions réelles |
-| Navigateur (via `jdr-server`) | vérifié en conditions réelles (moteur Chromium) ; Firefox et Safari non essayés |
-| Linux (application, `jdr-server`) | voir les notes de version : construction et essais faits par l'intégration continue |
-| Android | préversion — voir les notes de version |
+| Windows (application) | vérifiée : installeurs essayés sur une machine vierge et sous Windows 11 ; Windows 10 non essayé |
+| Navigateur (via `jdr-server`) | vérifié à la main dans un navigateur Chromium ; Firefox et Safari non essayés |
+| Linux (application, `jdr-server`) | paquets installés et essayés sous Debian 12 et 13, Ubuntu 24.04 et 26.04, Fedora 45 et Arch Linux, dans des conteneurs avec affichage virtuel ; pas encore sur un vrai bureau |
+| Android | préversion, pour un usage seul sur l'appareil : essayée sur émulateurs Android 14 et 16, pas encore sur un appareil réel |
+
+Le détail de ce qui a été essayé, et de ce qui ne l'a pas été, est dans les
+[notes de version](releases/v0.1.0.md).
 
 ## Phase 2 — Campagnes et utilisateurs ⬜
 
@@ -156,7 +164,9 @@ charges — personnages, cartes, factions, magie, règles, jeu en temps réel �
 
 - ⬜ Android : application joueur connectée à un serveur distant, essais sur
   appareils réels
-- ⬜ Linux : essais sur plusieurs distributions
+- ⬜ Linux : essais sur de vrais bureaux (Wayland, accélération matérielle),
+  openSUSE
+- ⬜ Windows 10
 - ⬜ Navigateurs : Firefox, Safari
 - ⬜ Ergonomie tactile de l'éditeur de cartes
 

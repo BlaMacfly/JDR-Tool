@@ -37,7 +37,7 @@ d'abonnement, pas de serveur central.
 | Créer, modifier, archiver, supprimer des campagnes | Comptes, joueurs, séances de jeu |
 | Code d'accès par campagne, vérifiable côté joueur | Fiches de personnage, rangs qualitatifs, inventaire, dés |
 | Données enregistrées localement (SQLite) | Univers, cartes imbriquées, brouillard de guerre |
-| Application Windows et Linux, serveur avec interface web | Factions, politique, monde vivant |
+| Application Windows et Linux, préversion Android, serveur avec interface web | Factions, politique, monde vivant |
 | Interface adaptée au téléphone | Magie et moteur de règles personnalisables |
 | | Jeu en temps réel, connexion sans redirection de port |
 
@@ -66,15 +66,15 @@ Les fichiers sont sur la page des
 | Plateforme | Fichier | Remarques |
 |---|---|---|
 | **Windows** 10/11 | `JDR-Tool_…_windows_x64-setup.exe` | installeur, sans droits d'administrateur |
-| | `JDR-Tool_…_windows_x64.msi` | installeur MSI |
+| | `JDR-Tool_…_windows_x64.msi` | installeur MSI, pour toute la machine |
 | **Linux** | `JDR-Tool_…_linux_x86_64.AppImage` | toutes distributions : rendre exécutable, puis lancer |
 | | `JDR-Tool_…_linux_amd64.deb` | Debian, Ubuntu et dérivées |
-| | `JDR-Tool_…_linux_x86_64.rpm` | Fedora, openSUSE et dérivées |
-| **Android** 7+ | `JDR-Tool_…_android.apk` | préversion — voir les notes de version |
+| | `JDR-Tool_…_linux_x86_64.rpm` | Fedora |
+| **Android** 7+ | `JDR-Tool_…_android.apk` | préversion, pour un usage seul sur l'appareil |
 | **Web / serveur** | `jdr-server_…_windows_x64.zip`, `jdr-server_…_linux_x86_64.tar.gz` | serveur autonome avec l'interface web intégrée |
 
-Les notes de chaque version précisent ce qui a été essayé sur chaque
-plateforme.
+Chaque fichier est essayé avant d'être publié — installé, lancé, utilisé ; les
+notes de chaque version disent sur quels systèmes, et ce qui n'a pas été essayé.
 
 ### Vérifier un téléchargement
 
@@ -83,12 +83,13 @@ empreinte et la marche à suivre sont dans [docs/signing](docs/signing/README.md
 
 ## Utiliser
 
-### Application (Windows, Linux)
+### Application (Windows, Linux, Android)
 
 Lancez JDR Tool : l'écran d'accueil propose l'**espace maître du jeu** et
 l'**espace joueur**. Les campagnes sont enregistrées dans le dossier de données
 de l'utilisateur (`%APPDATA%\JDR Tool\data` sous Windows,
-`~/.local/share/jdrtool` sous Linux).
+`~/.local/share/jdrtool` sous Linux) ; sous Android, dans le stockage privé de
+l'application, que la désinstallation efface.
 
 ### Serveur et navigateur
 
