@@ -1,0 +1,182 @@
+name: Vérification d'une version
+
+# Reprend les fichiers d'une version déposée sur GitHub — encore en brouillon,
+# ou déjà publiée — et les vérifie tels qu'ils seront téléchargés :
+#   - la liste des sommes de contrôle est signée par la clé du projet ;
+#   - chaque fichier correspond à sa somme, et aucun n'échappe à la liste ;
+#   - l'APK est signé par cette même clé ;
+#   - l'APK signé s'installe et fonctionne sur un émulateur Android ;
+#   - chaque installeur Windows s'installe sur une machine vierge, l'application
+#     installée fonctionne dans sa vraie fenêtre, puis se désinstalle.
+#
+# scripts/publish-release.ps1 lance ce workflow sur le brouillon et ne rend la
+# version publique que s'il réussit. Il peut aussi être relancé à la main sur
+# une version publiée.
+#
+# Le certificat et les scripts d'essai sont ceux de la branche sur laquelle le
+# workflow est lancé (la branche principale) : ce sont des outils de contrôle,
+# qui ne font pas partie de la version vérifiée.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag de la version à vérifier (par exemple v0.1.0), ou nom du brouillon d'une répétition
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fichiers:
+    name: Signatures et sommes de contrôle
+    runs-on: ubuntu-latest
+    permissions:
+      # Lire les fichiers d'un brouillon de version exige le droit d'écriture ;
+      # ce travail ne modifie rien.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Téléchargement des fichiers de la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir version
+          ls -l version
+
+      - name: Signature de la liste des sommes de contrôle
+        run: |
+          openssl cms -verify -binary -inform DER \
+            -in version/SHA256SUMS.txt.p7s -content version/SHA256SUMS.txt \
+            -CAfile docs/signing/jdr-tool-signing.cer -purpose any -out /dev/null
+
+      - name: Somme de contrôle de chaque fichier
+        working-directory: version
+        run: |
+          sha256sum --check --strict SHA256SUMS.txt
+          for file in *; do
+            case "$file" in
+              SHA256SUMS.txt | SHA256SUMS.txt.p7s) continue ;;
+            esac
+            if ! grep -qF "  $file" SHA256SUMS.txt; then
+              echo "::error::$file ne figure pas dans la liste signée SHA256SUMS.txt"
+              exit 1
+            fi
+          done
+
+      - name: Signataire de l'APK
+        run: |
+          build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          expected="$(openssl x509 -in docs/signing/jdr-tool-signing.cer -noout -fingerprint -sha256 \
+            | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          "$build_tools/apksigner" verify --print-certs version/*.apk | tee apk.txt
+          actual="$(grep -m1 'certificate SHA-256 digest' apk.txt | awk '{print $NF}')"
+          echo "Empreinte attendue : $expected"
+          echo "Empreinte trouvée  : $actual"
+          test -n "$actual"
+          test "$expected" = "$actual"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk-signe
+          path: version/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installeurs-windows
+          path: |
+            version/*_windows_x64-setup.exe
+            version/*_windows_x64.msi
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    name: APK signé sur émulateur (Android ${{ matrix.android }})
+    needs: fichiers
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - android: 14
+            api: 34
+          - android: 16
+            api: 36
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: apk-signe
+          path: apk
+
+      - name: Accélération matérielle (KVM)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Essai sur émulateur
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash scripts/ci/android-smoke.sh apk/*.apk essai
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: essai-android-${{ matrix.android }}-apk-signe
+          path: essai/
+
+  # Les installeurs Windows sont construits et signés sur le poste de
+  # publication : c'est ici qu'ils rencontrent pour la première fois une machine
+  # qui n'a jamais vu JDR Tool.
+  windows:
+    name: Installeur Windows ${{ matrix.genre }} sur une machine vierge
+    needs: fichiers
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - genre: .exe
+            id: exe
+            fichier: "*_windows_x64-setup.exe"
+          - genre: .msi
+            id: msi
+            fichier: "*_windows_x64.msi"
+    steps:
+      - uses: actions/checkout@v7
+
+      # Le parcours dans la fenêtre est piloté par un script Node.js.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: installeurs-windows
+          path: installeurs
+
+      - name: Installation, essai dans la fenêtre, désinstallation
+        shell: powershell
+        env:
+          FICHIER: ${{ matrix.fichier }}
+        run: .\scripts\ci\windows-install-smoke.ps1 -Installer "installeurs\$env:FICHIER" -OutDir essai
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: essai-windows-${{ matrix.id }}
+          path: essai/

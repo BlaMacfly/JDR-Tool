@@ -136,6 +136,33 @@ Les fichiers sont signés sur le poste de publication par
 l'intégration continue construit et essaie les livrables, mais ne détient
 aucune clé.
 
+Une version se publie en deux temps, une fois son tag poussé et le workflow
+« Livrables » terminé :
+
+```powershell
+.\scripts\publish-release.ps1 -Tag v1.2.3            # prépare, signe et vérifie ; rien ne quitte le poste
+.\scripts\publish-release.ps1 -Tag v1.2.3 -Publish   # publie exactement ce qui a été préparé
+```
+
+La publication dépose d'abord les fichiers dans un brouillon de version. Le
+workflow [Vérification d'une version](../../.github/workflows/verify-release.yml)
+les reprend alors tels que GitHub les servira — signature de la liste, somme de
+chaque fichier, signataire de l'APK, installation de l'APK signé sur des
+émulateurs Android, installation de chaque installeur Windows sur une machine
+vierge — et la version n'est rendue publique que s'il réussit. Ce workflow peut
+être relancé à tout moment sur une version déjà publiée.
+
+Avant de poser le tag, la même chaîne se répète à blanc sur le commit courant,
+une fois le workflow « Livrables » lancé à la demande et réussi pour ce commit :
+
+```powershell
+.\scripts\publish-release.ps1 -Rehearsal            # la même préparation, sans tag
+.\scripts\publish-release.ps1 -Rehearsal -Publish   # le même dépôt : brouillon, vérification, puis suppression
+```
+
+Une répétition ne crée aucun tag et ne publie rien : son brouillon, que
+personne d'autre ne voit, est supprimé à la fin, qu'elle ait réussi ou non.
+
 La clé privée se trouve dans le magasin de certificats de l'utilisateur Windows
 (`Cert:\CurrentUser\My`), créée par
 [`scripts/signing/New-SigningCertificate.ps1`](../../scripts/signing/New-SigningCertificate.ps1).

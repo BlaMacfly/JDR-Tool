@@ -158,10 +158,14 @@ function Assert-DetachedSignature {
     $content = [System.Security.Cryptography.Pkcs.ContentInfo]::new($bytes)
     $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new($content, $true)
     $cms.Decode([System.IO.File]::ReadAllBytes($SignaturePath))
-    # Vérifie le calcul de la signature (lève une exception sinon) ; la chaîne de
-    # confiance n'a pas de sens pour un certificat auto-signé : on compare le
-    # certificat du signataire à celui attendu.
-    $cms.CheckSignature($true)
+    # Vérifie le calcul de la signature ; la chaîne de confiance n'a pas de sens
+    # pour un certificat auto-signé : on compare ensuite le certificat du
+    # signataire à celui attendu.
+    try {
+        $cms.CheckSignature($true)
+    } catch {
+        throw "La signature $SignaturePath ne correspond pas au contenu de $ContentPath : $($_.Exception.GetBaseException().Message)"
+    }
     if ($cms.SignerInfos.Count -ne 1) {
         throw "Signature inattendue : $($cms.SignerInfos.Count) signataires dans $SignaturePath"
     }

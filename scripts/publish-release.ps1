@@ -12,30 +12,54 @@
         git push origin v1.2.3
         # … attendre la fin du workflow « Livrables »
         .\scripts\publish-release.ps1 -Tag v1.2.3            # prépare et vérifie
-        .\scripts\publish-release.ps1 -Tag v1.2.3 -SkipBuild -Publish
+        .\scripts\publish-release.ps1 -Tag v1.2.3 -Publish   # publie ce qui a été préparé
 
-    Étapes :
+    Sans -Publish, le script prépare les fichiers et rien ne quitte ce poste :
       1. vérifie que le dépôt est propre et placé sur le tag ;
       2. construit l'application Windows et ses installeurs, signés (Authenticode) ;
       3. récupère les livrables Linux et Android que l'intégration continue a
          construits et essayés pour ce même commit ;
       4. signe l'APK Android ;
       5. écrit SHA256SUMS.txt et sa signature détachée SHA256SUMS.txt.p7s ;
-      6. revérifie chaque signature ;
-      7. avec -Publish, crée la version sur GitHub et y dépose les fichiers.
+      6. revérifie le tout.
+
+    Avec -Publish, rien n'est reconstruit ni signé de nouveau : les fichiers
+    préparés sont revérifiés, déposés sur GitHub dans un brouillon de version et
+    comparés à ce que GitHub a reçu. Le workflow « Vérification d'une version »
+    reprend alors ce brouillon — signatures, sommes de contrôle, installation de
+    l'APK signé sur un émulateur — et la version n'est rendue publique que s'il
+    réussit.
+
+    Avant de poser le tag, -Rehearsal fait une répétition générale à partir du
+    commit courant, sans tag ; il faut que le workflow « Livrables » ait réussi
+    pour ce commit (lancé à la demande) :
+
+        .\scripts\publish-release.ps1 -Rehearsal            # la même préparation
+        .\scripts\publish-release.ps1 -Rehearsal -Publish   # le même dépôt, à blanc
+
+    La répétition du dépôt place les fichiers dans un brouillon que personne
+    d'autre ne voit, le fait vérifier par le même workflow, puis le supprime.
+    Une répétition ne crée aucun tag et ne publie jamais rien.
 
     Les notes de version sont lues dans docs/releases/<tag>.md.
     Les fichiers sont rassemblés dans target/publication/<tag>.
 
 .EXAMPLE
+    .\scripts\publish-release.ps1 -Rehearsal
+
+.EXAMPLE
     .\scripts\publish-release.ps1 -Tag v0.1.0
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Version')]
 param(
     # Tag de la version, par exemple v1.2.3.
-    [Parameter(Mandatory)]
+    [Parameter(Mandatory, ParameterSetName = 'Version')]
     [ValidatePattern('^v\d+\.\d+\.\d+$')]
     [string]$Tag,
+
+    # Répétition générale sur le commit courant, sans tag : rien n'est publiable.
+    [Parameter(Mandatory, ParameterSetName = 'Repetition')]
+    [switch]$Rehearsal,
 
     # Dépôt GitHub, sous la forme propriétaire/nom.
     [string]$Repository = 'BlaMacfly/JDR-Tool',
@@ -43,10 +67,11 @@ param(
     # Serveur d'horodatage des signatures Authenticode ; vide pour ne pas horodater.
     [string]$TimestampServer = 'http://timestamp.digicert.com',
 
-    # Réutilise l'application Windows déjà construite (et signée) pour ce tag.
+    # Préparation : réutilise l'application Windows déjà construite pour ce commit.
     [switch]$SkipBuild,
 
-    # Publie la version sur GitHub. Sans cette option, rien ne quitte ce poste.
+    # Publie sur GitHub les fichiers déjà préparés pour ce tag. Avec -Rehearsal,
+    # dépose ceux de la répétition dans un brouillon, vérifié puis supprimé.
     [switch]$Publish
 )
 
@@ -61,9 +86,36 @@ $ApksigVersion = '9.5.3'
 $ApksigSha256 = '7ae2e5980c77d853e3513074ee7c822bbdcdcde1668889d17faa7fe8bc8aa821'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$version = $Tag.Substring(1)
-$outDir = Join-Path $repoRoot "target\publication\$Tag"
-$workDir = Join-Path $repoRoot "target\publication\$Tag-travail"
+$cargoToml = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'Cargo.toml')
+$cargoVersion = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+if ($Rehearsal) {
+    $version = $cargoVersion
+    $label = "repetition-$version"
+} else {
+    $version = $Tag.Substring(1)
+    $label = $Tag
+}
+$outDir = Join-Path $repoRoot "target\publication\$label"
+$workDir = Join-Path $repoRoot "target\publication\$label-travail"
+# Le commit pour lequel les fichiers de $outDir ont été préparés.
+$commitPath = Join-Path $workDir 'commit.txt'
+
+# Les fichiers d'une version, toutes plateformes confondues. Une version n'est
+# ni préparée ni publiée s'il en manque un.
+$linuxFiles = @(
+    "JDR-Tool_${version}_linux_amd64.deb",
+    "JDR-Tool_${version}_linux_x86_64.rpm",
+    "JDR-Tool_${version}_linux_x86_64.AppImage",
+    "jdr-server_${version}_linux_x86_64.tar.gz"
+)
+$deliverables = @(
+    "JDR-Tool_${version}_windows_x64-setup.exe",
+    "JDR-Tool_${version}_windows_x64.msi",
+    "jdr-server_${version}_windows_x64.zip",
+    "JDR-Tool_${version}_android.apk"
+) + $linuxFiles
+$sumsName = 'SHA256SUMS.txt'
+$sumsSignatureName = 'SHA256SUMS.txt.p7s'
 
 function Write-Step {
     param([string]$Message)
@@ -94,6 +146,11 @@ function Get-ToolOutput {
         throw "« $Program $($Arguments -join ' ') » a échoué (code $LASTEXITCODE)."
     }
     (@($output) -join "`n").Trim()
+}
+
+function Get-Sha256 {
+    param([Parameter(Mandatory)][string]$Path)
+    (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
 function Get-SingleFile {
@@ -155,12 +212,163 @@ function Get-Apksig {
         }
         Move-Item -LiteralPath "$jar.partiel" -Destination $jar
     }
-    $hash = (Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant()
+    $hash = Get-Sha256 -Path $jar
     if ($hash -ne $ApksigSha256) {
         Remove-Item -LiteralPath $jar
         throw "apksig-$ApksigVersion.jar : somme de contrôle inattendue ($hash). Fichier supprimé."
     }
     $jar
+}
+
+# Vérifie le dossier des fichiers préparés : tous les fichiers de la version
+# sont là et rien d'autre, la liste des sommes de contrôle est signée par la
+# clé attendue et correspond aux fichiers, les installeurs Windows sont signés.
+# Renvoie la table « nom du fichier → somme SHA-256 ».
+function Assert-PreparedFiles {
+    param(
+        [Parameter(Mandatory)]
+        [System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificate,
+        [switch]$RequireTimestamp
+    )
+    $sumsPath = Join-Path $outDir $sumsName
+    $signaturePath = Join-Path $outDir $sumsSignatureName
+    foreach ($path in $sumsPath, $signaturePath) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Fichier manquant : $path"
+        }
+    }
+    Assert-DetachedSignature -ContentPath $sumsPath -SignaturePath $signaturePath -Certificate $Certificate
+
+    $listed = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($sumsPath)) {
+        if ($line -notmatch '^([0-9a-f]{64})  (\S+)$') {
+            throw "Ligne inattendue dans ${sumsName} : $line"
+        }
+        $listed[$Matches[2]] = $Matches[1]
+    }
+
+    $present = @(Get-ChildItem -LiteralPath $outDir -File |
+            Where-Object { $_.Name -ne $sumsName -and $_.Name -ne $sumsSignatureName } |
+            ForEach-Object { $_.Name })
+    $problems = @(
+        $deliverables | Where-Object { $present -notcontains $_ } | ForEach-Object { "manquant : $_" }
+        $present | Where-Object { $deliverables -notcontains $_ } | ForEach-Object { "en trop : $_" }
+    )
+    if ($problems.Count -gt 0) {
+        throw "Le dossier $outDir ne contient pas exactement les fichiers de la version ($($problems -join ' ; '))."
+    }
+    foreach ($name in $deliverables) {
+        if (-not $listed.ContainsKey($name)) {
+            throw "$name est absent de $sumsName."
+        }
+        if ((Get-Sha256 -Path (Join-Path $outDir $name)) -ne $listed[$name]) {
+            throw "$name ne correspond plus à sa somme de contrôle dans $sumsName."
+        }
+    }
+    if ($listed.Count -ne $deliverables.Count) {
+        throw "$sumsName cite $($listed.Count) fichiers ; $($deliverables.Count) étaient attendus."
+    }
+
+    foreach ($name in $deliverables | Where-Object { $_ -like '*.exe' -or $_ -like '*.msi' }) {
+        Assert-AuthenticodeSignature -Path (Join-Path $outDir $name) -Certificate $Certificate -RequireTimestamp:$RequireTimestamp
+    }
+    $listed
+}
+
+# Essaie le serveur autonome : il démarre, sert l'interface web et l'API,
+# enregistre une campagne et la retrouve après avoir été arrêté puis relancé.
+function Assert-ServerWorks {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $address = '127.0.0.1:17979'
+    $base = "http://$address"
+    $campaign = 'Campagne du serveur autonome'
+    $data = Join-Path $workDir 'essai-serveur'
+    $null = New-Item -ItemType Directory -Force -Path $data
+
+    function Start-Server {
+        $process = Start-Process -FilePath $Path -PassThru -WindowStyle Hidden `
+            -ArgumentList '--bind', $address, '--data-dir', "`"$data`""
+        foreach ($attempt in 1..40) {
+            try {
+                $null = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 2
+                return $process
+            } catch {
+                if ($process.HasExited) {
+                    throw "Le serveur s'est arrêté avant d'être prêt (code $($process.ExitCode))."
+                }
+                Start-Sleep -Milliseconds 500
+            }
+        }
+        $process.Kill()
+        throw 'Le serveur ne répond pas.'
+    }
+
+    function Stop-Server {
+        param($Process)
+        if (-not $Process.HasExited) {
+            $Process.Kill()
+            $Process.WaitForExit()
+        }
+    }
+
+    $process = Start-Server
+    try {
+        $health = Invoke-RestMethod -Uri "$base/api/health"
+        if ($health.version -ne $version) {
+            throw "Le serveur annonce la version « $($health.version) » au lieu de « $version »."
+        }
+        $page = (Invoke-WebRequest -Uri "$base/" -UseBasicParsing).Content
+        if ($page -notmatch '<title>JDR Tool</title>') {
+            throw "Le serveur ne sert pas la page d'accueil de l'interface."
+        }
+        # La page charge l'interface compilée en WebAssembly : le fichier doit être servi.
+        if ($page -notmatch '/[A-Za-z0-9_.-]+_bg\.wasm') {
+            throw "La page d'accueil ne référence aucun fichier WebAssembly."
+        }
+        $wasm = Invoke-WebRequest -Uri "$base$($Matches[0])" -UseBasicParsing
+        if ($wasm.RawContentLength -lt 100000) {
+            throw "Le fichier WebAssembly servi est anormalement petit ($($wasm.RawContentLength) octets)."
+        }
+        $body = [System.Text.Encoding]::UTF8.GetBytes((@{ name = $campaign } | ConvertTo-Json))
+        $null = Invoke-RestMethod -Uri "$base/api/campaigns" -Method Post -ContentType 'application/json' -Body $body
+    } finally {
+        Stop-Server $process
+    }
+
+    $process = Start-Server
+    try {
+        $campaigns = Invoke-RestMethod -Uri "$base/api/campaigns"
+        $names = @($campaigns | ForEach-Object { $_.name })
+        if ($names -notcontains $campaign) {
+            throw 'La campagne enregistrée a disparu après le redémarrage du serveur.'
+        }
+    } finally {
+        Stop-Server $process
+    }
+}
+
+# La version de ce tag sur GitHub, brouillon compris, ou rien si elle n'existe pas.
+function Get-GitHubRelease {
+    # Un brouillon n'apparaît que dans la liste des versions.
+    $json = Get-ToolOutput gh @('api', "repos/$Repository/releases?per_page=100")
+    $releases = ConvertFrom-Json -InputObject $json
+    @($releases) | Where-Object { $_ -and $_.tag_name -eq $label } | Select-Object -First 1
+}
+
+# Numéro de la dernière exécution d'un workflow, ou 0 s'il n'a jamais tourné.
+function Get-LatestRunId {
+    param([Parameter(Mandatory)][string]$Workflow)
+    $json = Get-ToolOutput gh @(
+        'run', 'list', '--repo', $Repository, '--workflow', $Workflow, '--limit', '1', '--json', 'databaseId'
+    )
+    $runs = ConvertFrom-Json -InputObject $json
+    $latest = @($runs) | Where-Object { $_ } | Select-Object -First 1
+    if ($latest) { [long]$latest.databaseId } else { [long]0 }
+}
+
+if ($Publish -and $SkipBuild) {
+    throw '-SkipBuild sert à la préparation ; -Publish publie les fichiers déjà préparés, sans rien reconstruire.'
 }
 
 Push-Location $repoRoot
@@ -174,13 +382,11 @@ try {
         }
     }
 
-    $notesPath = Join-Path $repoRoot "docs\releases\$Tag.md"
+    $notesPath = Join-Path $repoRoot "docs\releases\v$version.md"
     if (-not (Test-Path -LiteralPath $notesPath)) {
         throw "Notes de version introuvables : $notesPath"
     }
 
-    $cargoToml = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'Cargo.toml')
-    $cargoVersion = [regex]::Match($cargoToml, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
     if ($cargoVersion -ne $version) {
         throw "Cargo.toml annonce la version « $cargoVersion », le tag demande « $version »."
     }
@@ -189,12 +395,16 @@ try {
         throw 'Le dépôt contient des modifications non enregistrées.'
     }
     $head = Get-ToolOutput git @('rev-parse', 'HEAD')
-    $tagCommit = Get-ToolOutput git @('rev-parse', "$Tag^{commit}")
-    if ($head -ne $tagCommit) {
-        throw "Le dépôt n'est pas placé sur le tag $Tag (git checkout $Tag)."
-    }
-    if (-not (Get-ToolOutput git @('ls-remote', '--tags', 'origin', "refs/tags/$Tag"))) {
-        throw "Le tag $Tag n'a pas été poussé sur GitHub."
+    if ($Rehearsal) {
+        Write-Host 'Répétition générale : le commit courant est préparé comme une version, sans tag.'
+    } else {
+        $tagCommit = Get-ToolOutput git @('rev-parse', "$Tag^{commit}")
+        if ($head -ne $tagCommit) {
+            throw "Le dépôt n'est pas placé sur le tag $Tag (git checkout $Tag)."
+        }
+        if (-not (Get-ToolOutput git @('ls-remote', '--tags', 'origin', "refs/tags/$Tag"))) {
+            throw "Le tag $Tag n'a pas été poussé sur GitHub."
+        }
     }
 
     $certificate = Get-SigningCertificate
@@ -202,6 +412,115 @@ try {
     Write-Host "Version      : $version (commit $head)"
     Write-Host "Signataire   : $($certificate.Subject)"
     Write-Host "Empreinte    : $($certificate.Thumbprint)"
+
+    if ($Publish) {
+        # -------------------------------------------------------------- 7
+        Write-Step 'Fichiers préparés'
+        if (-not (Test-Path -LiteralPath (Join-Path $outDir $sumsName))) {
+            throw "Aucun fichier préparé dans $outDir : lancez d'abord ce script sans -Publish."
+        }
+        $sums = Assert-PreparedFiles -Certificate $certificate -RequireTimestamp:$timestamped
+        Write-Host "Vérifiés : $($sums.Count) fichiers et leur liste signée, dans $outDir"
+        $preparedCommit = ''
+        if (Test-Path -LiteralPath $commitPath) {
+            $preparedCommit = [System.IO.File]::ReadAllText($commitPath).Trim()
+        }
+        if ($preparedCommit -ne $head) {
+            throw "Ces fichiers ont été préparés pour le commit « $preparedCommit », pas pour $head : relancez la préparation."
+        }
+
+        Write-Step "Dépôt de $label sur GitHub, en brouillon"
+        $existing = Get-GitHubRelease
+        if ($existing) {
+            if (-not $existing.draft) {
+                throw "La version $label est déjà publiée : une version publiée n'est jamais remplacée."
+            }
+            Write-Host 'Un brouillon du même nom existait déjà : il est remplacé.'
+            Invoke-Tool gh @('release', 'delete', $label, '--repo', $Repository, '--yes')
+        }
+        $names = $deliverables + $sumsName + $sumsSignatureName
+        $assets = @($names | ForEach-Object { Join-Path $outDir $_ })
+        if ($Rehearsal) {
+            # Un brouillon dont le tag n'existe pas : GitHub ne crée ce tag qu'à
+            # la publication, qui n'a jamais lieu pour une répétition.
+            $create = @('--target', $head, '--title', "JDR Tool $version — répétition, à ne pas publier")
+        } else {
+            $create = @('--verify-tag', '--title', "JDR Tool $version")
+        }
+        Invoke-Tool gh (@(
+                'release', 'create', $label, '--repo', $Repository, '--draft', '--notes-file', $notesPath
+            ) + $create + $assets)
+
+        Write-Step 'Contrôle des fichiers reçus par GitHub'
+        $release = Get-GitHubRelease
+        if (-not $release) {
+            throw "Le brouillon $label est introuvable sur GitHub."
+        }
+        $received = @($release.assets)
+        if ($received.Count -ne $names.Count) {
+            throw "GitHub a reçu $($received.Count) fichiers ; $($names.Count) étaient attendus."
+        }
+        foreach ($name in $names) {
+            $asset = $received | Where-Object { $_.name -eq $name } | Select-Object -First 1
+            if (-not $asset) {
+                throw "GitHub n'a pas reçu $name."
+            }
+            $local = Get-Sha256 -Path (Join-Path $outDir $name)
+            $digest = $asset.PSObject.Properties['digest']
+            if (-not $digest -or -not $digest.Value) {
+                throw "GitHub n'indique pas la somme de contrôle de $name : contrôle impossible."
+            }
+            if ($digest.Value -ne "sha256:$local") {
+                throw "$name : GitHub a reçu un fichier différent ($($digest.Value))."
+            }
+            Write-Host "Identique : $name"
+        }
+
+        Write-Step 'Essai des fichiers déposés'
+        # Le workflow reprend le brouillon tel que GitHub le servira. Il est lancé
+        # sur la branche principale : un outil de contrôle, pas une partie de la
+        # version, que l'on peut donc corriger sans toucher au tag.
+        $workflow = 'verify-release.yml'
+        try {
+            $previousRun = Get-LatestRunId -Workflow $workflow
+            Invoke-Tool gh @('workflow', 'run', $workflow, '--repo', $Repository, '-f', "tag=$label")
+            $verification = [long]0
+            foreach ($attempt in 1..24) {
+                Start-Sleep -Seconds 5
+                $latestRun = Get-LatestRunId -Workflow $workflow
+                if ($latestRun -gt $previousRun) {
+                    $verification = $latestRun
+                    break
+                }
+            }
+            if ($verification -eq 0) {
+                throw "Le workflow « $workflow » a été lancé, mais son exécution est introuvable. Rien n'a été publié."
+            }
+            $verificationUrl = "https://github.com/$Repository/actions/runs/$verification"
+            Write-Host "Exécution $verification : $verificationUrl"
+            & gh run watch "$verification" --repo $Repository --interval 30 --exit-status
+            if ($LASTEXITCODE -ne 0) {
+                throw "La vérification des fichiers déposés a échoué ($verificationUrl). Rien n'a été publié."
+            }
+        } finally {
+            if ($Rehearsal) {
+                # Réussie ou non, une répétition ne laisse rien derrière elle.
+                Invoke-Tool gh @('release', 'delete', $label, '--repo', $Repository, '--yes')
+                Write-Host "Brouillon $label supprimé."
+            }
+        }
+        if ($Rehearsal) {
+            Write-Host ''
+            Write-Host 'Répétition du dépôt réussie : fichiers déposés, comparés, vérifiés, puis retirés.'
+            Write-Host 'Rien n''a été publié et aucun tag n''a été créé.'
+            return
+        }
+
+        Write-Step "Publication de $Tag"
+        Invoke-Tool gh @('release', 'edit', $Tag, '--repo', $Repository, '--draft=false')
+        Write-Host "Version publiée : https://github.com/$Repository/releases/tag/$Tag"
+        return
+    }
 
     if (Test-Path -LiteralPath $outDir) { Remove-Item -LiteralPath $outDir -Recurse -Force }
     if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
@@ -299,7 +618,16 @@ try {
     Copy-Item -LiteralPath (Join-Path $repoRoot 'target\release\jdr-server.exe') -Destination $server
     Set-ReleaseSignature -Path $server -Certificate $certificate -TimestampServer $TimestampServer
     Write-Host "Signé : $server"
-    Compress-Archive -LiteralPath $server -DestinationPath (Join-Path $outDir "jdr-server_${version}_windows_x64.zip")
+    $serverZip = Join-Path $outDir "jdr-server_${version}_windows_x64.zip"
+    Compress-Archive -LiteralPath $server -DestinationPath $serverZip
+
+    # L'essai porte sur l'archive telle qu'elle sera téléchargée.
+    $serverContent = Join-Path $workDir 'contenu-zip'
+    Expand-Archive -LiteralPath $serverZip -DestinationPath $serverContent
+    $delivered = Get-SingleFile -Directory $serverContent -Filter 'jdr-server.exe'
+    Assert-AuthenticodeSignature -Path $delivered -Certificate $certificate -RequireTimestamp:$timestamped
+    Assert-ServerWorks -Path $delivered
+    Write-Host 'Essayé : le serveur de l''archive démarre, sert l''interface et l''API, et conserve ses données'
 
     # ------------------------------------------------------------------ 3
     Write-Step 'Livrables Linux et Android construits par l''intégration continue'
@@ -308,8 +636,8 @@ try {
         '--json', 'databaseId,status,conclusion,createdAt'
     )
     $runs = ConvertFrom-Json -InputObject $runsJson
-    $run = $runs |
-        Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
+    $run = @($runs) |
+        Where-Object { $_ -and $_.status -eq 'completed' -and $_.conclusion -eq 'success' } |
         Sort-Object createdAt -Descending |
         Select-Object -First 1
     if (-not $run) {
@@ -320,12 +648,6 @@ try {
     Invoke-Tool gh @(
         'run', 'download', "$($run.databaseId)", '--repo', $Repository,
         '--name', 'linux', '--name', 'android', '--dir', $ciDir
-    )
-    $linuxFiles = @(
-        "JDR-Tool_${version}_linux_amd64.deb",
-        "JDR-Tool_${version}_linux_x86_64.rpm",
-        "JDR-Tool_${version}_linux_x86_64.AppImage",
-        "jdr-server_${version}_linux_x86_64.tar.gz"
     )
     foreach ($name in $linuxFiles) {
         Copy-Item -LiteralPath (Find-CiFile -Directory $ciDir -Name $name) -Destination (Join-Path $outDir $name)
@@ -342,41 +664,39 @@ try {
 
     # ------------------------------------------------------------------ 5
     Write-Step 'Sommes de contrôle signées'
-    $files = Get-ChildItem -LiteralPath $outDir -File | Sort-Object Name
-    $lines = foreach ($file in $files) {
-        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-        "$hash  $($file.Name)"
+    $lines = foreach ($name in $deliverables | Sort-Object) {
+        $path = Join-Path $outDir $name
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Fichier manquant : $path"
+        }
+        "$(Get-Sha256 -Path $path)  $name"
     }
-    $sumsPath = Join-Path $outDir 'SHA256SUMS.txt'
-    $signaturePath = "$sumsPath.p7s"
+    $sumsPath = Join-Path $outDir $sumsName
     [System.IO.File]::WriteAllText($sumsPath, (($lines -join "`n") + "`n"), [System.Text.UTF8Encoding]::new($false))
-    New-DetachedSignature -ContentPath $sumsPath -SignaturePath $signaturePath -Certificate $certificate
+    New-DetachedSignature -ContentPath $sumsPath -SignaturePath (Join-Path $outDir $sumsSignatureName) -Certificate $certificate
 
     # ------------------------------------------------------------------ 6
     Write-Step 'Vérification finale'
-    Assert-DetachedSignature -ContentPath $sumsPath -SignaturePath $signaturePath -Certificate $certificate
-    foreach ($name in "JDR-Tool_${version}_windows_x64-setup.exe", "JDR-Tool_${version}_windows_x64.msi") {
-        Assert-AuthenticodeSignature -Path (Join-Path $outDir $name) -Certificate $certificate -RequireTimestamp:$timestamped
-    }
+    $null = Assert-PreparedFiles -Certificate $certificate -RequireTimestamp:$timestamped
+    [System.IO.File]::WriteAllText($commitPath, "$head`n", [System.Text.UTF8Encoding]::new($false))
     Get-ChildItem -LiteralPath $outDir -File |
         Sort-Object Name |
         Format-Table -AutoSize Name, @{ Label = 'Taille (octets)'; Expression = { $_.Length }; Alignment = 'Right' } |
         Out-String |
         Write-Host
     Write-Host "Fichiers prêts : $outDir"
-
-    # ------------------------------------------------------------------ 7
-    if ($Publish) {
-        Write-Step "Publication de $Tag sur GitHub"
-        $assets = @(Get-ChildItem -LiteralPath $outDir -File | Sort-Object Name | ForEach-Object { $_.FullName })
-        Invoke-Tool gh (@(
-                'release', 'create', $Tag, '--repo', $Repository, '--verify-tag',
-                '--title', "JDR Tool $version", '--notes-file', $notesPath
-            ) + $assets)
-    } else {
+    Write-Host ''
+    if ($Rehearsal) {
+        Write-Host 'Répétition de la préparation réussie. Pour répéter aussi le dépôt sur GitHub'
+        Write-Host '(brouillon que personne d''autre ne voit, vérifié puis supprimé) :'
+        Write-Host '  .\scripts\publish-release.ps1 -Rehearsal -Publish'
         Write-Host ''
-        Write-Host 'Rien n''a été publié. Pour publier ces fichiers :'
-        Write-Host "  .\scripts\publish-release.ps1 -Tag $Tag -SkipBuild -Publish"
+        Write-Host 'Ces fichiers ne sont pas ceux d''une version. Pour la vraie : posez le tag,'
+        Write-Host 'attendez la fin du workflow « Livrables », puis préparez la version :'
+        Write-Host "  .\scripts\publish-release.ps1 -Tag v$version"
+    } else {
+        Write-Host 'Rien n''a été publié. Pour publier ces fichiers tels quels :'
+        Write-Host "  .\scripts\publish-release.ps1 -Tag $Tag -Publish"
     }
 } finally {
     Pop-Location
