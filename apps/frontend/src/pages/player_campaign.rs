@@ -23,6 +23,7 @@ use crate::js;
 use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
+use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
 use crate::pages::stats::StatList;
 
@@ -258,6 +259,9 @@ fn PlayerCampaign() -> impl IntoView {
                             }}
                         </Show>
                     </div>
+                })}
+                {move || id.get().map(|campaign| view! {
+                    <JournalPanel campaign=campaign side=JournalSide::Player active=Signal::derive(|| true) />
                 })}
                 {move || id.get().map(|campaign| view! {
                     <DiceTable

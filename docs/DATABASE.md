@@ -500,6 +500,51 @@ Liens d'un objet, supprimés avec lui :
 - **Export** : pas encore transporté (prévu à la fin de la phase 3, avec les
   statistiques et les compétences).
 
+### Journal : `journal_entries`
+
+Journal de chaque personnage, et celui de toute la table :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 : l'ordre des identifiants est l'ordre d'écriture |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée avec `id` | campagne |
+| `character_id` | TEXT | → `characters`, cascade, indexée avec `id`, facultatif | journal où figure l'entrée ; `NULL` : celui de toute la table |
+| `author_id` | TEXT | → `users`, mise à `NULL`, indexée | auteur, s'il existe encore |
+| `author_name` | TEXT | | nom de l'auteur **au moment où il l'a écrite** |
+| `by_game_master` | INTEGER | 0 ou 1 | publication du MJ |
+| `category` | TEXT | `discovery` \| `encounter` \| `objective` \| `quest` \| `information` \| `relation` \| `note` | découverte, rencontre, objectif, quête, information, relation, note |
+| `title` | TEXT | non vide | titre (120 caractères max.) |
+| `body` | TEXT | défaut `''` | texte (10 000 caractères max.) |
+| `visibility` | TEXT | `private` \| `public`, défaut `private` | qui la lit (voir ci-dessous) |
+| `status` | TEXT | `open` \| `succeeded` \| `failed`, défaut `open` | état d'un objectif ou d'une quête : en cours, réussite, échec ; `open` pour les autres |
+| `created_at`, `updated_at` | TEXT | | écriture, dernière modification |
+
+Une entrée sans personnage est forcément une publication publique du MJ
+(contrainte `CHECK`).
+
+- **Lecture** : une entrée **publique** est lue par le MJ et par tous les
+  joueurs acceptés ; une entrée **privée** n'est lue que par son auteur et,
+  pour une publication du MJ, par le joueur à qui le personnage est confié.
+  Le MJ ne lit donc pas les notes privées des joueurs. Le filtre est dans la
+  requête (`JournalReader`) ; les règles du cœur (`readable_by_game_master`,
+  `readable_by_player`) disent la même chose, et un test vérifie qu'elles
+  s'accordent.
+- **Notes et personnages** : une note appartient à celui qui l'écrit. Quand
+  un personnage change de joueur, le nouveau lit les publications que le MJ
+  lui a adressées et les notes publiques, pas les notes privées de l'ancien ;
+  l'ancien ne lit plus que ce qui est public.
+- **Écriture** : le MJ publie dans le journal d'un personnage ou dans celui de
+  la table, modifie et retire ses publications, et retire les notes publiques
+  des joueurs (sans pouvoir les modifier). Un joueur écrit dans le journal des
+  personnages qui lui sont confiés, et modifie ou supprime ses propres notes.
+- **Limites** : 500 entrées par journal de personnage, 500 publications dans
+  celui de la table (`jdr-core`, `journal.rs`).
+- **Transfert** : le journal suit le personnage dans la campagne d'arrivée
+  (les deux sont au même MJ).
+- **Historique** : les publications du MJ et ses retraits y sont notés ; les
+  notes des joueurs, jamais.
+- **Export** : pas encore transporté (prévu à la fin de la phase 3).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -524,7 +569,8 @@ pour la règle des sauvegardes automatiques.
   refus et exclusions de joueurs ; attribution, choix et transfert de
   personnages ; images ; code d'accès ; règles de lancer ; échelles de rangs
   et statistiques, rangs des personnages ; compétences et capacités ; objets,
-  emplacements, dons et inventaires ; export et import ;
+  emplacements, dons et inventaires ; publications du journal et leurs
+  retraits ; export et import ;
   sauvegardes et restaurations. Les codes d'action et leurs libellés sont dans
   `jdr-core::history`.
 - **Ce qui ne l'est pas** : le contenu des textes (une description modifiée est
@@ -542,12 +588,6 @@ pour la règle des sauvegardes automatiques.
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
 créée par la phase indiquée, et ce document mis à jour à ce moment-là.
-
-### Phase 3 — personnages
-
-| Table | Contenu |
-|---|---|
-| `journal_entries` | notes du joueur et publications du MJ, visibilité privée/publique |
 
 ### Phase 4 — univers et cartes
 

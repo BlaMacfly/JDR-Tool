@@ -11,7 +11,8 @@ use jdr_core::{
     AbilityDefinition, AbilityId, AbilityLine, AssetId, Campaign, CampaignId, CampaignStatus,
     ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, EquipmentSlot,
     EquipmentSlotId, FieldError, GameSession, GameSessionStatus, InventoryLine, ItemDefinition,
-    ItemId, JoinPolicy, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId, Role,
+    ItemId, JoinPolicy, JournalCategory, JournalEntry, JournalEntryId, JournalStatus,
+    JournalVisibility, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId, Role,
     RollVisibility, SheetFields, StatDefinition, StatId, StatLine, StatSheet, User, UserId,
 };
 use jdr_dice::Roll;
@@ -121,6 +122,34 @@ pub mod routes {
 
     pub fn player_campaign_leave(id: impl std::fmt::Display) -> String {
         format!("{PLAYER_CAMPAIGNS}/{id}/leave")
+    }
+
+    /// Journal de la campagne, côté MJ : lecture et publication (`GET`,
+    /// `POST`).
+    pub fn campaign_journal(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/journal")
+    }
+
+    /// Une publication du MJ : modification et retrait (`PUT`, `DELETE`).
+    pub fn campaign_journal_entry(
+        id: impl std::fmt::Display,
+        entry: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/journal/{entry}")
+    }
+
+    /// Journal de la campagne, côté joueur : lecture et écriture (`GET`,
+    /// `POST`).
+    pub fn player_journal(id: impl std::fmt::Display) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/journal")
+    }
+
+    /// Une note du joueur : modification et suppression (`PUT`, `DELETE`).
+    pub fn player_journal_entry(
+        id: impl std::fmt::Display,
+        entry: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/journal/{entry}")
     }
 
     /// Une image importée, servie à qui a le droit de la voir.
@@ -734,6 +763,66 @@ pub const HISTORY_PAGE_SIZE: u32 = 50;
 
 /// Lancers de dés par page.
 pub const DICE_ROLLS_PAGE_SIZE: u32 = 30;
+
+/// Une entrée de journal, telle que la voit qui la lit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalEntryView {
+    pub id: JournalEntryId,
+    /// Journal où elle figure ; `None` : celui de toute la table.
+    pub character: Option<CharacterId>,
+    pub character_name: Option<String>,
+    pub author_name: String,
+    pub by_game_master: bool,
+    pub category: JournalCategory,
+    pub title: String,
+    pub body: String,
+    pub visibility: JournalVisibility,
+    pub status: JournalStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    /// Qui la lit peut la modifier.
+    pub editable: bool,
+    /// Qui la lit peut la retirer.
+    pub removable: bool,
+}
+
+impl JournalEntryView {
+    pub fn of(entry: JournalEntry, editable: bool, removable: bool) -> Self {
+        Self {
+            id: entry.id,
+            character: entry.character,
+            character_name: entry.character_name,
+            author_name: entry.author_name,
+            by_game_master: entry.by_game_master,
+            category: entry.category,
+            title: entry.title,
+            body: entry.body,
+            visibility: entry.visibility,
+            status: entry.status,
+            created_at: entry.created_at,
+            updated_at: entry.updated_at,
+            editable,
+            removable,
+        }
+    }
+}
+
+/// Personnage dans le journal duquel on peut écrire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalRecipient {
+    pub id: CharacterId,
+    pub name: String,
+}
+
+/// Le journal d'une campagne, tel que le lit le MJ ou un joueur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalView {
+    /// Du plus récent au plus ancien.
+    pub entries: Vec<JournalEntryView>,
+    /// Journaux où le lecteur écrit : ceux de tous les personnages pour le
+    /// MJ (et celui de la table), ceux de ses personnages pour un joueur.
+    pub recipients: Vec<JournalRecipient>,
+}
 
 /// Un lancer de dés, tel que le voit qui consulte la table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

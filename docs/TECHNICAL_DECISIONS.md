@@ -25,8 +25,9 @@ Sommaire :
 17. [Fiche du personnage en JSON, champs ouverts un à un](#17-fiche-du-personnage-en-json-champs-ouverts-un-à-un)
 18. [Compétences : un catalogue, des maîtrises en tables](#18-compétences--un-catalogue-des-maîtrises-en-tables)
 19. [Objets : un catalogue, des inventaires ordonnés, des effets calculés](#19-objets--un-catalogue-des-inventaires-ordonnés-des-effets-calculés)
-20. [Décisions ouvertes](#20-décisions-ouvertes)
-21. [Risques techniques identifiés](#21-risques-techniques-identifiés)
+20. [Journal : qui lit quoi, décidé par la requête](#20-journal--qui-lit-quoi-décidé-par-la-requête)
+21. [Décisions ouvertes](#21-décisions-ouvertes)
+22. [Risques techniques identifiés](#22-risques-techniques-identifiés)
 
 ---
 
@@ -684,7 +685,52 @@ recopie les objets que la campagne d'arrivée ne connaît pas, illustration
 comprise. L'export devra transporter catalogue, emplacements et inventaires
 (fin de la phase 3).
 
-## 20. Décisions ouvertes
+## 20. Journal : qui lit quoi, décidé par la requête
+
+**Décision.** Toutes les entrées de journal d'une campagne sont dans une seule
+table (`journal_entries`) : celles du journal d'un personnage, et celles du
+journal de toute la table (`character_id` nul). Une entrée est privée ou
+publique. Ce qu'un lecteur a le droit de lire est filtré **dans la requête
+SQL** (`JournalReader::GameMaster` ou `JournalReader::Player`), jamais après
+coup par l'interface. Les droits de modification (le MJ ses publications, un
+joueur ses notes) sont des règles pures de `jdr-core`. Le MJ ne lit pas les
+notes privées des joueurs.
+
+**Pourquoi.**
+
+- *Une table, pas deux* : notes de joueurs et publications du MJ se lisent
+  ensemble, dans l'ordre où elles ont été écrites, avec les mêmes catégories
+  et les mêmes filtres. Une colonne `by_game_master` suffit à les distinguer.
+- *Le filtre dans la requête* : une entrée qu'un lecteur ne doit pas lire ne
+  sort jamais de la base pour lui ; il n'y a pas de liste complète à oublier
+  de filtrer. Le journal est relu toutes les cinq secondes par chaque joueur :
+  une requête indexée par campagne coûte peu.
+- *La même règle écrite deux fois, et comparée* : `readable_by_game_master` et
+  `readable_by_player` expriment la règle en Rust ; le serveur s'en sert pour
+  répondre « introuvable » plutôt que « interdit » sur une entrée que le
+  lecteur ne voit pas, et un test de `jdr-db` vérifie que la requête renvoie
+  exactement ce que ces fonctions acceptent.
+- *Le MJ ne lit pas les notes privées* : « privée » doit vouloir dire privée.
+  Un joueur qui veut partager une piste avec le MJ la rend publique.
+- *La note appartient à son auteur* : un personnage peut changer de joueur ;
+  le nouveau ne doit pas lire ce que l'ancien écrivait pour lui seul.
+
+**Écarté.**
+
+- *Le journal dans la fiche JSON du personnage* : impossible d'y mêler les
+  publications du MJ, de filtrer par lecteur, ou d'y écrire à plusieurs sans
+  écraser les saisies des autres.
+- *Une visibilité « le MJ seulement »* : le cahier des charges demande des
+  notes privées et publiques ; une troisième valeur pourra s'ajouter si le
+  besoin se confirme, sans migration de données.
+- *Noter les notes des joueurs dans l'historique* : leur titre peut être
+  privé ; l'historique est lu par le MJ.
+
+**Ce que ça coûte.** Une table. Les publications ne sont pas encore poussées
+en temps réel : chaque journal se relit toutes les cinq secondes, comme la
+table de dés, en attendant la phase 7.
+
+## 21. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -737,7 +783,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 21. Risques techniques identifiés
+## 22. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

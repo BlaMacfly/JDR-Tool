@@ -161,7 +161,12 @@ l'application complète).
   capacités actives, talents, techniques, pouvoirs, aptitudes raciales et de
   classe), maîtrise lue dans une échelle de rangs, valeur interne facultative ;
   les joueurs choisissent celles que le MJ leur ouvre
-- ⬜ Journal personnel, notes privées et publiques, publications du MJ
+- ✅ Journal personnel : découvertes, rencontres, objectifs et quêtes (en
+  cours, réussite, échec), informations, relations, notes ; notes privées
+  (lues par leur seul auteur, pas par le MJ) ou publiques (lues par toute la
+  table) ; publications du MJ dans le journal d'un personnage ou de toute la
+  table ; filtres par catégorie et par journal, recherche ; le journal suit
+  le personnage transféré
 - ✅ Lanceur de dés : D2 à D100, combinaisons, modificateurs, conservation du
   meilleur ou du pire, dés explosifs, réussites, avantage et désavantage,
   lancers prédéfinis du MJ, lancers privés ou publics (privés des joueurs au

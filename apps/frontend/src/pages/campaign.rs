@@ -18,6 +18,7 @@ use crate::pages::characters::CharactersPanel;
 use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::items::ItemsPanel;
+use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::sessions::SessionsPanel;
 use crate::pages::stats::StatsPanel;
@@ -31,19 +32,21 @@ enum Tab {
     Stats,
     Abilities,
     Items,
+    Journal,
     Sessions,
     Dice,
     History,
 }
 
 impl Tab {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
         Self::Stats,
         Self::Abilities,
         Self::Items,
+        Self::Journal,
         Self::Sessions,
         Self::Dice,
         Self::History,
@@ -57,6 +60,7 @@ impl Tab {
             Self::Stats => "statistiques",
             Self::Abilities => "competences",
             Self::Items => "objets",
+            Self::Journal => "journal",
             Self::Sessions => "seances",
             Self::Dice => "des",
             Self::History => "historique",
@@ -71,6 +75,7 @@ impl Tab {
             Self::Stats => "Statistiques",
             Self::Abilities => "Compétences",
             Self::Items => "Objets",
+            Self::Journal => "Journal",
             Self::Sessions => "Séances",
             Self::Dice => "Dés",
             Self::History => "Historique",
@@ -370,6 +375,14 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             <ItemsPanel
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Items)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Journal>
+            <JournalPanel
+                campaign=initial.id
+                side=JournalSide::GameMaster
+                active=Signal::derive(move || tab.get() == Tab::Journal)
             />
         </div>
 

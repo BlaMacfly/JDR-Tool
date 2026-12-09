@@ -18,6 +18,7 @@ mod history;
 mod images;
 mod items;
 mod join;
+mod journal;
 mod members;
 mod network;
 mod player;
@@ -56,6 +57,7 @@ pub fn router() -> Router<AppState> {
         .route("/health", get(health))
         .merge(abilities::routes())
         .merge(items::routes())
+        .merge(journal::routes())
         .merge(auth::routes())
         .merge(backups::routes())
         .merge(campaigns::routes())

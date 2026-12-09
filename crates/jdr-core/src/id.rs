@@ -127,6 +127,11 @@ typed_id!(
     InventoryEntryId
 );
 
+typed_id!(
+    /// Identifiant d'une entrée de journal.
+    JournalEntryId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
