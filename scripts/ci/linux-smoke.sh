@@ -11,6 +11,19 @@ binary="$1"
 out="$2"
 api="http://127.0.0.1:17878/api"
 
+# Une fenêtre restée vide — moteur de rendu en panne — donne une capture
+# presque unie, de quelques dizaines de couleurs ; l'interface en affiche des
+# milliers.
+check_capture() {
+    local file="$1" colors
+    colors="$(identify -format '%k' "$file")"
+    echo "$file : $colors couleurs distinctes"
+    if [ "$colors" -lt 1000 ]; then
+        echo "La capture $file est presque unie : la fenêtre n'affiche pas l'interface." >&2
+        exit 1
+    fi
+}
+
 mkdir -p "$out"
 export JDR_DATA_DIR
 JDR_DATA_DIR="$(mktemp -d)"
@@ -54,6 +67,7 @@ curl -fsS "$api/campaigns" | grep -q 'Campagne créée sous Linux'
 echo "== Capture de l'écran d'accueil"
 sleep 12
 import -window root "$out/linux-accueil.png"
+check_capture "$out/linux-accueil.png"
 
 echo "== Navigation au clavier vers l'espace MJ"
 xdotool mousemove 640 410
@@ -62,6 +76,7 @@ xdotool key Tab
 xdotool key Return
 sleep 4
 import -window root "$out/linux-campagnes.png"
+check_capture "$out/linux-campagnes.png"
 
 if ! kill -0 "$app" 2>/dev/null; then
     echo "L'application s'est arrêtée pendant l'essai." >&2

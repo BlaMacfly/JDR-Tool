@@ -63,6 +63,9 @@ jobs:
       - name: Serveur
         run: cargo build --release -p jdr-server
 
+      - name: Essai du serveur autonome
+        run: bash scripts/ci/server-smoke.sh target/release/jdr-server
+
       - name: Application (deb, rpm, AppImage)
         working-directory: apps/native
         run: |
@@ -97,7 +100,8 @@ jobs:
           path: essai/
 
   # Les paquets sont installés pour de bon, chacun dans une distribution de sa
-  # famille, puis l'application installée est essayée comme ci-dessus.
+  # famille, puis l'application installée est essayée comme ci-dessus, ainsi
+  # que le serveur autonome tel qu'il est livré.
   linux-paquets:
     name: Linux (${{ matrix.nom }})
     needs: linux
@@ -107,18 +111,28 @@ jobs:
       matrix:
         include:
           - nom: .deb sur Debian 12
-            id: debian
+            id: debian-12
             image: debian:12
             genre: deb
             fichier: linux_amd64.deb
+          - nom: .deb sur Debian 13
+            id: debian-13
+            image: debian:13
+            genre: deb
+            fichier: linux_amd64.deb
           - nom: .deb sur Ubuntu 24.04
-            id: ubuntu
+            id: ubuntu-24.04
             image: ubuntu:24.04
             genre: deb
             fichier: linux_amd64.deb
-          - nom: .rpm sur Fedora
-            id: fedora
-            image: fedora:latest
+          - nom: .deb sur Ubuntu 26.04
+            id: ubuntu-26.04
+            image: ubuntu:26.04
+            genre: deb
+            fichier: linux_amd64.deb
+          - nom: .rpm sur Fedora 45
+            id: fedora-45
+            image: fedora:45
             genre: rpm
             fichier: linux_x86_64.rpm
           - nom: AppImage sur Arch Linux
@@ -138,9 +152,15 @@ jobs:
         run: echo "VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
 
       - name: Installation et essai dans ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          GENRE: ${{ matrix.genre }}
+          PAQUET: livrables/JDR-Tool_${{ env.VERSION }}_${{ matrix.fichier }}
+          SERVEUR: livrables/jdr-server_${{ env.VERSION }}_linux_x86_64.tar.gz
         run: |
           mkdir -p essai
-          docker run --rm --shm-size=1g -v "$PWD:/depot" -w /depot "${{ matrix.image }}"             bash scripts/ci/linux-package-smoke.sh "${{ matrix.genre }}"             "livrables/JDR-Tool_${VERSION}_${{ matrix.fichier }}" essai
+          docker run --rm --shm-size=1g -v "$PWD:/depot" -w /depot "$IMAGE" \
+            bash scripts/ci/linux-package-smoke.sh "$GENRE" "$PAQUET" essai "$SERVEUR"
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -234,10 +254,20 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # Android 14, puis Android 16, où l'affichage bord à bord est imposé aux
+  # applications : c'est là que la gestion des barres du système compte le plus.
   android-essai:
-    name: Android (essai sur émulateur)
+    name: Android ${{ matrix.android }} (essai sur émulateur)
     needs: android
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - android: 14
+            api: 34
+          - android: 16
+            api: 36
     steps:
       - uses: actions/checkout@v7
 
@@ -256,7 +286,7 @@ jobs:
       - name: Essai sur émulateur
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
@@ -267,5 +297,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: essai-android
+          name: essai-android-${{ matrix.android }}
           path: essai/
