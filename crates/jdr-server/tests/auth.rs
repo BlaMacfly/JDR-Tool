@@ -32,7 +32,7 @@ fn gm_only_requests(campaign: &str) -> Vec<(Method, String, Option<serde_json::V
     ]
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn gm_routes_refuse_anonymous_visitors_and_players() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -61,7 +61,7 @@ async fn gm_routes_refuse_anonymous_visitors_and_players() {
     assert_eq!(reply.json::<jdr_core::Campaign>(), campaign);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_player_token_is_worthless_as_a_gm_token() {
     let server = TestServer::new().await;
     server.gm().await.create_campaign("Réservée").await;
@@ -80,7 +80,7 @@ async fn a_player_token_is_worthless_as_a_gm_token() {
     assert!(me.player.is_some());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn forged_or_unknown_tokens_are_refused() {
     let server = TestServer::new().await;
     let browser = server.local_browser();
@@ -96,7 +96,7 @@ async fn forged_or_unknown_tokens_are_refused() {
         .expect(StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn local_gm_login_works_only_from_the_server_machine() {
     let server = TestServer::new().await;
 
@@ -134,7 +134,7 @@ async fn local_gm_login_works_only_from_the_server_machine() {
         .expect(StatusCode::FORBIDDEN);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn local_gm_login_can_be_disabled() {
     let server = TestServer::with_local_login(false).await;
     let local = server.local_browser();
@@ -145,7 +145,7 @@ async fn local_gm_login_can_be_disabled() {
         .expect(StatusCode::FORBIDDEN);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn gm_password_lifecycle() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -230,7 +230,7 @@ async fn gm_password_lifecycle() {
         .expect(StatusCode::CONFLICT);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn password_guessing_is_slowed_down() {
     let server = TestServer::new().await;
     server
@@ -271,7 +271,7 @@ async fn password_guessing_is_slowed_down() {
         .expect(StatusCode::OK);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn player_identities() {
     let server = TestServer::new().await;
     let browser = server.lan_browser();
@@ -325,7 +325,7 @@ async fn player_identities() {
     assert!(browser.me().await.player.is_none());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn identity_creation_is_rate_limited() {
     let server = TestServer::new().await;
     for index in 0..30 {
@@ -341,7 +341,7 @@ async fn identity_creation_is_rate_limited() {
         .expect(StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn one_browser_can_be_gm_and_player_independently() {
     let server = TestServer::new().await;
     let browser = server.local_browser();
@@ -365,7 +365,7 @@ async fn one_browser_can_be_gm_and_player_independently() {
         .expect(StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn exposed_server_refuses_writes_from_foreign_pages() {
     let server = TestServer::new().await;
     let lan = server.lan_browser();

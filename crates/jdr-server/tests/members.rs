@@ -73,7 +73,7 @@ async fn view(player: &Browser, campaign: &Campaign) -> PlayerCampaignView {
         .json()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_player_joins_after_the_game_master_approves() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -146,7 +146,7 @@ async fn a_player_joins_after_the_game_master_approves() {
     assert!(members[0].last_seen_at.is_some());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_player_view_never_exposes_game_master_data() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -171,7 +171,7 @@ async fn the_player_view_never_exposes_game_master_data() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_campaign_in_preparation_does_not_accept_players() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -189,7 +189,7 @@ async fn a_campaign_in_preparation_does_not_accept_players() {
     assert!(mine.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn joining_requires_a_player_identity() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -212,7 +212,7 @@ async fn joining_requires_a_player_identity() {
     .expect(StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_join_policy_is_applied() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -236,7 +236,7 @@ async fn the_join_policy_is_applied() {
     assert_eq!(view(&alice, &campaign).await.membership, Approved);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_party_is_hidden_when_the_game_master_wants() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -254,7 +254,7 @@ async fn the_party_is_hidden_when_the_game_master_wants() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn refused_players_may_ask_again_but_banned_ones_may_not() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -304,7 +304,7 @@ async fn refused_players_may_ask_again_but_banned_ones_may_not() {
     assert_eq!(join(&alice, &campaign).await.membership, Pending);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn impossible_decisions_are_refused() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -341,7 +341,7 @@ async fn impossible_decisions_are_refused() {
     .expect(StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removed_player_loses_access_and_may_ask_again() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -367,7 +367,7 @@ async fn a_removed_player_loses_access_and_may_ask_again() {
     assert_eq!(join(&alice, &campaign).await.membership, Pending);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_player_can_leave() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -389,7 +389,7 @@ async fn a_player_can_leave() {
     assert!(members.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn players_cannot_manage_players_or_see_other_campaigns() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -428,7 +428,7 @@ async fn players_cannot_manage_players_or_see_other_campaigns() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_access_code_replaces_the_old_one() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -459,7 +459,7 @@ async fn a_new_access_code_replaces_the_old_one() {
     assert_eq!(view(&alice, &campaign).await.membership, Pending);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_player_moves_to_another_device_with_a_code() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -495,7 +495,7 @@ async fn a_player_moves_to_another_device_with_a_code() {
     assert_eq!(view(&phone, &campaign).await.membership, Pending);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn the_game_master_can_give_a_player_a_reconnection_code() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -523,7 +523,7 @@ async fn the_game_master_can_give_a_player_a_reconnection_code() {
     gm.post(&uri, json!({})).await.expect(StatusCode::FORBIDDEN);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn guessing_codes_is_limited() {
     let server = TestServer::new().await;
     let gm = server.gm().await;

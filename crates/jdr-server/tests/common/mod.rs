@@ -1,12 +1,14 @@
 //! Outils communs aux tests de l'API : un serveur de test (vrai routeur, vraie
-//! base SQLite en mémoire) et des « navigateurs » qui gardent leurs cookies et
-//! se présentent depuis une adresse donnée.
+//! base SQLite dans un dossier temporaire) et des « navigateurs » qui gardent
+//! leurs cookies et se présentent depuis une adresse donnée.
 
 #![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -59,12 +61,60 @@ impl Reply {
     }
 }
 
+/// Dossier temporaire d'un serveur de test : la base, les sauvegardes.
+///
+/// Il n'est effacé qu'une fois la base fermée. Effacé trop tôt, il resterait
+/// sous Windows (un fichier ouvert ne s'efface pas) et casserait la base sous
+/// Linux (le pool ouvre ses connexions à la demande, sur un fichier disparu).
+///
+/// Une connexion libérée retourne au pool par une tâche tokio : la base ne se
+/// ferme que si ces tâches peuvent s'exécuter pendant qu'on attend ici, d'où
+/// `#[tokio::test(flavor = "multi_thread")]` pour tout test qui s'en sert.
+pub struct Scratch {
+    path: PathBuf,
+}
+
+impl Scratch {
+    fn new() -> Self {
+        assert_eq!(
+            tokio::runtime::Handle::current().runtime_flavor(),
+            tokio::runtime::RuntimeFlavor::MultiThread,
+            "un test qui utilise TestServer s'écrit \
+             #[tokio::test(flavor = \"multi_thread\")] : voir Scratch"
+        );
+        Self {
+            path: tempfile::tempdir().unwrap().keep(),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // Les connexions de la base se ferment chacune sur son propre fil,
+        // juste après la disparition du pool : on leur en laisse le temps.
+        for _ in 0..100 {
+            match std::fs::remove_dir_all(&self.path) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        eprintln!("dossier de test laissé : {}", self.path.display());
+    }
+}
+
 /// Serveur de test. Ses navigateurs partagent la même base.
 #[derive(Clone)]
 pub struct TestServer {
+    // Champs effacés dans l'ordre : la base avant son dossier.
     pub state: AppState,
-    /// Dossier des sauvegardes, effacé avec le dernier clone du serveur.
-    pub dir: Arc<tempfile::TempDir>,
+    /// Dossier de la base et des sauvegardes, effacé quand plus aucun serveur
+    /// ni navigateur ne s'en sert.
+    pub dir: Arc<Scratch>,
 }
 
 impl TestServer {
@@ -75,7 +125,7 @@ impl TestServer {
     pub async fn with_local_login(enabled: bool) -> Self {
         // Une vraie base sur disque, comme en service : les sauvegardes en
         // dépendent.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = Scratch::new();
         let db = Database::open(&dir.path().join("jdr-tool.db"))
             .await
             .unwrap();
@@ -96,6 +146,7 @@ impl TestServer {
     pub fn local_browser(&self) -> Browser {
         Browser::new(
             jdr_server::local_router(self.state.clone()),
+            &self.dir,
             LOCAL_PEER,
             "127.0.0.1:7878",
         )
@@ -109,6 +160,7 @@ impl TestServer {
     pub fn lan_browser_at(&self, peer: &str) -> Browser {
         Browser::new(
             jdr_server::router(self.state.clone(), HostPolicy::Any),
+            &self.dir,
             peer,
             LAN_HOST,
         )
@@ -132,18 +184,24 @@ impl TestServer {
 /// Un navigateur : le routeur vu depuis une adresse, et ses cookies.
 #[derive(Clone)]
 pub struct Browser {
+    // Champs effacés dans l'ordre : le routeur, et la base avec lui, avant le
+    // dossier.
     app: Router,
     host: String,
     cookies: Arc<Mutex<HashMap<String, String>>>,
+    /// Le serveur peut disparaître avant ses navigateurs
+    /// (`TestServer::new().await.gm().await`) : son dossier reste.
+    dir: Arc<Scratch>,
 }
 
 impl Browser {
-    fn new(app: Router, peer: &str, host: &str) -> Self {
+    fn new(app: Router, dir: &Arc<Scratch>, peer: &str, host: &str) -> Self {
         let peer: SocketAddr = peer.parse().unwrap();
         Self {
             app: app.layer(MockConnectInfo(peer)),
             host: host.to_owned(),
             cookies: Arc::default(),
+            dir: Arc::clone(dir),
         }
     }
 

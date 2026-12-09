@@ -179,6 +179,9 @@ async fn actions_unknown_to_this_version_are_left_aside() {
     assert!(db.server_history(None, 10).await.unwrap().is_empty());
     let export = db.export_campaign(id, "test").await.unwrap();
     assert_eq!(export.history.len(), 2);
+    // Fermée avant l'effacement du dossier temporaire, qui échouerait sous
+    // Windows tant que le fichier est ouvert.
+    db.close().await;
 }
 
 #[tokio::test]

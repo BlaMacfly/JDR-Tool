@@ -68,7 +68,7 @@ fn descriptions(page: &HistoryPage) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn history_records_who_did_what() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -165,7 +165,7 @@ async fn history_records_who_did_what() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn history_is_served_page_by_page() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -206,7 +206,7 @@ async fn backups(gm: &Browser) -> BackupOverview {
     gm.get("/api/backups").await.expect(StatusCode::OK).json()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn backups_are_created_restored_and_deleted() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -283,7 +283,7 @@ async fn backups_are_created_restored_and_deleted() {
         .expect(StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn backups_are_for_the_game_master_only() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -331,7 +331,7 @@ async fn backups_are_for_the_game_master_only() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn an_unusable_file_is_not_restored() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -359,7 +359,7 @@ async fn an_unusable_file_is_not_restored() {
     assert_eq!(campaigns.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn automatic_backups_follow_their_rule() {
     let server = TestServer::new().await;
     let db = &server.state.db;
@@ -458,7 +458,7 @@ fn refusal(reply: &common::Reply) -> String {
     error.fields[0].message.clone()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_campaign_moves_through_an_export_file() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -532,7 +532,7 @@ async fn a_campaign_moves_through_an_export_file() {
         .expect(StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn unsuitable_import_files_are_explained() {
     let server = TestServer::new().await;
     let gm = server.gm().await;

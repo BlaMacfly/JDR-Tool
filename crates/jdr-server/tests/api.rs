@@ -10,7 +10,7 @@ use jdr_core::{Campaign, CampaignStatus};
 use jdr_shared::{ApiError, CampaignPublicSummary, ErrorCode, Health};
 use serde_json::{Value, json};
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn health_reports_name_and_version() {
     let server = TestServer::new().await;
     let reply = server.local_browser().get("/api/health").await;
@@ -20,7 +20,7 @@ async fn health_reports_name_and_version() {
     assert_eq!(health.version, env!("CARGO_PKG_VERSION"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn campaign_lifecycle() {
     let gm = TestServer::new().await.gm().await;
 
@@ -80,7 +80,7 @@ async fn campaign_lifecycle() {
     gm.delete(&uri).await.expect(StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn invalid_campaigns_are_rejected_with_field_details() {
     let gm = TestServer::new().await.gm().await;
 
@@ -101,7 +101,7 @@ async fn invalid_campaigns_are_rejected_with_field_details() {
     assert!(reply.json::<Vec<Campaign>>().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn update_is_validated_like_creation() {
     let gm = TestServer::new().await.gm().await;
     let created = gm.create_campaign("Valide").await;
@@ -122,7 +122,7 @@ async fn update_is_validated_like_creation() {
     assert_eq!(gm.get(&uri).await.json::<Campaign>(), created);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn malformed_requests_get_json_errors() {
     let gm = TestServer::new().await.gm().await;
 
@@ -152,7 +152,7 @@ async fn malformed_requests_get_json_errors() {
     assert_eq!(reply.json::<ApiError>().code, ErrorCode::NotFound);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn join_lookup_reveals_only_the_public_summary() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -199,7 +199,7 @@ async fn join_lookup_reveals_only_the_public_summary() {
     assert!(!reply.text().contains("chambellan"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn join_lookup_rejects_unknown_and_malformed_codes() {
     let server = TestServer::new().await;
     server.gm().await.create_campaign("Existante").await;
@@ -215,7 +215,7 @@ async fn join_lookup_rejects_unknown_and_malformed_codes() {
         .expect(StatusCode::BAD_REQUEST);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn local_server_refuses_foreign_host_names() {
     let gm = TestServer::new().await.gm().await;
     gm.create_campaign("Privée").await;
@@ -242,7 +242,7 @@ async fn local_server_refuses_foreign_host_names() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn local_server_refuses_requests_from_foreign_pages() {
     let gm = TestServer::new().await.gm().await;
 
@@ -283,7 +283,7 @@ async fn local_server_refuses_requests_from_foreign_pages() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn writes_require_a_json_content_type() {
     // Un formulaire HTML d'un autre site peut envoyer du texte brut sans
     // contrôle préalable du navigateur : ce type de requête ne doit rien créer.
@@ -310,7 +310,7 @@ async fn writes_require_a_json_content_type() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn exposed_server_accepts_any_host_name() {
     let server = TestServer::new().await;
     server
@@ -321,7 +321,7 @@ async fn exposed_server_accepts_any_host_name() {
         .expect(StatusCode::OK);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn non_api_paths_never_fall_into_the_api() {
     let browser = TestServer::new().await.local_browser();
 

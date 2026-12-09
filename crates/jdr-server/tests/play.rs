@@ -141,7 +141,7 @@ fn first_field(reply: &common::Reply) -> String {
 
 // ---------------------------------------------------------------- séances
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn sessions_are_planned_opened_and_closed_by_the_game_master() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -219,7 +219,7 @@ async fn sessions_are_planned_opened_and_closed_by_the_game_master() {
         .expect(StatusCode::UNAUTHORIZED);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_session_is_played_only_in_an_active_campaign() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -232,7 +232,7 @@ async fn a_session_is_played_only_in_an_active_campaign() {
 
 // ---------------------------------------------------------------- personnages
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn players_see_their_characters_but_never_the_game_master_notes() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -333,7 +333,7 @@ async fn players_see_their_characters_but_never_the_game_master_notes() {
     assert_eq!(listed[0].character.owner, None);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn players_pick_a_free_character_when_allowed() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -417,7 +417,7 @@ async fn players_pick_a_free_character_when_allowed() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn characters_move_between_campaigns_of_the_same_game_master() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -451,7 +451,7 @@ async fn characters_move_between_campaigns_of_the_same_game_master() {
 
 // ---------------------------------------------------------------- images
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn images_are_checked_on_upload() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -497,7 +497,7 @@ async fn images_are_checked_on_upload() {
     assert_eq!(reply.body, png("a"));
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn an_image_is_served_only_to_those_who_may_see_it() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
@@ -620,7 +620,7 @@ async fn an_image_is_served_only_to_those_who_may_see_it() {
         .expect(StatusCode::NOT_FOUND);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn players_change_their_portrait_only_when_allowed() {
     let server = TestServer::new().await;
     let gm = server.gm().await;
