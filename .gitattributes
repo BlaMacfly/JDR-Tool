@@ -1,0 +1,8 @@
+# Fins de ligne Unix partout : les scripts shell sont exécutés tels quels par
+# l'intégration continue, et Windows PowerShell les accepte aussi.
+* text=auto eol=lf
+
+*.png   binary
+*.ico   binary
+*.icns  binary
+*.woff2 binary

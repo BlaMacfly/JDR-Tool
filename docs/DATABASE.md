@@ -1,0 +1,140 @@
+# Base de données de JDR Tool
+
+## Moteurs
+
+| Moteur | Usage | État |
+|---|---|---|
+| **SQLite** | mode local, hébergement par le MJ, petites campagnes | pris en charge |
+| **PostgreSQL** | serveur distant, campagnes à nombreux joueurs | prévu (phase 7) |
+
+Toute la persistance passe par la crate `jdr-db` ; le reste du logiciel ne voit
+que des types de `jdr-core`. Ajouter PostgreSQL ne touchera donc que cette crate.
+
+### Réglages SQLite
+
+- `journal_mode = WAL` et `synchronous = NORMAL` : lectures concurrentes,
+  écritures durables, pas de corruption en cas de coupure de courant.
+- `foreign_keys = ON` : l'intégrité référentielle est appliquée par la base.
+- `busy_timeout = 5 s` : une écriture concurrente attend au lieu d'échouer.
+
+## Conventions du schéma
+
+Elles n'emploient que du SQL commun à SQLite et PostgreSQL, pour que les mêmes
+migrations servent aux deux.
+
+| Sujet | Convention | Pourquoi |
+|---|---|---|
+| Identifiants | UUID v7, colonne `TEXT`, générés par le serveur | triables dans le temps, uniques entre serveurs (import/export, fusion), jamais devinables par incrément |
+| Dates | `TEXT`, RFC 3339 en UTC, précision fixe à la milliseconde | lisibles, portables, l'ordre alphabétique est l'ordre chronologique |
+| Énumérations | codes `TEXT` stables (`'active'`), contraints par `CHECK` | lisibles en base ; les libellés affichés vivent dans le code |
+| Booléens | `INTEGER` 0/1 avec `CHECK` | commun aux deux moteurs |
+| Données configurables par le MJ | colonnes `TEXT` contenant du JSON validé par `jdr-core` | permet des statistiques, rangs et règles définis sans migration |
+| Suppression | `ON DELETE CASCADE` depuis `campaigns` | supprimer une campagne supprime tout ce qui lui appartient |
+| Nommage | tables au pluriel, `snake_case`, clé `id`, clés étrangères `<table>_id` | cohérence |
+
+Les données sont **validées avant d'atteindre la base** (`jdr-core`) ; les
+contraintes SQL sont un second filet, pas le mécanisme principal.
+
+## Migrations
+
+- Fichiers numérotés dans `crates/jdr-db/migrations/`, appliqués
+  automatiquement et dans l'ordre à l'ouverture de la base (`sqlx::migrate!`).
+- **Une migration appliquée n'est jamais modifiée** : SQLx en vérifie
+  l'empreinte et refuse de démarrer si elle a changé. Toute évolution passe par
+  un nouveau fichier.
+- Une migration ne détruit pas de données utilisateur : on ajoute, on convertit,
+  puis on retire dans une version ultérieure.
+- Chaque migration est accompagnée d'un test qui ouvre une base, la ferme et la
+  rouvre (`data_survives_closing_and_reopening_the_file`).
+
+## Schéma actuel (phase 1)
+
+### `campaigns`
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `name` | TEXT | non vide | nom de la campagne (120 caractères max.) |
+| `description` | TEXT | défaut `''` | description, notes du MJ (5 000 caractères max.) |
+| `universe` | TEXT | défaut `''` | univers ou genre, texte libre (120 caractères max.) |
+| `access_code` | TEXT | unique | code d'accès des joueurs, forme canonique (8 caractères) |
+| `status` | TEXT | `preparation` \| `active` \| `archived` | état de la campagne |
+| `created_at` | TEXT | | date de création |
+| `updated_at` | TEXT | indexée | date de dernière modification |
+
+Les limites de longueur sont appliquées par `jdr-core`
+(`CampaignDraft::normalized`).
+
+**Code d'accès** : 8 caractères tirés d'un alphabet de 31 symboles sans
+ambiguïté de lecture (ni `0`/`O`, ni `1`/`I`/`L`), soit environ 8,5 × 10¹¹
+combinaisons. L'unicité est garantie par la base ; en cas de collision le serveur
+retire un code.
+
+## Modèle prévu
+
+Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
+créée par la phase indiquée, et ce document mis à jour à ce moment-là.
+
+### Phase 2 — utilisateurs et sessions
+
+| Table | Contenu |
+|---|---|
+| `users` | identité d'une personne sur ce serveur : nom affiché, rôle global, empreinte du secret |
+| `auth_tokens` | jetons de session (empreinte uniquement, expiration, dernier usage) |
+| `campaign_members` | appartenance d'un utilisateur à une campagne, rôle (`gm`, `player`), état (`pending`, `approved`, `banned`) |
+| `game_sessions` | séances de jeu d'une campagne : ouverte/fermée/en pause, dates |
+| `change_log` | historique des modifications importantes : qui, quand, quoi (entité, action, avant/après en JSON) |
+| `assets` | fichiers importés (illustrations, portraits, cartes) : empreinte, type, taille, chemin |
+
+### Phase 3 — personnages
+
+| Table | Contenu |
+|---|---|
+| `rank_scales`, `ranks` | échelles de rangs qualitatifs définies par le MJ : ordre, nom, description, couleur, icône, valeur interne facultative |
+| `stat_definitions` | statistiques de la campagne (Force, Agilité… ou toute autre), échelle associée |
+| `characters` | fiche : identité, progression, état ; propriétaire éventuel (`campaign_members`) ; catégorie (PJ, PNJ, créature, boss…) |
+| `character_stats` | rang (et valeur interne facultative) d'un personnage pour une statistique |
+| `skills`, `character_skills` | compétences et capacités, rang de maîtrise |
+| `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |
+| `equipment_slots`, `equipped_items` | emplacements définis par le MJ et objets équipés |
+| `journal_entries` | notes du joueur et publications du MJ, visibilité privée/publique |
+| `dice_rolls` | historique des lancers : expression, détail, visibilité |
+
+### Phase 4 — univers et cartes
+
+| Table | Contenu |
+|---|---|
+| `location_types` | types de lieux définis par le MJ (dimension, planète, cité volante…) |
+| `locations` | arbre des lieux (`parent_id`), fiche descriptive, visibilité |
+| `maps` | carte attachée à un lieu : image de fond, dimensions, échelle, grille |
+| `map_layers` | calques d'une carte : ordre, visible, verrouillé |
+| `map_elements` | éléments d'un calque : géométrie (JSON), style, lien vers un lieu ou une sous-carte |
+| `fog_reveals` | zones révélées, par groupe ou par joueur |
+
+### Phase 5 — monde vivant
+
+| Table | Contenu |
+|---|---|
+| `factions` | organisations : emblème, dirigeant, territoire, ressources, objectifs |
+| `faction_relations` | relation entre deux factions : niveau public, niveau réel, valeur interne facultative, visibilité |
+| `character_relations` | relations individuelles (amitié, dette, loyauté…) |
+| `world_events` | événements : type, date en jeu, entités touchées, état (proposé, validé, annulé) |
+| `simulation_rules` | règles de la simulation du monde (JSON déclaratif) |
+
+### Phase 6 — règles et magie
+
+| Table | Contenu |
+|---|---|
+| `rule_sets` | système de règles d'une campagne : document déclaratif versionné |
+| `magic_schools`, `spells`, `character_spells` | écoles, sorts, sorts connus |
+
+## Sauvegardes
+
+- **Aujourd'hui** : la base est un fichier unique (`jdr-tool.db`, plus ses
+  fichiers `-wal` et `-shm` pendant l'exécution). Application fermée, copier ce
+  fichier suffit à tout sauvegarder.
+- **Prévu (phase 2)** : sauvegarde automatique et manuelle à chaud (`VACUUM INTO`),
+  historique des sauvegardes, restauration depuis l'interface.
+- **Prévu (phases 2 et 9)** : export/import d'une campagne dans un format
+  documenté et versionné (archive contenant un manifeste, les données en JSON et
+  les fichiers), indépendant du moteur de base de données.

@@ -1,0 +1,168 @@
+# Feuille de route
+
+État au **9 décembre 2026** — version **0.1.0**.
+
+Légende : ✅ fait et vérifié · 🚧 en cours · ⬜ à faire.
+Une case n'est cochée que lorsque la fonctionnalité a été **vérifiée en
+conditions réelles**, pas seulement compilée.
+
+## Où en est le projet
+
+JDR Tool est au tout début de son développement. La version 0.1.0 pose les
+fondations : architecture, base de données, serveur, interface, application
+native, chaîne de publication. Elle permet de **créer et gérer des campagnes**
+et de **vérifier un code d'accès** côté joueur. Tout le reste du cahier des
+charges — personnages, cartes, factions, magie, règles, jeu en temps réel — est
+à venir, dans l'ordre des phases ci-dessous.
+
+## Phase 0 — Analyse et conception ✅
+
+- ✅ Examen de l'environnement, choix des technologies
+  ([TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md))
+- ✅ Comparaison Dioxus / Leptos / Tauri
+- ✅ Architecture ([ARCHITECTURE.md](ARCHITECTURE.md))
+- ✅ Modèle de données et conventions ([DATABASE.md](DATABASE.md))
+- ✅ Risques techniques identifiés
+- ✅ Plan de développement (ce document)
+
+## Phase 1 — Fondations ✅
+
+- ✅ Workspace Cargo modulaire (`jdr-core`, `jdr-shared`, `jdr-db`,
+  `jdr-server`, `apps/frontend`, `apps/native`)
+- ✅ Base SQLite avec migrations automatiques
+- ✅ Modèle « campagne » : validation partagée interface/serveur
+- ✅ API HTTP : campagnes (créer, lister, lire, modifier, supprimer), recherche
+  par code d'accès, état du serveur
+- ✅ Garde-fous du serveur local (écoute locale, contrôles `Host` et `Origin`)
+- ✅ Interface : accueil, espace MJ, fiche de campagne, espace joueur
+- ✅ Thème graphique « grimoire nocturne », logo intégré, affichage adapté au
+  téléphone
+- ✅ Application de bureau (Tauri) avec serveur local embarqué
+- ✅ Binaire `jdr-server` autonome (serveur + interface web)
+- ✅ Chaîne de publication : intégration continue, installeurs, signature
+
+### Ce qui fonctionne, et comment c'est vérifié
+
+| Fonctionnalité | Vérification |
+|---|---|
+| Créer, modifier, archiver, supprimer une campagne | tests automatisés (API et base) ; parcours complet rejoué à la main dans le navigateur et dans la fenêtre de l'application Windows |
+| Les données survivent à la fermeture | test automatisé : arrêt du serveur, redémarrage sur le même dossier |
+| Refus des saisies invalides, message par champ | tests automatisés ; constaté dans l'interface |
+| Code d'accès : génération, unicité, saisie tolérante (casse, tirets, espaces) | tests automatisés ; constaté dans l'interface |
+| Un joueur ne voit que le résumé public d'une campagne | test automatisé : la description du MJ n'apparaît pas dans la réponse |
+| Le serveur local refuse les requêtes venues d'ailleurs | tests automatisés (`Host` étranger, `Origin` étranger, texte brut) |
+| Affichage sur petit écran | constaté en largeur 375 px : pas de défilement horizontal |
+| Application de bureau Windows : démarrage, fenêtre, fermeture propre | fenêtre réelle pilotée par script : accueil, création d'une campagne, retour à la liste ; arrêt avec code 0 et base refermée |
+
+39 tests automatisés (`cargo test`).
+
+### Limites connues de la version 0.1.0
+
+- **Pas de comptes ni de permissions.** L'utilisateur local est le MJ. C'est
+  pourquoi le serveur n'écoute que sur la machine locale : **le jeu à plusieurs
+  n'est pas encore possible**.
+- **L'espace joueur ne fait que vérifier un code d'accès.** Entrer dans une
+  partie, choisir un personnage, consulter une fiche : phases 2 et 3.
+- **Pas encore de sauvegarde ni d'export depuis l'interface.** La base est un
+  fichier unique que l'on peut copier (voir [DATABASE.md](DATABASE.md)).
+- **Illustration de campagne** : prévue avec la gestion des fichiers (phase 2).
+- **Une seule instance à la fois** est le cas prévu ; lancer deux fois
+  l'application ouvre deux fenêtres sur la même base, sans risque pour les
+  données mais sans intérêt.
+- **PostgreSQL** n'est pas encore pris en charge.
+- **Interface en français uniquement.**
+- **Plateformes** : voir le tableau ci-dessous.
+
+### État par plateforme
+
+| Plateforme | État en 0.1.0 |
+|---|---|
+| Windows (application) | vérifiée en conditions réelles |
+| Navigateur (via `jdr-server`) | vérifié en conditions réelles (moteur Chromium) ; Firefox et Safari non essayés |
+| Linux (application, `jdr-server`) | voir les notes de version : construction et essais faits par l'intégration continue |
+| Android | préversion — voir les notes de version |
+
+## Phase 2 — Campagnes et utilisateurs ⬜
+
+- ⬜ Identités : compte MJ, identités de joueurs, jetons de session
+- ⬜ Séparation MJ/joueur appliquée par le serveur, avec tests de permissions
+- ⬜ Ouverture du serveur au réseau une fois l'authentification en place
+- ⬜ Rejoindre une campagne par code : demande, approbation ou refus par le MJ
+- ⬜ Gestion des joueurs : inviter, expulser, permissions
+- ⬜ Séances de jeu : créer, ouvrir, fermer, mettre en pause
+- ⬜ Personnages rattachés à une campagne, association à un joueur, transfert
+  entre campagnes
+- ⬜ Illustrations (import de fichiers)
+- ⬜ Historique des modifications importantes
+- ⬜ Sauvegardes automatiques et manuelles, restauration
+- ⬜ Export et import d'une campagne (format documenté et versionné)
+- ⬜ Instance unique de l'application de bureau
+
+## Phase 3 — Personnages ⬜
+
+- ⬜ Fiche de personnage : identité, progression, état
+- ⬜ Statistiques qualitatives : échelles de rangs définies par le MJ (renommer,
+  ajouter, supprimer, réordonner, couleurs, icônes, conditions)
+- ⬜ Statistiques personnalisables, valeur interne facultative (système hybride)
+- ⬜ Champs modifiables par le joueur, au choix du MJ
+- ⬜ Inventaire (catégories, glisser-déposer) et équipement (emplacements
+  personnalisables, effets sur les statistiques)
+- ⬜ Compétences et capacités, avec rang de maîtrise
+- ⬜ Journal personnel, notes privées et publiques, publications du MJ
+- ⬜ Lanceur de dés : D2 à D100, combinaisons, modificateurs, conservation du
+  meilleur, lancers privés ou publics, historique, animation
+
+## Phase 4 — Univers et cartes ⬜
+
+- ⬜ Arbre des lieux à types libres (univers → dimension → … → pièce)
+- ⬜ Fiche de lieu, visibilité par les joueurs
+- ⬜ Éditeur de cartes : import d'image, échelle, dessin, sélection,
+  déplacement, rotation, annulation/rétablissement, grille
+- ⬜ Calques (afficher, masquer, verrouiller)
+- ⬜ Cartes imbriquées et fil d'Ariane
+- ⬜ Brouillard de guerre, par groupe et par joueur
+- ⬜ Banc de mesure des performances sur de grandes cartes
+
+## Phase 5 — Monde vivant ⬜
+
+- ⬜ PNJ, créatures, ennemis, boss ; modèles réutilisables
+- ⬜ Factions et relations (publiques, secrètes, valeur interne facultative)
+- ⬜ Relations entre personnages
+- ⬜ Événements politiques et leurs effets
+- ⬜ Graphe interactif des relations
+- ⬜ Simulation du monde à base de règles, sous contrôle du MJ (suspendre,
+  valider, annuler)
+
+## Phase 6 — Magie et règles ⬜
+
+- ⬜ Écoles de magie et sorts
+- ⬜ Moteur de règles déclaratif, versionné, validé, sans code arbitraire
+- ⬜ Éditeur de règles utilisable sans savoir programmer
+- ⬜ Progression, conditions et états personnalisés
+
+## Phase 7 — Multijoueur ⬜
+
+- ⬜ Synchronisation temps réel par WebSocket, validée par le serveur
+- ⬜ Reconnexion automatique et reprise
+- ⬜ Notifications
+- ⬜ Hébergement par le MJ et sur serveur distant, PostgreSQL
+- ⬜ **Connexion sans redirection de port** : relais intégré et
+  auto-hébergeable, pour qu'un MJ héberge depuis chez lui sans configurer sa
+  box (voir « Décisions ouvertes » dans
+  [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md))
+- ⬜ Chiffrement du transport
+
+## Phase 8 — Multiplateforme ⬜
+
+- ⬜ Android : application joueur connectée à un serveur distant, essais sur
+  appareils réels
+- ⬜ Linux : essais sur plusieurs distributions
+- ⬜ Navigateurs : Firefox, Safari
+- ⬜ Ergonomie tactile de l'éditeur de cartes
+
+## Phase 9 — Finalisation ⬜
+
+- ⬜ Campagne de tests complète, optimisation, audit de sécurité
+- ⬜ Documentation utilisateur
+- ⬜ Bases techniques des extensions et packs de contenu
+- ⬜ Vérification de l'expérience utilisateur de bout en bout

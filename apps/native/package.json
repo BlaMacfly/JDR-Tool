@@ -1,0 +1,11 @@
+{
+  "name": "jdr-tool-native",
+  "private": true,
+  "description": "Outillage de construction de l'application native JDR Tool (CLI Tauri, version figée).",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

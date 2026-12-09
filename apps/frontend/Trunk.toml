@@ -1,0 +1,12 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+# Développement de l'interface : `trunk serve` recharge la page à chaque
+# modification et relaie l'API vers un `jdr-server` lancé à côté.
+addresses = ["127.0.0.1"]
+port = 8080
+
+[[proxy]]
+backend = "http://127.0.0.1:7878/api/"

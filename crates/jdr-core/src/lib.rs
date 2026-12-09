@@ -1,0 +1,16 @@
+//! Cœur métier de JDR Tool.
+//!
+//! Cette crate ne fait aucune entrée/sortie : ni réseau, ni base de données, ni
+//! interface. Elle compile à l'identique en natif (serveur, bureau, Android) et
+//! en WebAssembly (navigateur), ce qui permet au serveur et à l'interface de
+//! partager exactement les mêmes types et les mêmes règles de validation.
+
+pub mod access_code;
+pub mod campaign;
+pub mod id;
+pub mod validation;
+
+pub use access_code::{AccessCode, AccessCodeError};
+pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
+pub use id::CampaignId;
+pub use validation::{FieldError, ValidationErrors};

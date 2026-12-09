@@ -1,0 +1,28 @@
+[package]
+name = "jdr-native"
+description = "Application native JDR Tool (Windows, Linux, Android) : serveur local embarqué et fenêtre native."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Bibliothèque : point d'entrée commun au bureau et à Android (qui charge une
+# bibliothèque partagée, pas un exécutable).
+[lib]
+name = "jdr_native"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "jdr-tool"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+jdr-server.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = "0.3"
+tauri = { version = "2", features = [] }

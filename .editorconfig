@@ -1,0 +1,20 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,html,css,toml,xml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# Windows PowerShell 5.1 lit un script sans BOM comme de l'ANSI : les accents
+# seraient abîmés, et certains caractères pris pour des guillemets.
+[*.ps1]
+charset = utf-8-bom

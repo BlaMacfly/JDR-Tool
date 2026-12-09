@@ -1,0 +1,20 @@
+[package]
+name = "jdr-db"
+description = "Persistance de JDR Tool : schéma, migrations et accès aux données."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+jdr-core = { workspace = true, features = ["generate"] }
+chrono = { workspace = true, features = ["clock"] }
+thiserror.workspace = true
+tracing.workspace = true
+rand = "0.10"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile = "3"

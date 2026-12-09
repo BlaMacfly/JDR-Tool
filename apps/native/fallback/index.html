@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>JDR Tool</title>
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #0a0d18;
+            color: #ece5d3;
+            font-family: "Segoe UI", system-ui, sans-serif;
+            line-height: 1.55;
+        }
+        main {
+            max-width: 620px;
+            margin: 2rem;
+            padding: 2rem;
+            background: #121729;
+            border: 1px solid #2a3152;
+            border-top-color: rgba(226, 114, 91, 0.6);
+            border-radius: 10px;
+        }
+        h1 {
+            margin: 0 0 1rem;
+            font-family: Georgia, serif;
+            font-size: 1.5rem;
+            color: #e2725b;
+        }
+        pre {
+            padding: 0.9rem;
+            background: #0c1020;
+            border: 1px solid #2a3152;
+            border-radius: 6px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-size: 0.9rem;
+        }
+        p { margin: 0 0 0.75rem; color: #b9b3a6; }
+    </style>
+</head>
+<body>
+    <!--
+        Page de secours de l'application native : affichée uniquement quand le
+        serveur local n'a pas pu démarrer. Le message est injecté par
+        l'application (voir src/lib.rs).
+    -->
+    <main>
+        <h1>JDR Tool n'a pas pu démarrer</h1>
+        <p>Le serveur local de l'application n'a pas pu être lancé :</p>
+        <pre id="detail">Cause inconnue.</pre>
+        <p>Vos données ne sont pas modifiées. Corrigez la cause indiquée puis relancez l'application.</p>
+    </main>
+    <script>
+        if (typeof window.__JDR_STARTUP_ERROR__ === "string") {
+            document.getElementById("detail").textContent = window.__JDR_STARTUP_ERROR__;
+        }
+    </script>
+</body>
+</html>

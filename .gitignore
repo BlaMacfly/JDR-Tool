@@ -1,0 +1,23 @@
+# Compilation
+/target
+/apps/frontend/dist
+/apps/native/gen
+node_modules
+
+# Données locales
+/data
+*.db
+*.db-shm
+*.db-wal
+
+# Clés et certificats avec clé privée : ne jamais les publier
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.key
+
+# Poste de travail
+.claude/
+/JDR Tool.txt
+/JDR Tool.png

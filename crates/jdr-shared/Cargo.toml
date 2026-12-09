@@ -1,0 +1,15 @@
+[package]
+name = "jdr-shared"
+description = "Protocole de JDR Tool : types échangés entre le serveur et les interfaces."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+jdr-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

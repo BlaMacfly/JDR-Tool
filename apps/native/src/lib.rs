@@ -1,0 +1,158 @@
+//! Application native JDR Tool (Windows, Linux, Android).
+//!
+//! Elle démarre le serveur JDR Tool sur la machine locale, puis affiche son
+//! interface dans une fenêtre native. L'interface est exactement celle que
+//! reçoit un navigateur : l'application n'a aucun chemin d'accès privilégié aux
+//! données, tout passe par l'API du serveur.
+
+use std::fs::{self, File, OpenOptions};
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use jdr_server::{RunningServer, ServerConfig, StartError};
+use tauri::{App, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+
+/// Port local utilisé de préférence.
+///
+/// Un port stable garde la même origine web (`http://127.0.0.1:17878`) d'un
+/// lancement à l'autre, donc les mêmes réglages enregistrés par l'interface.
+/// S'il est déjà pris, le système en attribue un autre.
+const PREFERRED_PORT: u16 = 17878;
+
+/// Taille au-delà de laquelle le journal est vidé au démarrage.
+const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Serveur local, conservé jusqu'à la fermeture de l'application.
+struct LocalServer(Mutex<Option<RunningServer>>);
+
+/// Dossier de données de l'application.
+fn data_dir(app: &App) -> Result<PathBuf, String> {
+    // Bureau : même dossier, et même variable d'environnement, que le binaire
+    // `jdr-server`, pour que les deux partagent les mêmes campagnes.
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        if let Some(dir) = std::env::var_os("JDR_DATA_DIR").filter(|dir| !dir.is_empty()) {
+            return Ok(PathBuf::from(dir));
+        }
+        jdr_server::default_data_dir().ok_or_else(|| {
+            "Impossible de déterminer le dossier de données de l'utilisateur.".to_owned()
+        })
+    }
+    // Android : dossier privé attribué par le système à l'application.
+    #[cfg(mobile)]
+    {
+        app.path()
+            .app_data_dir()
+            .map(|dir| dir.join("data"))
+            .map_err(|error| format!("Dossier de données de l'application introuvable : {error}"))
+    }
+}
+
+/// Écrit les journaux dans `jdr-tool.log`, à côté de la base de données : une
+/// application fenêtrée n'a pas de console où les afficher.
+fn init_logging(data_dir: &Path) {
+    let open = || -> std::io::Result<File> {
+        fs::create_dir_all(data_dir)?;
+        let path = data_dir.join("jdr-tool.log");
+        let oversized = fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_MAX_BYTES);
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(!oversized)
+            .truncate(oversized)
+            .open(path)
+    };
+
+    // Sans journal, l'application fonctionne quand même.
+    if let Ok(file) = open() {
+        let _ = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(Mutex::new(file))
+            .try_init();
+    }
+}
+
+/// Démarre le serveur local, sur le port préféré s'il est libre.
+async fn start_local_server(data_dir: PathBuf) -> Result<RunningServer, String> {
+    let config = |port| ServerConfig {
+        bind: SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        data_dir: data_dir.clone(),
+        allow_remote: false,
+    };
+
+    match jdr_server::start(config(PREFERRED_PORT)).await {
+        Ok(server) => Ok(server),
+        Err(StartError::Bind { .. }) => {
+            tracing::info!("port {PREFERRED_PORT} occupé : attribution d'un port libre");
+            jdr_server::start(config(0))
+                .await
+                .map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Ouvre la fenêtre principale sur l'adresse donnée.
+fn open_window(app: &App, url: WebviewUrl, init_script: Option<String>) -> tauri::Result<()> {
+    let mut builder = WebviewWindowBuilder::new(app, "main", url);
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .title("JDR Tool")
+            .inner_size(1280.0, 820.0)
+            .min_inner_size(420.0, 560.0);
+    }
+    if let Some(script) = init_script {
+        builder = builder.initialization_script(script.as_str());
+    }
+    builder.build()?;
+    Ok(())
+}
+
+/// Affiche la page de secours expliquant pourquoi l'application n'a pas démarré.
+fn open_error_window(app: &App, message: &str) -> tauri::Result<()> {
+    tracing::error!("démarrage impossible : {message}");
+    // `serde_json` produit un littéral de chaîne JavaScript correctement échappé.
+    let literal = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".to_owned());
+    let script = format!("window.__JDR_STARTUP_ERROR__ = {literal};");
+    open_window(app, WebviewUrl::App("index.html".into()), Some(script))
+}
+
+fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+    let data_dir = match data_dir(app) {
+        Ok(dir) => dir,
+        Err(message) => return Ok(open_error_window(app, &message)?),
+    };
+    init_logging(&data_dir);
+
+    match tauri::async_runtime::block_on(start_local_server(data_dir)) {
+        Ok(server) => {
+            let url = server.url().parse()?;
+            app.manage(LocalServer(Mutex::new(Some(server))));
+            open_window(app, WebviewUrl::External(url), None)?;
+        }
+        Err(message) => open_error_window(app, &message)?,
+    }
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(setup)
+        .build(tauri::generate_context!())
+        .expect("échec de l'initialisation de l'application")
+        .run(|handle, event| {
+            if let RunEvent::Exit = event {
+                // Arrêt propre : termine les requêtes en cours et ferme la base.
+                let server = handle
+                    .try_state::<LocalServer>()
+                    .and_then(|state| state.0.lock().ok()?.take());
+                if let Some(server) = server {
+                    tauri::async_runtime::block_on(server.stop());
+                }
+            }
+        });
+}

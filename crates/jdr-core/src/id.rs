@@ -1,0 +1,87 @@
+//! Identifiants typés.
+//!
+//! Chaque entité possède son propre type d'identifiant afin que le compilateur
+//! refuse, par exemple, de passer l'identifiant d'un personnage là où une
+//! campagne est attendue. Tous reposent sur des UUID v7 (ordonnés dans le temps),
+//! générés côté serveur.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Déclare un identifiant typé reposant sur un UUID.
+macro_rules! typed_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
+
+        impl $name {
+            /// Génère un nouvel identifiant (UUID v7).
+            #[cfg(feature = "generate")]
+            #[allow(clippy::new_without_default)]
+            pub fn new() -> Self {
+                Self(Uuid::now_v7())
+            }
+
+            pub const fn from_uuid(uuid: Uuid) -> Self {
+                Self(uuid)
+            }
+
+            pub const fn as_uuid(&self) -> Uuid {
+                self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.as_hyphenated().fmt(f)
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = uuid::Error;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Uuid::parse_str(s).map(Self)
+            }
+        }
+    };
+}
+
+typed_id!(
+    /// Identifiant d'une campagne.
+    CampaignId
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_text_and_json() {
+        let id: CampaignId = "018f4e2a-7b3c-7d10-9a55-1c2d3e4f5a6b".parse().unwrap();
+        assert_eq!(id.to_string(), "018f4e2a-7b3c-7d10-9a55-1c2d3e4f5a6b");
+
+        let json = serde_json::to_string(&id).unwrap();
+        assert_eq!(json, "\"018f4e2a-7b3c-7d10-9a55-1c2d3e4f5a6b\"");
+        assert_eq!(serde_json::from_str::<CampaignId>(&json).unwrap(), id);
+    }
+
+    #[test]
+    fn rejects_malformed_identifiers() {
+        assert!("pas-un-uuid".parse::<CampaignId>().is_err());
+    }
+
+    #[cfg(feature = "generate")]
+    #[test]
+    fn generated_identifiers_are_unique_and_time_ordered() {
+        let first = CampaignId::new();
+        let second = CampaignId::new();
+        assert_ne!(first, second);
+        assert!(first < second, "les UUID v7 doivent être croissants");
+    }
+}

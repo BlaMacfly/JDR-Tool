@@ -1,0 +1,185 @@
+<div align="center">
+
+<img src="assets/logo-readme.webp" alt="Logo de JDR Tool" width="340">
+
+# JDR Tool
+
+**Plateforme universelle de création d'univers et de gestion de jeux de rôle**
+
+[![CI](https://github.com/BlaMacfly/JDR-Tool/actions/workflows/ci.yml/badge.svg)](https://github.com/BlaMacfly/JDR-Tool/actions/workflows/ci.yml)
+[![Dernière version](https://img.shields.io/github/v/release/BlaMacfly/JDR-Tool?label=version&color=c8943a)](https://github.com/BlaMacfly/JDR-Tool/releases/latest)
+![Plateformes](https://img.shields.io/badge/plateformes-Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20Web-8f84ff)
+![Rust](https://img.shields.io/badge/Rust-2024-e0b35a?logo=rust)
+
+</div>
+
+---
+
+JDR Tool veut réunir, dans un seul outil, tout ce dont un maître du jeu et ses
+joueurs ont besoin : table virtuelle, gestion de campagnes, création d'univers,
+cartes interactives imbriquées, personnages, PNJ et créatures, factions et
+politique, magie, règles — le tout **sans imposer aucun système de jeu** :
+médiéval fantastique, science-fiction, horreur, contemporain ou univers
+entièrement inventé, c'est le MJ qui définit ses règles.
+
+Le même logiciel tourne sous **Windows**, **Linux**, **Android** et dans un
+**navigateur**. Le MJ garde ses données : pas de compte en ligne, pas
+d'abonnement, pas de serveur central.
+
+## État du projet
+
+> **Version 0.1.0 — les fondations.** Le projet débute : cette version pose
+> l'architecture et permet de créer et gérer des campagnes. Le jeu à plusieurs,
+> les personnages, les cartes et le reste arrivent phase par phase.
+
+| Aujourd'hui | À venir |
+|---|---|
+| Créer, modifier, archiver, supprimer des campagnes | Comptes, joueurs, séances de jeu |
+| Code d'accès par campagne, vérifiable côté joueur | Fiches de personnage, rangs qualitatifs, inventaire, dés |
+| Données enregistrées localement (SQLite) | Univers, cartes imbriquées, brouillard de guerre |
+| Application Windows et Linux, serveur avec interface web | Factions, politique, monde vivant |
+| Interface adaptée au téléphone | Magie et moteur de règles personnalisables |
+| | Jeu en temps réel, connexion sans redirection de port |
+
+Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
+[feuille de route](docs/ROADMAP.md).
+
+## Aperçu
+
+| Accueil | Espace maître du jeu |
+|---|---|
+| ![Écran d'accueil](docs/screenshots/accueil.png) | ![Liste des campagnes](docs/screenshots/campagnes.png) |
+
+| Fiche d'une campagne | Espace joueur |
+|---|---|
+| ![Fiche d'une campagne](docs/screenshots/campagne.png) | ![Recherche d'une campagne par son code](docs/screenshots/joueur.png) |
+
+<div align="center">
+<img src="docs/screenshots/mobile.png" alt="Affichage sur téléphone" width="260">
+</div>
+
+## Télécharger
+
+Les fichiers sont sur la page des
+[versions publiées](https://github.com/BlaMacfly/JDR-Tool/releases/latest).
+
+| Plateforme | Fichier | Remarques |
+|---|---|---|
+| **Windows** 10/11 | `JDR-Tool_…_windows_x64-setup.exe` | installeur, sans droits d'administrateur |
+| | `JDR-Tool_…_windows_x64.msi` | installeur MSI |
+| **Linux** | `JDR-Tool_…_linux_x86_64.AppImage` | toutes distributions : rendre exécutable, puis lancer |
+| | `JDR-Tool_…_linux_amd64.deb` | Debian, Ubuntu et dérivées |
+| | `JDR-Tool_…_linux_x86_64.rpm` | Fedora, openSUSE et dérivées |
+| **Android** 7+ | `JDR-Tool_…_android.apk` | préversion — voir les notes de version |
+| **Web / serveur** | `jdr-server_…_windows_x64.zip`, `jdr-server_…_linux_x86_64.tar.gz` | serveur autonome avec l'interface web intégrée |
+
+Les notes de chaque version précisent ce qui a été essayé sur chaque
+plateforme.
+
+### Vérifier un téléchargement
+
+Tous les fichiers publiés sont signés numériquement. Le certificat, son
+empreinte et la marche à suivre sont dans [docs/signing](docs/signing/README.md).
+
+## Utiliser
+
+### Application (Windows, Linux)
+
+Lancez JDR Tool : l'écran d'accueil propose l'**espace maître du jeu** et
+l'**espace joueur**. Les campagnes sont enregistrées dans le dossier de données
+de l'utilisateur (`%APPDATA%\JDR Tool\data` sous Windows,
+`~/.local/share/jdrtool` sous Linux).
+
+### Serveur et navigateur
+
+```
+jdr-server
+```
+
+puis ouvrez <http://127.0.0.1:7878> dans un navigateur.
+
+| Option | Variable | Rôle |
+|---|---|---|
+| `--bind <adresse:port>` | `JDR_BIND` | adresse d'écoute (défaut `127.0.0.1:7878`) |
+| `--data-dir <dossier>` | `JDR_DATA_DIR` | dossier de données |
+
+Tant que les comptes et permissions ne sont pas en place, le serveur n'écoute
+que sur la machine locale : le jeu à plusieurs arrive avec les prochaines
+versions.
+
+## Compiler depuis les sources
+
+Prérequis : [Rust](https://rustup.rs) stable, la cible WebAssembly,
+[Trunk](https://trunkrs.dev), et pour l'application native
+[Node.js](https://nodejs.org) ainsi que les
+[dépendances système de Tauri](https://tauri.app/start/prerequisites/).
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk --locked
+
+# 1. Interface (WebAssembly)
+cd apps/frontend
+trunk build --release
+cd ../..
+
+# 2. Serveur autonome, interface web incluse
+cargo run --release -p jdr-server
+
+# 3. Application native et installeurs
+cd apps/native
+npm ci
+npx tauri build
+```
+
+Tests et vérifications :
+
+```sh
+cargo test
+cargo clippy --workspace --exclude jdr-frontend --all-targets -- -D warnings
+cargo clippy -p jdr-frontend --target wasm32-unknown-unknown -- -D warnings
+```
+
+Pendant le développement de l'interface, `trunk serve` (dans `apps/frontend`)
+recharge la page à chaque modification et relaie l'API vers un `jdr-server`
+lancé à côté.
+
+## Organisation du dépôt
+
+```
+crates/
+  jdr-core/      cœur métier : types du domaine et validation, sans entrée/sortie
+  jdr-shared/    protocole entre le serveur et l'interface
+  jdr-db/        base de données : schéma, migrations, requêtes
+  jdr-server/    serveur : API, garde-fous, interface web embarquée
+apps/
+  frontend/      interface (Leptos, WebAssembly) — la même partout
+  native/        application native (Tauri) : Windows, Linux, Android
+docs/            architecture, base de données, décisions, feuille de route
+scripts/         intégration continue, signature, publication
+```
+
+Le principe : **un seul cœur métier en Rust, une seule interface, toujours
+cliente d'un serveur**. L'application native embarque ce serveur ; un navigateur
+s'y connecte de la même façon.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) — découpage, responsabilités, sécurité
+- [Décisions techniques](docs/TECHNICAL_DECISIONS.md) — choix, alternatives, risques
+- [Base de données](docs/DATABASE.md) — schéma, conventions, migrations
+- [Feuille de route](docs/ROADMAP.md) — avancement, vérifications, limites connues
+- [Signature des versions](docs/signing/README.md) — vérifier un téléchargement
+
+## Technologies
+
+Rust · [Leptos](https://leptos.dev) · [Axum](https://github.com/tokio-rs/axum) ·
+[Tokio](https://tokio.rs) · [SQLx](https://github.com/launchbadge/sqlx) · SQLite ·
+[Tauri](https://tauri.app) · [Trunk](https://trunkrs.dev)
+
+## Auteur
+
+Développé par **BlaMacfly**.
+
+La police des titres, [Cinzel](https://github.com/NDISCOVER/Cinzel), est
+distribuée sous licence SIL Open Font License 1.1.

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Configuration réseau de l'application Android.
+
+    L'interface est servie par le serveur embarqué dans l'application, sur la
+    boucle locale, en HTTP : c'est le seul trafic non chiffré autorisé.
+    Installé dans le projet Android par scripts/ci/android-prepare.sh.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

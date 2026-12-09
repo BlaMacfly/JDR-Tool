@@ -1,0 +1,288 @@
+# Décisions techniques
+
+Chaque décision indique son contexte, ce qui a été retenu, ce qui a été écarté
+et ce qu'elle coûte. Une décision peut être révisée : on ajoute alors une entrée
+qui remplace l'ancienne, on ne réécrit pas l'histoire.
+
+Sommaire :
+
+1. [Interface : Leptos, dans une coquille Tauri](#1-interface--leptos-dans-une-coquille-tauri)
+2. [L'interface est toujours cliente du serveur](#2-linterface-est-toujours-cliente-du-serveur)
+3. [Serveur : Axum et Tokio](#3-serveur--axum-et-tokio)
+4. [Persistance : SQLx, SQLite d'abord, PostgreSQL ensuite](#4-persistance--sqlx-sqlite-dabord-postgresql-ensuite)
+5. [Identifiants UUID v7, dates en texte](#5-identifiants-uuid-v7-dates-en-texte)
+6. [Validation partagée entre interface et serveur](#6-validation-partagée-entre-interface-et-serveur)
+7. [Phase 1 sans authentification : serveur strictement local](#7-phase-1-sans-authentification--serveur-strictement-local)
+8. [Interface embarquée dans le binaire du serveur](#8-interface-embarquée-dans-le-binaire-du-serveur)
+9. [Signature numérique des versions publiées](#9-signature-numérique-des-versions-publiées)
+10. [Décisions ouvertes](#10-décisions-ouvertes)
+11. [Risques techniques identifiés](#11-risques-techniques-identifiés)
+
+---
+
+## 1. Interface : Leptos, dans une coquille Tauri
+
+**Contexte.** Le logiciel doit tourner sous Windows, Linux, Android et dans un
+navigateur, avec une expérience cohérente et un cœur en Rust. Le cahier des
+charges demande de comparer Dioxus, Leptos et Tauri avant de choisir.
+
+**Comparaison** (versions stables au 9 décembre 2026 : Leptos 0.8, Dioxus 0.7,
+Tauri 2 ; Leptos 0.9, Dioxus 0.8 et Tauri 3 sont en préversion).
+
+| Critère | Leptos | Dioxus | Tauri 2 |
+|---|---|---|---|
+| Nature | framework d'interface web (WebAssembly) | framework d'interface multi-cibles | coquille native + outillage, sans framework d'interface |
+| Navigateur | cible première | pris en charge (WebAssembly) | — |
+| Bureau | via une coquille (Tauri) | natif : le code d'interface s'exécute hors WebAssembly et pilote une WebView | Windows, Linux, macOS — installeurs MSI, NSIS, deb, rpm, AppImage |
+| Android | via une coquille (Tauri) | pris en charge, plus récent | pris en charge (APK/AAB), outillage Gradle généré |
+| Réactivité | fine (signaux), sans DOM virtuel | DOM virtuel + signaux | — |
+| Empaquetage, signature | — | outil `dx` | bundler complet, signature, mise à jour |
+
+Dioxus et Tauri se recouvrent : tous deux fournissent la coquille native. Les
+combiner reviendrait à avoir deux réponses au même besoin.
+
+**Décision.** Interface en **Leptos** (rendu côté client, WebAssembly),
+empaquetée par **Tauri 2** pour Windows, Linux et Android.
+
+**Pourquoi.**
+
+- Le navigateur est une cible à part entière : un joueur doit pouvoir rejoindre
+  une partie sans rien installer. L'interface est donc de toute façon une
+  application web. Avec Leptos, **le même fichier WebAssembly** est servi au
+  navigateur et affiché par la WebView de Tauri sur le bureau et sur Android :
+  un seul artefact, un seul comportement à tester. Avec Dioxus, les versions
+  bureau et mobile exécutent l'interface nativement, par un autre chemin que la
+  version web : deux modes d'exécution à maintenir cohérents.
+- L'outillage de Tauri pour l'empaquetage, la signature et Android est le plus
+  mûr de l'écosystème Rust.
+- La réactivité fine de Leptos convient à une interface mise à jour en continu
+  par le serveur (phase 7) : seul ce qui change est redessiné.
+- Une seule technologie par besoin, conformément au cahier des charges.
+
+**Ce que ça coûte.**
+
+- Le fichier WebAssembly pèse plusieurs centaines de kilo-octets : acceptable,
+  à surveiller (optimisation `wasm-opt`, mesure à chaque version).
+- Leptos évolue vite (0.9 en préversion) : les montées de version demanderont du
+  travail. L'interface ne contenant pas de logique métier, ce travail reste
+  circonscrit à `apps/frontend`.
+- Le rendu dépend de la WebView du système (WebView2, WebKitGTK, WebView
+  Android) : chaque plateforme doit être vérifiée réellement, pas seulement
+  compilée.
+
+## 2. L'interface est toujours cliente du serveur
+
+**Contexte.** Tauri propose un canal direct entre l'interface et le code Rust
+natif (IPC). L'utiliser pour le mode local créerait deux chemins d'accès aux
+données : IPC sur le bureau, HTTP dans le navigateur.
+
+**Décision.** L'application native démarre le serveur JDR Tool sur `127.0.0.1`
+et ouvre sa fenêtre sur cette adresse. L'interface n'utilise **aucun** canal
+IPC : elle parle HTTP au serveur, comme dans un navigateur.
+
+**Pourquoi.** Un seul chemin d'accès aux données, donc une seule mise en œuvre
+des validations et des permissions, testée une fois. Le mode local n'est pas un
+cas particulier : c'est le mode serveur avec un seul utilisateur. Passer de
+« je prépare seul » à « j'héberge pour mes joueurs » ne change pas de code.
+
+**Ce que ça coûte.** Un port local ouvert pendant que l'application tourne,
+donc une surface à protéger (voir la décision 7). L'application utilise de
+préférence le port fixe `17878` pour que l'adresse — et donc les réglages
+enregistrés par l'interface — reste stable d'un lancement à l'autre ; si le
+port est pris, le système en attribue un autre.
+
+## 3. Serveur : Axum et Tokio
+
+**Décision.** Axum 0.8 sur Tokio, comme proposé par le cahier des charges.
+
+**Pourquoi.** Axum est maintenu par l'équipe de Tokio, s'appuie sur
+l'écosystème Tower (intergiciels réutilisables), gère WebSocket nativement
+(phase 7) et se teste sans réseau : les tests d'API appellent le vrai routeur
+en mémoire.
+
+## 4. Persistance : SQLx, SQLite d'abord, PostgreSQL ensuite
+
+**Décision.**
+
+- SQLx comme couche d'accès, SQLite comme premier moteur.
+- Le schéma n'emploie que du SQL commun aux deux moteurs
+  ([DATABASE.md](DATABASE.md)) ; PostgreSQL sera ajouté dans `jdr-db` quand le
+  mode serveur distant existera.
+- Requêtes vérifiées à l'exécution par des tests d'intégration, pas par les
+  macros `query!` vérifiées à la compilation.
+
+**Écarté.**
+
+- *Le pilote générique `sqlx::Any`* : il réduit les types au plus petit
+  dénominateur commun et masque les différences entre moteurs. Mieux vaut deux
+  mises en œuvre explicites derrière la même interface Rust.
+- *Les macros `query!`* : elles exigent une base accessible (ou des métadonnées
+  régénérées) à chaque compilation, ce qui alourdit la construction sur quatre
+  plateformes. Chaque requête est en contrepartie couverte par un test sur une
+  vraie base SQLite.
+- *Un ORM* (Diesel, SeaORM) : le modèle de données sera largement configurable
+  par le MJ ; des requêtes SQL explicites restent plus lisibles.
+
+**Ce que ça coûte.** Une faute dans une requête n'est détectée qu'aux tests :
+toute requête ajoutée doit l'être avec son test.
+
+## 5. Identifiants UUID v7, dates en texte
+
+**Décision.** Identifiants UUID v7 générés par le serveur, enveloppés dans des
+types Rust distincts (`CampaignId`…) ; dates en RFC 3339 UTC.
+
+**Pourquoi.** Les UUID v7 sont ordonnés dans le temps (bons index), uniques
+entre serveurs (une campagne exportée s'importe ailleurs sans collision) et non
+énumérables. Les types distincts empêchent à la compilation de confondre
+l'identifiant d'une campagne et celui d'un personnage.
+
+## 6. Validation partagée entre interface et serveur
+
+**Décision.** Les règles de validation sont écrites une fois, dans `jdr-core`,
+et compilées à la fois dans l'interface (WebAssembly) et dans le serveur.
+
+**Pourquoi.** L'interface donne un retour immédiat ; le serveur fait foi. Avec
+un seul code, les deux ne peuvent pas diverger, et l'interface n'est jamais la
+seule barrière.
+
+**Ce que ça impose.** `jdr-core` ne doit dépendre de rien qui ne compile pas en
+WebAssembly. La génération d'identifiants, qui demande une source d'aléa, est
+ainsi isolée derrière la fonctionnalité Cargo `generate`, activée côté serveur
+seulement.
+
+## 7. Phase 1 sans authentification : serveur strictement local
+
+**Contexte.** Les identités et permissions arrivent en phase 2. D'ici là,
+quiconque atteint le serveur a les droits du MJ.
+
+**Décision.**
+
+- Le serveur refuse d'écouter ailleurs que sur la machine locale, sauf option
+  explicite `--unsafe-allow-remote`, qui affiche un avertissement.
+- En écoute locale, il n'accepte que les requêtes dont l'en-tête `Host` désigne
+  la machine locale et dont l'en-tête `Origin`, s'il est présent, est lui aussi
+  local.
+- Les écritures exigent un corps JSON (`Content-Type: application/json`).
+
+**Pourquoi.** Un serveur local sans authentification reste exposé aux pages
+web que le MJ visite : un site malveillant peut tenter d'atteindre `127.0.0.1`
+depuis le navigateur. Le contrôle de `Host` bloque l'attaque par réaffectation
+DNS (« DNS rebinding ») ; celui d'`Origin` et l'exigence de JSON bloquent les
+requêtes émises directement par une page étrangère. Ces trois garde-fous sont
+couverts par des tests.
+
+**Ce qui reste à faire.** Authentification et jetons (phase 2), chiffrement du
+transport pour l'hébergement distant (phase 7).
+
+## 8. Interface embarquée dans le binaire du serveur
+
+**Décision.** Les fichiers produits par Trunk sont inclus dans l'exécutable du
+serveur (`rust-embed`).
+
+**Pourquoi.** Un seul fichier à copier pour installer un serveur, impossible
+d'avoir un serveur et une interface de versions différentes. En développement
+les fichiers sont lus sur le disque, pour ne pas recompiler le serveur à chaque
+modification de l'interface.
+
+**Ce que ça coûte.** L'interface doit être construite avant le serveur ; si elle
+ne l'est pas, le serveur démarre quand même et l'explique sur sa page d'accueil
+au lieu d'échouer à la compilation.
+
+## 9. Signature numérique des versions publiées
+
+**Contexte.** Les exécutables et installeurs publiés doivent être signés, pour
+que chacun puisse vérifier qu'ils proviennent bien de l'auteur et n'ont pas été
+modifiés.
+
+**Décision.**
+
+- Un certificat de signature de code **auto-signé**, au nom de l'auteur, conservé
+  dans le magasin de certificats Windows du poste de publication. La clé privée
+  ne quitte pas ce poste : elle n'est ni dans le dépôt, ni dans l'intégration
+  continue.
+- L'intégration continue construit et teste ; la signature se fait sur le poste
+  de publication (`scripts/publish-release.ps1`) :
+  - **Windows** : signature Authenticode de `jdr-tool.exe`, `jdr-server.exe` et
+    des installeurs, avec horodatage ;
+  - **Android** : signature de l'APK (schémas v1, v2 et v3) ;
+  - **toutes plateformes** : un fichier `SHA256SUMS.txt` liste l'empreinte de
+    chaque fichier publié, et sa signature détachée `SHA256SUMS.txt.p7s` couvre
+    ainsi l'ensemble, paquets Linux compris.
+- Le certificat public et son empreinte sont publiés dans `docs/signing/`.
+
+**Limite, à connaître.** Un certificat auto-signé prouve l'intégrité et la
+continuité (« même auteur que la version précédente »), pas l'identité auprès
+d'un tiers : Windows continue d'afficher « éditeur inconnu » et SmartScreen
+peut avertir au premier lancement. Supprimer ces avertissements demande un
+certificat délivré par une autorité de certification (payant, avec vérification
+d'identité). Sur Android, en revanche, l'auto-signature est la norme.
+
+**Ce que ça impose.** La clé doit être **sauvegardée** : la perdre empêcherait de
+publier des mises à jour reconnues comme telles, en particulier sur Android où
+une application ne peut être mise à jour que par un APK signé avec la même clé.
+
+## 10. Décisions ouvertes
+
+Elles seront tranchées quand le module concerné sera développé, sur la base de
+mesures et non d'intuitions.
+
+### Rendu des cartes (phase 4)
+
+Piste retenue : Canvas 2D, avec découpage des grandes images en tuiles à
+plusieurs niveaux de détail, calques composés à l'affichage. Critère de
+bascule vers WebGL : fluidité insuffisante (moins de 60 images par seconde) sur
+une carte de 8 000 × 8 000 pixels avec 2 000 éléments, mesurée sur un téléphone
+de milieu de gamme.
+
+### Moteur de règles (phase 6)
+
+Contraintes du cahier des charges : déclaratif, versionné, validé, sans
+exécution de code fourni par l'utilisateur. Piste : documents de règles en
+données structurées (statistiques, rangs, formules) et un petit langage
+d'expressions arithmétiques et conditionnelles, interprété par `jdr-rules`,
+sans boucle ni accès au système — donc toujours fini et sans effet de bord.
+
+### Synchronisation temps réel (phase 7)
+
+Piste : serveur seul habilité à modifier l'état ; les clients envoient des
+intentions, le serveur valide, enregistre dans un journal d'événements numéroté
+et diffuse par WebSocket ; un client qui se reconnecte demande les événements
+manqués depuis son dernier numéro.
+
+### Connexion sans redirection de port (phase 7)
+
+**Besoin.** Un MJ qui héberge depuis chez lui ne doit pas avoir à configurer sa
+box (redirection de port, pare-feu). Il faut l'équivalent d'un « Hamachi
+simplifié », intégré à l'application.
+
+**Contrainte déterminante.** Des joueurs rejoignent par simple navigateur : la
+solution doit fonctionner sans rien installer côté joueur, ce qui exclut un
+réseau privé virtuel classique (WireGuard, interface réseau virtuelle), qui
+demanderait un client et des droits d'administration.
+
+**Pistes.**
+
+| Piste | Principe | Navigateur côté joueur | Remarques |
+|---|---|---|---|
+| **Relais (tunnel inverse)** | l'application du MJ ouvre une connexion sortante vers un relais ; les joueurs se connectent au relais | oui | simple et fiable ; demande un relais joignable, **auto-hébergeable** (un petit VPS suffit) pour ne dépendre d'aucun service propriétaire |
+| **Pair-à-pair avec percée de NAT** (bibliothèque Rust `iroh`, QUIC) | connexion directe entre applications, relais en secours | non | idéal entre applications natives : pas de débit à payer sur le relais |
+| **WebRTC** | canaux de données navigateur ↔ application du MJ | oui | pair-à-pair même pour les navigateurs, mais demande signalisation et serveurs STUN/TURN |
+
+**Orientation.** Un relais auto-hébergeable (`jdr-relay`) comme mécanisme de
+base, car il couvre tous les cas, joueurs par navigateur compris ; connexion
+directe en amélioration quand les deux extrémités sont des applications
+natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
+le MJ et ses joueurs.
+
+## 11. Risques techniques identifiés
+
+| Risque | Gravité | Réponse prévue |
+|---|---|---|
+| Éditeur de cartes : performances sur de très grandes images, surtout sur mobile | élevée | tuiles et niveaux de détail ; banc de mesure dès le début de la phase 4 |
+| Moteur de règles : trop limité, ou au contraire trop complexe pour un MJ non développeur | élevée | commencer par les cas du cahier des charges, éditeur visuel, exemples fournis |
+| Synchronisation : conflits et pertes de connexion | élevée | serveur seul habilité, journal d'événements, reprise après reconnexion, tests d'intégration à plusieurs clients |
+| Android : comportement de la WebView selon les appareils, cycle de vie de l'application | moyenne | essais sur émulateur en intégration continue, puis sur appareils réels |
+| Évolution rapide de Leptos et de Tauri | moyenne | versions figées par `Cargo.lock`, logique hors de l'interface, montées de version dédiées |
+| Hébergement par le MJ : réseau domestique, pare-feu | moyenne | relais intégré (voir ci-dessus), diagnostics de connexion dans l'application |
+| Migrations : perte de données utilisateur | élevée si elle survient | migrations additives, jamais modifiées après publication, sauvegarde automatique avant migration (phase 2) |
+| Taille du fichier WebAssembly | faible | `wasm-opt`, mesure à chaque version |

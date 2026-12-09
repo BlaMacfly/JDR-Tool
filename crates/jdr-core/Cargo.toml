@@ -1,0 +1,22 @@
+[package]
+name = "jdr-core"
+description = "Cœur métier de JDR Tool : types du domaine et règles de validation, sans aucune entrée/sortie."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# Génération d'identifiants (nécessite une source d'aléa) : activée côté serveur
+# uniquement, pour que le cœur compile tel quel en WebAssembly.
+generate = ["uuid/v7", "uuid/std"]
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

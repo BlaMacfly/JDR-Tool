@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/jdr-core",
+    "crates/jdr-shared",
+    "crates/jdr-db",
+    "crates/jdr-server",
+    "apps/frontend",
+    "apps/native",
+]
+# `cargo build` / `cargo test` sans option ne visent que les crates natives
+# indépendantes de l'interface. Le frontend (WASM) se compile avec Trunk et le
+# bureau (Tauri) avec `cargo build -p jdr-native` une fois l'interface construite.
+default-members = [
+    "crates/jdr-core",
+    "crates/jdr-shared",
+    "crates/jdr-db",
+    "crates/jdr-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+authors = ["BlaMacfly"]
+publish = false
+
+[workspace.dependencies]
+jdr-core = { path = "crates/jdr-core" }
+jdr-shared = { path = "crates/jdr-shared" }
+jdr-db = { path = "crates/jdr-db" }
+jdr-server = { path = "crates/jdr-server" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", default-features = false, features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
