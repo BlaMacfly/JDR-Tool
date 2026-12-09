@@ -72,7 +72,9 @@ jobs:
           build_tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           expected="$(openssl x509 -in docs/signing/jdr-tool-signing.cer -noout -fingerprint -sha256 \
             | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          "$build_tools/apksigner" verify --print-certs version/*.apk | tee apk.txt
+          # Le journal est public : seules les empreintes en sont affichées.
+          "$build_tools/apksigner" verify --print-certs version/*.apk > apk.txt
+          grep -v 'certificate DN' apk.txt
           actual="$(grep -m1 'certificate SHA-256 digest' apk.txt | awk '{print $NF}')"
           echo "Empreinte attendue : $expected"
           echo "Empreinte trouvée  : $actual"

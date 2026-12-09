@@ -19,12 +19,14 @@
     signé avec la même clé. Sauvegardez-la (voir docs/signing/README.md).
 
 .EXAMPLE
-    .\scripts\signing\New-SigningCertificate.ps1
+    .\scripts\signing\New-SigningCertificate.ps1 -Subject 'CN=Nom du signataire'
 #>
 [CmdletBinding()]
 param(
-    # Nom porté par les signatures.
-    [string]$Subject = 'CN=Marty Blanche',
+    # Nom porté par les signatures, sous la forme CN=… : il est lisible par
+    # quiconque examine un fichier signé.
+    [Parameter(Mandatory)]
+    [string]$Subject,
 
     # Durée de validité du certificat, en années.
     [ValidateRange(1, 50)]

@@ -9,7 +9,6 @@ garantit — et ce qu'elle ne garantit pas — et comment la vérifier.
 
 | | |
 |---|---|
-| Signataire | `CN=Marty Blanche` |
 | Type | certificat de signature de code, auto-signé, RSA 3072 bits |
 | Validité | du 9 décembre 2026 au 9 décembre 2051 |
 | Empreinte SHA-1 | `155CF1484DD720EE4BEDCA462988EC1A91B381B4` |
@@ -93,8 +92,9 @@ Sous Windows PowerShell, comparez le résultat à la ligne du fichier dans
 
 ### 3. Windows : la signature de l'exécutable
 
-Clic droit sur le fichier › *Propriétés* › *Signatures numériques* : le
-signataire est « Marty Blanche ». Ou bien :
+Clic droit sur le fichier › *Propriétés* › *Signatures numériques* ›
+*Détails* › *Afficher le certificat* › *Détails* : l'empreinte doit être celle
+du tableau. Ou bien :
 
 ```powershell
 $signature = Get-AuthenticodeSignature .\JDR-Tool_0.1.0_windows_x64-setup.exe

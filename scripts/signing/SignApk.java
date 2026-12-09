@@ -111,7 +111,7 @@ public class SignApk {
         System.out.println("  signatures      : v1 (JAR), v2 et v3 vérifiées");
         System.out.println("  hors v1         : " + outsideJarSignature
                 + " fichiers de META-INF, couverts par v2 et v3 seulement");
-        System.out.println("  signataire      : " + expected.getSubjectX500Principal().getName());
+        System.out.println("  signataire      : certificat du projet (docs/signing)");
     }
 
     private static void fail(String message) {

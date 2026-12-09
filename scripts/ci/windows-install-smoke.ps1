@@ -326,7 +326,7 @@ try {
 
     Write-Step "Installeur $([System.IO.Path]::GetFileName($installerPath))"
     Assert-AuthenticodeSignature -Path $installerPath -Certificate $certificate
-    Write-Host "Signé par $($certificate.Subject)"
+    Write-Host "Signé par la clé du projet (certificat $($certificate.Thumbprint))"
 
     Write-Step 'Installation silencieuse'
     $installed = $true
@@ -365,7 +365,7 @@ try {
         throw "La version installée est « $($entry.GetValue('DisplayVersion')) » au lieu de « $expectedVersion »."
     }
     Assert-AuthenticodeSignature -Path $exe -Certificate $certificate
-    Write-Host "jdr-tool.exe installé : signé par $($certificate.Subject)"
+    Write-Host "jdr-tool.exe installé : signé par la clé du projet"
 
     Write-Step 'Premier lancement'
     $env:JDR_DATA_DIR = $dataDir

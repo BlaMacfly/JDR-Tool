@@ -424,7 +424,6 @@ try {
     $certificate = Get-SigningCertificate
     $timestamped = [bool]$TimestampServer
     Write-Host "Version      : $version (commit $head)"
-    Write-Host "Signataire   : $($certificate.Subject)"
     Write-Host "Empreinte    : $($certificate.Thumbprint)"
 
     if ($Publish) {
