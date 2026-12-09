@@ -4,11 +4,13 @@
 //! WebSocket — est décrit ici, de sorte qu'un changement de protocole casse la
 //! compilation des deux côtés au lieu de casser à l'exécution.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use jdr_core::{
     AssetId, Campaign, CampaignId, CampaignStatus, ChangeEntry, Character, CharacterId, DiceRollId,
     FieldError, GameSession, GameSessionStatus, JoinPolicy, LogEntryId, MembershipStatus,
-    PlayerCounts, Role, RollVisibility, User, UserId,
+    PlayerCounts, RankId, Role, RollVisibility, StatId, StatLine, StatSheet, User, UserId,
 };
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
@@ -166,6 +168,32 @@ pub mod routes {
         character: impl std::fmt::Display,
     ) -> String {
         format!("{CAMPAIGNS}/{id}/characters/{character}/transfer")
+    }
+
+    /// Statistiques de la campagne : lecture et remplacement (`GET`, `PUT`).
+    pub fn campaign_stats(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/stats")
+    }
+
+    /// Création d'une échelle de rangs (`POST`).
+    pub fn campaign_rank_scales(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/rank-scales")
+    }
+
+    /// Une échelle de rangs (`PUT`, `DELETE`).
+    pub fn campaign_rank_scale(
+        id: impl std::fmt::Display,
+        scale: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/rank-scales/{scale}")
+    }
+
+    /// Rangs d'un personnage (`GET`, `PUT`).
+    pub fn campaign_character_stats(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/stats")
     }
 
     pub fn campaign_character_portrait(
@@ -374,9 +402,13 @@ pub struct OwnCharacter {
     pub concept: String,
     pub description: String,
     pub portrait: Option<AssetId>,
+    /// Ses statistiques : le rang de chacune, jamais les valeurs internes.
+    #[serde(default)]
+    pub stats: Vec<StatLine>,
 }
 
 impl From<Character> for OwnCharacter {
+    /// Sans les statistiques, que le serveur ajoute.
     fn from(character: Character) -> Self {
         Self {
             id: character.id,
@@ -384,8 +416,22 @@ impl From<Character> for OwnCharacter {
             concept: character.concept,
             description: character.description,
             portrait: character.portrait,
+            stats: Vec::new(),
         }
     }
+}
+
+/// Statistiques d'une campagne vues par son MJ, avec, pour prévenir avant une
+/// suppression, le nombre de personnages qui ont chaque rang et qui sont
+/// évalués pour chaque statistique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatSheetView {
+    #[serde(flatten)]
+    pub sheet: StatSheet,
+    #[serde(default)]
+    pub rank_usage: HashMap<RankId, u32>,
+    #[serde(default)]
+    pub stat_usage: HashMap<StatId, u32>,
 }
 
 /// Un joueur du groupe et ses personnages.

@@ -317,6 +317,9 @@ async fn an_older_backup_is_brought_up_to_date() {
     let campaigns = db.campaigns().await.unwrap();
     assert_eq!(campaigns.len(), 1);
     assert_eq!(campaigns[0].name, "Ancienne");
+    // Les statistiques par défaut ont été ajoutées en chemin.
+    let sheet = db.stat_sheet(campaigns[0].id).await.unwrap();
+    assert_eq!((sheet.scales.len(), sheet.stats.len()), (1, 13));
     // Le schéma actuel est en place : l'historique fonctionne.
     let gm = db.ensure_gm_account().await.unwrap();
     db.record_change(&NewChange::in_campaign(

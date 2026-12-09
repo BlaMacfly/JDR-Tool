@@ -18,6 +18,7 @@ use crate::components::{
 };
 use crate::js;
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
+use crate::pages::stats::StatList;
 
 #[component]
 pub fn PlayerCampaignPage() -> impl IntoView {
@@ -323,6 +324,9 @@ fn MyCharacter(
         move || character.with(|c| c.as_ref().map(pick).unwrap_or_default())
     };
     let portrait = Signal::derive(move || character.with(|c| c.as_ref().and_then(|c| c.portrait)));
+    let stats = Memo::new(move |_| {
+        character.with(|c| c.as_ref().map(|c| c.stats.clone()).unwrap_or_default())
+    });
 
     let editing = RwSignal::new(false);
     let releasing = RwSignal::new(false);
@@ -490,6 +494,12 @@ fn MyCharacter(
                         </button>
                     </div>
                 </form>
+            </Show>
+            <Show when=move || stats.with(|s| !s.is_empty())>
+                <section class="character-stats" aria-label="Statistiques">
+                    <h3>"Statistiques"</h3>
+                    {move || view! { <StatList stats=stats.get() /> }}
+                </section>
             </Show>
             <Show when=move || releasing.get()>
                 <div class="notice notice-info">

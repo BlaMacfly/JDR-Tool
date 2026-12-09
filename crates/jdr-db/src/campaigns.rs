@@ -8,6 +8,7 @@ use rand::RngExt;
 
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id, release_unused_blobs};
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
+use crate::stats::seed_default_sheet;
 use crate::{Database, DbError, DbResult};
 
 /// Nombre de tirages tentés avant d'abandonner la génération d'un code unique.
@@ -139,6 +140,7 @@ impl Database {
         .bind(&now)
         .execute(&mut *tx)
         .await?;
+        seed_default_sheet(&mut tx, id).await?;
 
         tx.commit().await?;
         self.campaign(id).await

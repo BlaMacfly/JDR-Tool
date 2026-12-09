@@ -16,7 +16,8 @@ use crate::auth::Gm;
 use crate::error::{AppError, field_error};
 use crate::images::{ImageUpload, UPLOAD_BODY_LIMIT};
 
-const CHARACTER_NOT_FOUND: &str = "Ce personnage n'existe pas ou n'est plus dans la campagne.";
+pub(crate) const CHARACTER_NOT_FOUND: &str =
+    "Ce personnage n'existe pas ou n'est plus dans la campagne.";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -45,7 +46,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Personnage désigné dans l'adresse, au sein d'une campagne du MJ.
-async fn campaign_character(
+pub(crate) async fn campaign_character(
     state: &AppState,
     campaign: CampaignId,
     raw_id: &str,

@@ -737,13 +737,19 @@ fn RulesPanel(campaign: CampaignId, rules: RwSignal<Option<DiceRules>>) -> impl 
         rows.set(from.presets.iter().cloned().map(new_row).collect());
         players_private.set(from.players_roll_privately);
     };
+    // Les signaux des lignes sont rattachés au composant : créés sous l'Effect,
+    // ils seraient libérés à sa réexécution suivante (règles rechargées).
+    let owner = Owner::current();
     Effect::new(move |_| {
         rules.with(|current| {
             if let Some(current) = current
                 && !filled.get_value()
             {
                 filled.set_value(true);
-                fill(current);
+                match &owner {
+                    Some(owner) => owner.with(|| fill(current)),
+                    None => fill(current),
+                }
             }
         });
     });

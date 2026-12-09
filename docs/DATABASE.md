@@ -45,7 +45,7 @@ migrations servent aux deux.
 | Dates | `TEXT`, RFC 3339 en UTC, précision fixe à la milliseconde | lisibles, portables, l'ordre alphabétique est l'ordre chronologique |
 | Énumérations | codes `TEXT` stables (`'active'`), contraints par `CHECK` | lisibles en base ; les libellés affichés vivent dans le code |
 | Booléens | `INTEGER` 0/1 avec `CHECK` | commun aux deux moteurs |
-| Données configurables par le MJ | colonnes `TEXT` contenant du JSON validé par `jdr-core` | permet des statistiques, rangs et règles définis sans migration |
+| Données configurables par le MJ | réglages en colonnes `TEXT` contenant du JSON validé par `jdr-core` (règles de dés) ; ce que les personnages référencent (rangs, statistiques) en tables | pas de migration pour un nouveau réglage ; des références garanties par la base (TECHNICAL_DECISIONS.md, décision 16) |
 | Suppression | `ON DELETE CASCADE` depuis `campaigns` | supprimer une campagne supprime tout ce qui lui appartient |
 | Nommage | tables au pluriel, `snake_case`, clé `id`, clés étrangères `<table>_id` | cohérence |
 
@@ -85,6 +85,7 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 | `players_edit_characters` | INTEGER | 0 ou 1, défaut 0 | un joueur peut modifier la présentation de son personnage (jamais les notes du MJ) |
 | `illustration_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | illustration de la campagne |
 | `dice_rules` | TEXT | JSON, défaut `'{}'` | règles de lancer (`DiceRules`) : lancers prédéfinis, lancers privés des joueurs permis ou non ; `{}` donne les valeurs par défaut |
+| `internal_values` | INTEGER | 0 ou 1, défaut 0 | système hybride : une valeur chiffrée accompagne les rangs (voir `ranks`, `character_stats`) |
 | `created_at` | TEXT | | date de création |
 | `updated_at` | TEXT | indexée | date de dernière modification |
 
@@ -275,6 +276,78 @@ plus récent au plus ancien).
 - Les lancers ne figurent pas dans `change_log` : ils sont eux-mêmes un
   historique. Les changements de règles de lancer, eux, y sont notés.
 
+### Statistiques qualitatives : `rank_scales`, `ranks`, `stat_definitions`, `character_stats`
+
+Une statistique se lit dans une **échelle de rangs** définie par le MJ
+(« Force : Expert ») plutôt qu'en chiffres. Une campagne compte jusqu'à 10
+échelles de 30 rangs et 60 statistiques (limites de `jdr-core::stats`).
+
+`rank_scales` — échelles d'une campagne :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID |
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne |
+| `position` | INTEGER | | ordre d'affichage |
+| `name` | TEXT | non vide | nom (« Rangs », « Maîtrise »… ; 60 caractères max.) |
+| `created_at`, `updated_at` | TEXT | | dates |
+
+`ranks` — rangs d'une échelle, du plus bas (position 0) au plus haut :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID |
+| `scale_id` | TEXT | → `rank_scales`, cascade | échelle |
+| `position` | INTEGER | | place dans l'échelle |
+| `name` | TEXT | non vide, unique dans l'échelle (sans tenir compte de la casse) | nom (40 caractères max.) |
+| `description` | TEXT | défaut `''` | description (500 caractères max.) |
+| `color` | TEXT | `''` ou `#rrggbb` | couleur |
+| `icon` | TEXT | défaut `''` | symbole affiché devant le nom (4 caractères max.) |
+| `progression` | TEXT | défaut `''` | conditions pour atteindre ce rang (500 caractères max.) |
+| `value` | INTEGER | facultatif, ±1 000 000 | valeur interne du rang (système hybride) |
+
+`stat_definitions` — statistiques d'une campagne :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID |
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne |
+| `scale_id` | TEXT | → `rank_scales`, **sans cascade**, indexée | échelle dans laquelle elle se lit |
+| `position` | INTEGER | | ordre sur la fiche |
+| `name` | TEXT | non vide, unique dans la campagne (sans tenir compte de la casse) | nom (40 caractères max.) |
+| `description` | TEXT | défaut `''` | description (500 caractères max.) |
+
+`character_stats` — évaluation d'un personnage :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `character_id` | TEXT | → `characters`, cascade ; clé primaire avec `stat_id` | personnage |
+| `stat_id` | TEXT | → `stat_definitions`, cascade, indexée | statistique |
+| `rank_id` | TEXT | → `ranks`, mise à `NULL`, indexée | rang atteint ; `NULL` : non évalué |
+| `value` | INTEGER | facultatif, ±1 000 000 | valeur interne propre au personnage (sinon celle du rang) |
+| `updated_at` | TEXT | | date de l'évaluation |
+
+- **Valeurs par défaut** : toute campagne reçoit à sa création une échelle
+  « Rangs » de 13 rangs (Déficient → Divin, avec couleurs, icônes et valeurs) et
+  13 statistiques (Force → Endurance), modifiables. La migration `0007` les a
+  données aux campagnes existantes, avec des identifiants UUID v4 (SQLite ne
+  sait pas produire d'UUID v7) : sans conséquence, l'ordre suit `position`.
+- **Modifier une échelle** garde les identifiants des rangs conservés : les
+  personnages gardent leur rang. Un rang retiré rend « non évaluées » les
+  statistiques qui l'utilisaient. Une échelle lue par une statistique ne se
+  supprime pas (la base le refuse aussi).
+- **Changer l'échelle d'une statistique** efface les rangs des personnages pour
+  cette statistique (ils n'ont plus de sens) mais garde leurs valeurs internes.
+- **Ce que voit le joueur** : le nom, la description, la couleur, l'icône et la
+  place du rang dans l'échelle, pour ses propres personnages. Jamais les valeurs
+  internes ni les conditions de progression.
+- **Transfert** vers une autre campagne : statistiques et rangs sont retrouvés
+  par leur nom (sans tenir compte de la casse) ; ce qui n'a pas d'équivalent est
+  laissé de côté.
+- **Export** : le format d'export ne transporte pas encore les statistiques ;
+  une campagne importée reçoit les valeurs par défaut (prévu à la fin de la
+  phase 3).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -297,7 +370,8 @@ pour la règle des sauvegardes automatiques.
 - **Ce qui est noté** : création, modification et suppression d'une campagne,
   de ses personnages et de ses séances ; changements d'état ; arrivées, départs,
   refus et exclusions de joueurs ; attribution, choix et transfert de
-  personnages ; images ; code d'accès ; règles de lancer ; export et import ;
+  personnages ; images ; code d'accès ; règles de lancer ; échelles de rangs
+  et statistiques, rangs des personnages ; export et import ;
   sauvegardes et restaurations. Les codes d'action et leurs libellés sont dans
   `jdr-core::history`.
 - **Ce qui ne l'est pas** : le contenu des textes (une description modifiée est
@@ -320,10 +394,7 @@ créée par la phase indiquée, et ce document mis à jour à ce moment-là.
 
 | Table | Contenu |
 |---|---|
-| `rank_scales`, `ranks` | échelles de rangs qualitatifs définies par le MJ : ordre, nom, description, couleur, icône, valeur interne facultative |
-| `stat_definitions` | statistiques de la campagne (Force, Agilité… ou toute autre), échelle associée |
 | `characters` (compléments) | progression, état, catégorie (PJ, PNJ, créature, boss…) |
-| `character_stats` | rang (et valeur interne facultative) d'un personnage pour une statistique |
 | `skills`, `character_skills` | compétences et capacités, rang de maîtrise |
 | `item_definitions`, `inventory_entries` | objets et leur présence dans un inventaire (quantité, état) |
 | `equipment_slots`, `equipped_items` | emplacements définis par le MJ et objets équipés |

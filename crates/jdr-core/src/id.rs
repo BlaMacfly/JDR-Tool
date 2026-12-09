@@ -92,6 +92,21 @@ typed_id!(
     DiceRollId
 );
 
+typed_id!(
+    /// Identifiant d'une échelle de rangs.
+    RankScaleId
+);
+
+typed_id!(
+    /// Identifiant d'un rang d'une échelle.
+    RankId
+);
+
+typed_id!(
+    /// Identifiant d'une statistique de campagne.
+    StatId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

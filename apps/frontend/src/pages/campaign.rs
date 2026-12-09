@@ -17,6 +17,7 @@ use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::sessions::SessionsPanel;
+use crate::pages::stats::StatsPanel;
 
 /// Onglets de la fiche, choisis par le paramètre `onglet` de l'adresse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,16 +25,18 @@ enum Tab {
     Campaign,
     Players,
     Characters,
+    Stats,
     Sessions,
     Dice,
     History,
 }
 
 impl Tab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
+        Self::Stats,
         Self::Sessions,
         Self::Dice,
         Self::History,
@@ -44,6 +47,7 @@ impl Tab {
             Self::Campaign => "campagne",
             Self::Players => "joueurs",
             Self::Characters => "personnages",
+            Self::Stats => "statistiques",
             Self::Sessions => "seances",
             Self::Dice => "des",
             Self::History => "historique",
@@ -55,6 +59,7 @@ impl Tab {
             Self::Campaign => "Campagne",
             Self::Players => "Joueurs",
             Self::Characters => "Personnages",
+            Self::Stats => "Statistiques",
             Self::Sessions => "Séances",
             Self::Dice => "Dés",
             Self::History => "Historique",
@@ -334,6 +339,13 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
 
         <div hidden=move || tab.get() != Tab::Characters>
             <CharactersPanel campaign=initial.id feed=feed />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Stats>
+            <StatsPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Stats)
+            />
         </div>
 
         <div hidden=move || tab.get() != Tab::Sessions>

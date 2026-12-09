@@ -143,6 +143,14 @@ pub async fn delete_with<B: Serialize>(path: &str, body: &B) -> Result<(), Clien
     send_json(Request::delete(path), body).await
 }
 
+/// `DELETE` avec un corps JSON, quand le serveur renvoie l'état qui en résulte.
+pub async fn delete_returning<B: Serialize, T: DeserializeOwned>(
+    path: &str,
+    body: &B,
+) -> Result<T, ClientError> {
+    decode(send(with_body(Request::delete(path), body)?).await?).await
+}
+
 /// Envoie une image choisie par l'utilisateur (`PUT`, le fichier tel quel en
 /// corps, son type en `Content-Type`).
 ///

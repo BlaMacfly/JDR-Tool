@@ -18,6 +18,7 @@ use crate::assets::{NewImage, insert_image, parse_format};
 use crate::campaigns::{CampaignRow, campaign_columns, is_unique_violation_on, random_access_code};
 use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
 use crate::history::{NewChange, insert_change, known_actions};
+use crate::stats::seed_default_sheet;
 use crate::{Database, DbError, DbResult};
 
 /// Tentatives de tirage d'un code d'accès libre.
@@ -362,6 +363,9 @@ impl Database {
             )
             .await?;
         }
+        // Le format d'export ne porte pas encore les statistiques : la
+        // campagne importée reçoit celles par défaut.
+        seed_default_sheet(&mut tx, id).await?;
         record_import(&mut tx, id, gm, &source.name, &now).await?;
 
         tx.commit().await?;

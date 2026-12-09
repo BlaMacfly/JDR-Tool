@@ -14,6 +14,7 @@ use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading, Portrait, TextArea, TextField};
 use crate::pages::members::MembersFeed;
+use crate::pages::stats::CharacterStatsEditor;
 
 /// Ce qu'affiche la partie droite de l'onglet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -559,6 +560,8 @@ fn CharacterEditor(
                     </span>
                 </div>
             </form>
+
+            <CharacterStatsEditor campaign=campaign character=id />
 
             <div class="panel">
                 <h2>"Déplacer ou supprimer"</h2>

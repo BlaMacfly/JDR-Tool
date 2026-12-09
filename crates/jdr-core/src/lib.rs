@@ -15,6 +15,7 @@ pub mod id;
 pub mod image;
 pub mod membership;
 pub mod session;
+pub mod stats;
 pub mod user;
 pub mod validation;
 
@@ -25,10 +26,15 @@ pub use dice::{DicePreset, DiceRoll, DiceRules, RollDraft, RollVisibility};
 pub use export::{CampaignExport, ImportError};
 pub use history::{ChangeAction, ChangeEntry};
 pub use id::{
-    AssetId, BackupId, CampaignId, CharacterId, DiceRollId, GameSessionId, LogEntryId, UserId,
+    AssetId, BackupId, CampaignId, CharacterId, DiceRollId, GameSessionId, LogEntryId, RankId,
+    RankScaleId, StatId, UserId,
 };
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
+pub use stats::{
+    CharacterStat, Rank, RankBadge, RankDraft, RankScale, RankScaleDraft, StatDefinition,
+    StatDraft, StatLine, StatSheet, StatsDraft,
+};
 pub use user::{Role, User};
 pub use validation::{FieldError, ValidationErrors};

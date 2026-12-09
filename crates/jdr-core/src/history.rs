@@ -56,6 +56,10 @@ actions! {
     CampaignStatusChanged => "campaign_status_changed", "état de la campagne changé";
     CampaignAccessChanged => "campaign_access_changed", "règles d'accès modifiées";
     DiceRulesChanged => "dice_rules_changed", "règles de lancer modifiées";
+    RankScaleCreated => "rank_scale_created", "échelle de rangs créée";
+    RankScaleUpdated => "rank_scale_updated", "échelle de rangs modifiée";
+    RankScaleDeleted => "rank_scale_deleted", "échelle de rangs supprimée";
+    StatsChanged => "stats_changed", "statistiques de la campagne modifiées";
     AccessCodeRenewed => "access_code_renewed", "code d'accès renouvelé";
     IllustrationChanged => "illustration_changed", "illustration changée";
     IllustrationRemoved => "illustration_removed", "illustration retirée";
@@ -73,6 +77,7 @@ actions! {
     LoginCodeIssued => "login_code_issued", "code de reconnexion remis";
     CharacterCreated => "character_created", "personnage créé";
     CharacterUpdated => "character_updated", "fiche modifiée";
+    CharacterStatsChanged => "character_stats_changed", "statistiques modifiées";
     CharacterAssigned => "character_assigned", "confié à";
     CharacterUnassigned => "character_unassigned", "redevenu libre";
     CharacterClaimed => "character_claimed", "choisi par";

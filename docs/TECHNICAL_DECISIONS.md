@@ -21,8 +21,9 @@ Sommaire :
 13. [Export de campagne en un fichier JSON](#13-export-de-campagne-en-un-fichier-json)
 14. [Partage sur le réseau par une seconde écoute](#14-partage-sur-le-réseau-par-une-seconde-écoute)
 15. [Dés tirés par le serveur, moteur partagé](#15-dés-tirés-par-le-serveur-moteur-partagé)
-16. [Décisions ouvertes](#16-décisions-ouvertes)
-17. [Risques techniques identifiés](#17-risques-techniques-identifiés)
+16. [Statistiques qualitatives en tables, valeurs internes cachées](#16-statistiques-qualitatives-en-tables-valeurs-internes-cachées)
+17. [Décisions ouvertes](#17-décisions-ouvertes)
+18. [Risques techniques identifiés](#18-risques-techniques-identifiés)
 
 ---
 
@@ -503,7 +504,48 @@ hors des faces renvoyée par une source fautive est ramenée dans les bornes.
 réponse : imperceptible en réseau local. L'historique est limité aux 1 000
 derniers lancers de chaque campagne.
 
-## 16. Décisions ouvertes
+## 16. Statistiques qualitatives en tables, valeurs internes cachées
+
+**Décision.** Les échelles de rangs, les rangs, les statistiques et
+l'évaluation de chaque personnage sont des **tables** (`rank_scales`, `ranks`,
+`stat_definitions`, `character_stats`), pas un document JSON dans `campaigns`
+comme les règles de dés. Chaque rang a un identifiant stable : modifier une
+échelle (renommer, recolorer, réordonner, ajouter) ne touche pas aux
+personnages. Le **système hybride** est un réglage de la campagne : une valeur
+chiffrée accompagne alors chaque rang, et un personnage peut avoir la sienne.
+Les joueurs ne reçoivent jamais ces valeurs.
+
+**Pourquoi.**
+
+- *Des références qui tiennent* : l'évaluation d'un personnage désigne un rang.
+  Les clés étrangères garantissent qu'elle désigne un rang qui existe : un rang
+  supprimé laisse la statistique « non évaluée » (`ON DELETE SET NULL`), une
+  échelle encore lue par une statistique ne se supprime pas, la suppression d'un
+  personnage ou d'une campagne emporte tout. Dans un JSON, ces règles seraient
+  du code à écrire et à tester partout.
+- *Prévenir avant de perdre* : compter les personnages évalués pour chaque rang
+  et chaque statistique est une requête ; l'interface prévient « 3 évaluations
+  redeviendront non évaluées » avant l'enregistrement.
+- *Le qualitatif d'abord* : le cahier des charges veut que les joueurs pensent
+  « Force : Expert », pas « Force : 75 ». La valeur interne sert au MJ et, plus
+  tard, au moteur de règles (phase 6) ; la montrer au joueur ramènerait aux
+  chiffres. La vue du joueur est donc construite à part (`StatLine`), sans
+  valeur ni condition de progression.
+
+**Écarté.**
+
+- *JSON dans `campaigns`* (comme `dice_rules`) : simple pour des réglages, mais
+  les rangs sont référencés par chaque personnage.
+- *Un rang stocké par son nom* : renommer « Expert » en « Virtuose »
+  effacerait toutes les évaluations.
+- *Des chiffres visibles avec un libellé* : contraire à l'esprit demandé.
+
+**Ce que ça coûte.** Quatre tables et une migration qui donne les valeurs par
+défaut aux campagnes existantes (identifiants UUID v4, SQLite ne sachant pas
+produire de v7). Le format d'export doit être étendu pour les transporter (fin
+de la phase 3).
+
+## 17. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -556,7 +598,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 17. Risques techniques identifiés
+## 18. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|
@@ -565,6 +607,7 @@ le MJ et ses joueurs.
 | Synchronisation : conflits et pertes de connexion | élevée | serveur seul habilité, journal d'événements, reprise après reconnexion, tests d'intégration à plusieurs clients |
 | Android : comportement de la WebView selon les appareils, cycle de vie de l'application | moyenne | essais sur émulateur en intégration continue, puis sur appareils réels |
 | Évolution rapide de Leptos et de Tauri | moyenne | versions figées par `Cargo.lock`, logique hors de l'interface, montées de version dédiées |
+| Pièges du moteur réactif de Leptos, invisibles à la compilation : signaux créés sous un `Effect` libérés à sa réexécution suivante ; `>` non entouré d'accolades dans un attribut de `view!`, lu comme la fin de la balise | moyenne | signaux des formulaires créés au montage du composant (ou rattachés à lui) ; comparaisons entre accolades ; chaque écran essayé dans le navigateur, en version de débogage pour obtenir l'origine exacte d'une panne |
 | Hébergement par le MJ : réseau domestique, pare-feu | moyenne | relais intégré (voir ci-dessus), diagnostics de connexion dans l'application |
 | Migrations : perte de données utilisateur | élevée si elle survient | migrations additives, jamais modifiées après publication, sauvegarde automatique avant migration (phase 2) |
 | Taille du fichier WebAssembly | faible | `wasm-opt`, mesure à chaque version |

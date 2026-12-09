@@ -10,3 +10,4 @@ pub mod player;
 pub mod player_campaign;
 pub mod sessions;
 pub mod settings;
+pub mod stats;

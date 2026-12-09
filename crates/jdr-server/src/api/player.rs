@@ -97,7 +97,15 @@ pub(crate) async fn player_view(
     if access.players_see_party {
         view.party = Some(party(state, id).await?);
     }
-    view.my_characters = mine.into_iter().map(OwnCharacter::from).collect();
+    let sheet = state.db.stat_sheet(id).await?;
+    let mut my_characters = Vec::with_capacity(mine.len());
+    for character in mine {
+        let values = state.db.character_stats(id, character.id).await?;
+        let mut own = OwnCharacter::from(character);
+        own.stats = sheet.lines(&values);
+        my_characters.push(own);
+    }
+    view.my_characters = my_characters;
     view.can_choose_characters = access.players_choose_characters;
     view.can_edit_characters = access.players_edit_characters;
     Ok(view)

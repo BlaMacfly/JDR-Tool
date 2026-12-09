@@ -17,6 +17,7 @@ mod export;
 mod history;
 mod members;
 mod sessions;
+mod stats;
 mod users;
 
 pub use assets::{NewImage, StoredImage};
@@ -25,6 +26,7 @@ pub use characters::OwnedCharacter;
 pub use dice::{NewRoll, RollViewer};
 pub use history::{CHANGE_TEXT_MAX_CHARS, NewChange};
 pub use members::PlayerCampaign;
+pub use stats::StatUsage;
 pub use users::{DEFAULT_GM_NAME, LOGIN_CODE_LIFETIME};
 
 use std::path::Path;

@@ -137,9 +137,11 @@ l'application complète).
 ## Phase 3 — Personnages ⬜
 
 - ⬜ Fiche de personnage : identité, progression, état
-- ⬜ Statistiques qualitatives : échelles de rangs définies par le MJ (renommer,
-  ajouter, supprimer, réordonner, couleurs, icônes, conditions)
-- ⬜ Statistiques personnalisables, valeur interne facultative (système hybride)
+- ✅ Statistiques qualitatives : échelles de rangs définies par le MJ (renommer,
+  ajouter, supprimer, réordonner, couleurs, icônes, conditions de progression) ;
+  13 rangs et 13 statistiques proposés par défaut
+- ✅ Statistiques personnalisables, valeur interne facultative (système hybride,
+  jamais montrée aux joueurs)
 - ⬜ Champs modifiables par le joueur, au choix du MJ
 - ⬜ Inventaire (catégories, glisser-déposer) et équipement (emplacements
   personnalisables, effets sur les statistiques)
