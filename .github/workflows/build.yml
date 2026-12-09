@@ -1,6 +1,8 @@
 name: Livrables
 
-# Construit et essaie les livrables Linux et Android.
+# Construit et essaie les livrables Linux et Android : l'application Linux
+# dans un affichage virtuel, chaque paquet Linux installé dans une distribution
+# de sa famille, l'APK sur un émulateur.
 #
 # Se déclenche sur un tag de version (v1.2.3) ou à la demande. Ce workflow ne
 # publie rien : les fichiers produits sont signés puis publiés depuis le poste
@@ -92,6 +94,58 @@ jobs:
         if: always()
         with:
           name: essai-linux
+          path: essai/
+
+  # Les paquets sont installés pour de bon, chacun dans une distribution de sa
+  # famille, puis l'application installée est essayée comme ci-dessus.
+  linux-paquets:
+    name: Linux (${{ matrix.nom }})
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nom: .deb sur Debian 12
+            id: debian
+            image: debian:12
+            genre: deb
+            fichier: linux_amd64.deb
+          - nom: .deb sur Ubuntu 24.04
+            id: ubuntu
+            image: ubuntu:24.04
+            genre: deb
+            fichier: linux_amd64.deb
+          - nom: .rpm sur Fedora
+            id: fedora
+            image: fedora:latest
+            genre: rpm
+            fichier: linux_x86_64.rpm
+          - nom: AppImage sur Arch Linux
+            id: arch
+            image: archlinux:latest
+            genre: appimage
+            fichier: linux_x86_64.AppImage
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux
+          path: livrables
+
+      - name: Version
+        run: echo "VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      - name: Installation et essai dans ${{ matrix.image }}
+        run: |
+          mkdir -p essai
+          docker run --rm --shm-size=1g -v "$PWD:/depot" -w /depot "${{ matrix.image }}"             bash scripts/ci/linux-package-smoke.sh "${{ matrix.genre }}"             "livrables/JDR-Tool_${VERSION}_${{ matrix.fichier }}" essai
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: essai-linux-${{ matrix.id }}
           path: essai/
 
   android:
