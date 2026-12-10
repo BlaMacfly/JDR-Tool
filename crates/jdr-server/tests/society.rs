@@ -621,3 +621,194 @@ async fn the_gm_plays_simulation_turns_on_demand() {
     assert_eq!(fields(&reply), ["interval_hours"]);
     assert_eq!(t.chronicle().await.simulation.settings.interval_hours, 12);
 }
+
+/// Le monde vivant voyage dans le fichier d'export : rôles des personnages,
+/// factions (emblème compris), relations, liens, chronique et simulation. Un
+/// événement appliqué reste annulable dans la campagne importée.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_living_world_travels_in_an_export_file() {
+    let server = TestServer::new().await;
+    let t = table(&server).await;
+    let world: WorldView =
+        t.gm.post(
+            &routes::campaign_locations(t.campaign.id),
+            json!({ "name": "Port-Brume", "revealed": true }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    let port = world.locations[0].id;
+    let hero = t.character(json!({ "name": "Aela" })).await;
+    let oswin = t
+        .character(json!({
+            "name": "Oswin",
+            "role": {
+                "kind": "merchant",
+                "revealed": true,
+                "location": port,
+                "details": { "behavior": "Avare", "dialogues": ["Tout se vend."] }
+            }
+        }))
+        .await;
+    t.character(json!({ "name": "Gobelin", "role": { "kind": "monster", "template": true } }))
+        .await;
+
+    t.create_faction(json!({
+        "name": "Nord",
+        "kind": "kingdom",
+        "power": 60,
+        "revealed": true,
+        "leader": oswin.id,
+        "members": [{ "character": oswin.id, "role": "Trésorier" }],
+        "territory": [port]
+    }))
+    .await;
+    let society = t
+        .create_faction(json!({ "name": "Sud", "kind": "guild" }))
+        .await;
+    let north = faction(&society, "Nord").id;
+    let south = faction(&society, "Sud").id;
+    t.gm.upload(
+        &routes::campaign_faction_emblem(t.campaign.id, north),
+        "image/png",
+        png(42),
+    )
+    .await
+    .expect(StatusCode::OK);
+    t.relation(json!({
+        "a": north, "b": south,
+        "terms": { "standing": "hostile", "secrecy": "secret", "known_by": [oswin.id] }
+    }))
+    .await;
+    t.gm.post(
+        &routes::campaign_bonds(t.campaign.id),
+        json!({ "from": oswin.id, "to": hero.id, "kind": "debt", "intensity": 4 }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    t.gm.post(
+        &routes::campaign_events(t.campaign.id),
+        json!({
+            "kind": "war_declared",
+            "title": "Le Nord attaque",
+            "public": true,
+            "date": "An 1203",
+            "status": "applied",
+            "effects": [
+                { "type": "standing", "a": south, "b": north, "standing": "at_war" },
+                { "type": "power", "faction": north, "value": 80 }
+            ]
+        }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    t.gm.post(
+        &routes::campaign_events(t.campaign.id),
+        json!({ "kind": "crisis", "title": "Disette", "status": "proposed",
+                "effects": [{ "type": "stability", "faction": south, "value": 20 }] }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    t.gm.put(
+        &routes::campaign_simulation(t.campaign.id),
+        json!({
+            "enabled": true, "paused": true, "interval_hours": 12, "auto_apply": false,
+            "per_tick": 2, "max_pending": 7, "rules": [],
+            "custom": [{ "title": "Peste à {faction}", "kind": "crisis", "chance": 5,
+                         "stability": -10 }]
+        }),
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    let file: Value =
+        t.gm.get(&format!("/api/campaigns/{}/export", t.campaign.id))
+            .await
+            .expect(StatusCode::OK)
+            .json();
+    assert_eq!(file["society"]["factions"].as_array().unwrap().len(), 2);
+    assert_eq!(file["society"]["events"][0]["title"], "Le Nord attaque");
+    assert!(file["characters"][0].get("role").is_none_or(Value::is_null));
+    assert_eq!(file["characters"][1]["role"]["kind"], "merchant");
+
+    let imported: Campaign =
+        t.gm.request_raw(
+            axum::http::Method::POST,
+            "/api/campaigns/import",
+            Some("application/json"),
+            serde_json::to_vec(&file).unwrap(),
+            &[],
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    let society: SocietyView =
+        t.gm.get(&routes::campaign_society(imported.id))
+            .await
+            .expect(StatusCode::OK)
+            .json();
+    let new_port = society.places[0].id;
+    let merchant = society
+        .characters
+        .iter()
+        .find(|c| c.name == "Oswin")
+        .unwrap();
+    assert_eq!(merchant.kind, CharacterKind::Merchant);
+    assert_eq!(merchant.location, Some(new_port));
+    assert!(
+        society
+            .characters
+            .iter()
+            .any(|c| c.name == "Gobelin" && c.template)
+    );
+    let nord = faction(&society, "Nord");
+    assert_eq!(nord.power, 80);
+    assert_eq!(nord.leader, Some(merchant.id));
+    assert_eq!(nord.members[0].role, "Trésorier");
+    assert_eq!(nord.territory, [new_port]);
+    assert!(nord.emblem.is_some());
+    assert_eq!(society.relations.len(), 1);
+    assert_eq!(society.relations[0].terms.standing, Standing::AtWar);
+    assert_eq!(society.relations[0].terms.known_by, [merchant.id]);
+    assert_eq!(society.bonds.len(), 1);
+    assert_eq!(society.bonds[0].draft.intensity, 4);
+
+    let chronicle: ChronicleView =
+        t.gm.get(&routes::campaign_events(imported.id))
+            .await
+            .expect(StatusCode::OK)
+            .json();
+    assert_eq!(chronicle.events.len(), 2);
+    assert_eq!(
+        chronicle.events[0].title, "Disette",
+        "le plus récent d'abord"
+    );
+    assert_eq!(chronicle.events[0].status, EventStatus::Proposed);
+    let settings = &chronicle.simulation.settings;
+    assert!(settings.enabled && settings.paused);
+    assert_eq!((settings.interval_hours, settings.max_pending), (12, 7));
+    assert_eq!(settings.custom[0].title, "Peste à {faction}");
+
+    // L'événement appliqué se défait dans la campagne importée.
+    let war = &chronicle.events[1];
+    assert_eq!(war.status, EventStatus::Applied);
+    assert_eq!(war.factions.len(), 2);
+    t.gm.post(
+        &routes::campaign_event_decision(imported.id, war.id),
+        json!({ "decision": "cancel" }),
+    )
+    .await
+    .expect(StatusCode::OK);
+    let society: SocietyView =
+        t.gm.get(&routes::campaign_society(imported.id))
+            .await
+            .expect(StatusCode::OK)
+            .json();
+    assert_eq!(faction(&society, "Nord").power, 60);
+    assert_eq!(society.relations[0].terms.standing, Standing::Hostile);
+    assert_eq!(
+        society.relations[0].terms.known_by.len(),
+        1,
+        "annuler ne touche qu'au niveau de la relation"
+    );
+}

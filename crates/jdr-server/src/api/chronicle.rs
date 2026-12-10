@@ -319,7 +319,7 @@ pub(crate) async fn run_turn(
     };
     if limit == 0 && per_tick > 0 {
         return Err(AppError::Conflict(format!(
-            "{pending} événements attendent votre décision (la limite est réglée à {}) :              validez ou rejetez-en avant de jouer un tour.",
+            "{pending} événements attendent votre décision (la limite est réglée à {}) : validez ou rejetez-en avant de jouer un tour.",
             settings.max_pending
         )));
     }

@@ -19,9 +19,11 @@ phase 3 donne aux personnages leur **fiche de jeu** : statistiques
 qualitatives à rangs personnalisables, compétences avec maîtrise, inventaire
 et équipement, journal, dés, et ajoute le son. La phase 4 bâtit l'**univers et
 ses cartes** : arbre des lieux, éditeur de cartes à calques, cartes
-imbriquées, brouillard de guerre, carte vue des joueurs. Le reste du cahier
-des charges — monde vivant, magie et règles, jeu en temps réel — est à venir,
-dans l'ordre des phases ci-dessous.
+imbriquées, brouillard de guerre, carte vue des joueurs. La phase 5 fait
+**vivre le monde** : PNJ et créatures, factions et leur politique, liens entre
+personnages, chronique d'événements annulables et simulation sous le contrôle
+du MJ. Le reste du cahier des charges — magie et règles, jeu en temps réel,
+multiplateforme — est à venir, dans l'ordre des phases ci-dessous.
 
 ## Phase 0 — Analyse et conception ✅
 
@@ -201,8 +203,8 @@ l'application complète).
 - ✅ Fiche de lieu (description, histoire, géographie, population,
   gouvernement, faction dominante, ressources, niveau de danger, PNJ présents,
   événements, image, lieux voisins) ; le MJ choisit si les joueurs connaissent
-  le lieu et quelles rubriques ils en lisent. Faction, PNJ et événements sont
-  du texte libre en attendant la phase 5
+  le lieu et quelles rubriques ils en lisent. Faction, PNJ et événements y
+  sont du texte libre ; la phase 5 y ajoute les vrais liens
 - ✅ Éditeur de cartes : import d'image (découpée en tuiles par le
   navigateur, jusqu'à 16 384 pixels), couleur de fond, grille carrée ou
   hexagonale, échelle, règle de mesure ; zones, territoires, forêts,
@@ -228,15 +230,51 @@ l'application complète).
 - ✅ Export et import de l'univers et des cartes (fond, calques, éléments,
   brouillard du groupe ; pas le brouillard propre à chaque joueur)
 
-## Phase 5 — Monde vivant ⬜
+## Phase 5 — Monde vivant ✅
 
-- ⬜ PNJ, créatures, ennemis, boss ; modèles réutilisables
-- ⬜ Factions et relations (publiques, secrètes, valeur interne facultative)
-- ⬜ Relations entre personnages
-- ⬜ Événements politiques et leurs effets
-- ⬜ Graphe interactif des relations
-- ⬜ Simulation du monde à base de règles, sous contrôle du MJ (suspendre,
-  valider, annuler)
+- ✅ PNJ, marchands, habitants, gardes, nobles, dirigeants, monstres,
+  créatures, ennemis et boss : des personnages d'un autre genre (même fiche,
+  statistiques, compétences, inventaire, portrait), avec lieu, comportement,
+  répliques et niveau de danger ; le MJ choisit lesquels les joueurs
+  connaissent. **Modèles** : un personnage dont on tire jusqu'à 20 copies
+- ✅ Factions (royaume, empire, guilde, religion, armée, famille noble…) :
+  emblème, description, histoire, ressources, objectifs, notes du MJ,
+  dirigeant, membres et leur rôle, territoire (un lieu n'a qu'un maître),
+  puissance, stabilité
+- ✅ Relations entre factions, d'« alliée » à « en guerre » : publiques,
+  secrètes (connues de certains personnages) ou connues du MJ seul ; façade
+  officielle facultative (« officiellement neutre, secrètement hostile ») ;
+  valeur interne facultative
+- ✅ Liens entre personnages (amitié, amour, rivalité, dette, loyauté,
+  trahison, parenté…), orientés, d'intensité 1 à 5, publics, connus des
+  intéressés ou du MJ seul
+- ✅ Graphe interactif des relations, entre factions ou entre personnages ;
+  un clic ouvre la relation ou le lien
+- ✅ Chronique : événements (guerre, conquête, traité, coup d'État,
+  assassinat, crise…) avec date dans le monde, récit, éléments concernés et
+  **effets** sur le monde (relation, maître d'un lieu, dirigeant, puissance,
+  stabilité, lien) ; appliquer, garder pour le récit, rejeter, **annuler**
+  (rétablit l'état d'avant si rien n'y a touché depuis)
+- ✅ Simulation du monde par règles (crate pure `jdr-simulation`) : en
+  service ou non, suspendue, intervalle entre deux tours, nombre
+  d'événements par tour, plafond des événements en attente, chance de chaque
+  règle, événements personnalisés ; propositions validées par le MJ ou
+  appliquées d'elles-mêmes, à son choix ; tour joué à la demande
+- ✅ Vue « Le monde » des joueurs : factions, personnages connus et
+  chronique publique, limités à ce qu'ils savent (calculé par le serveur) ;
+  la fiche d'un lieu montre au MJ son maître, les personnages présents et les
+  événements liés
+- ✅ Export et import du monde vivant (rôles, factions et emblèmes,
+  relations, liens, chronique avec de quoi annuler, réglages de la
+  simulation)
+
+*Vérifié* : tests automatisés (cœur, moteur de simulation, base, API de bout
+en bout dont ce que voit un joueur, images comprises, et l'aller-retour par
+l'export) ; dans le navigateur : création d'un événement à deux effets, son
+application, son annulation et sa réapplication, mise en service de la
+simulation et tour joué, vue « Le monde » d'une joueuse, liens sur la fiche
+d'un lieu. *Pas encore* : des parties longues avec la simulation automatique
+en marche sur plusieurs jours.
 
 ## Phase 6 — Magie et règles ⬜
 

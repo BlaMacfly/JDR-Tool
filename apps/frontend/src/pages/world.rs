@@ -17,6 +17,7 @@ use leptos::task::spawn_local;
 use crate::api::{self, ClientError};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading};
+use crate::pages::events::LocationLinks;
 use crate::pages::stats::{error_on, plural};
 
 static NEXT_KEY: AtomicU32 = AtomicU32::new(1);
@@ -1135,6 +1136,7 @@ fn LocationEditor(
                 </div>
             </form>
         </section>
+        <LocationLinks campaign=campaign location=id />
     }
 }
 

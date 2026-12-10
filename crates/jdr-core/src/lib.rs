@@ -16,6 +16,7 @@ pub mod character;
 pub mod chronicle;
 pub mod dice;
 pub mod export;
+pub mod export_society;
 pub mod export_world;
 pub mod fog;
 pub mod history;

@@ -31,6 +31,7 @@ use crate::campaigns::{
 use crate::characters::sheet_json;
 use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
 use crate::dice::dice_rules_of;
+use crate::export_society::{exported_role, import_roles, import_society, society_of};
 use crate::history::{NewChange, insert_change, known_actions};
 use crate::inventory::{
     insert_item, insert_slot, inventory_of, items_of, seed_default_slots, slots_of,
@@ -60,6 +61,11 @@ struct CharacterExportRow {
     owner_name: Option<String>,
     sheet: String,
     created_at: String,
+    kind: String,
+    template: bool,
+    revealed: bool,
+    location_id: Option<String>,
+    npc: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -91,14 +97,14 @@ struct ImageExportRow {
 }
 
 /// Images d'une campagne, indexées par identifiant : (empreinte, format, contenu).
-struct CampaignImages {
+pub(crate) struct CampaignImages {
     by_id: HashMap<String, (String, String, Vec<u8>)>,
     exported: Vec<ExportedImage>,
 }
 
 impl CampaignImages {
     /// Empreinte de l'image `id`, ajoutée à la liste exportée si besoin.
-    fn reference(&mut self, id: Option<&str>) -> DbResult<Option<String>> {
+    pub(crate) fn reference(&mut self, id: Option<&str>) -> DbResult<Option<String>> {
         let Some(id) = id else { return Ok(None) };
         let (sha256, format, data) = self
             .by_id
@@ -157,7 +163,7 @@ struct ImportedRules {
 }
 
 /// Élément désigné par le fichier, déjà validé ([`CampaignExport::validated`]).
-fn imported<T: Copy>(list: &[T], place: usize, context: &'static str) -> DbResult<T> {
+pub(crate) fn imported<T: Copy>(list: &[T], place: usize, context: &'static str) -> DbResult<T> {
     list.get(place)
         .copied()
         .ok_or_else(|| corrupt(context, place.to_string()))
@@ -540,7 +546,8 @@ impl Database {
 
         let character_rows: Vec<CharacterExportRow> = sqlx::query_as(
             "SELECT c.id, c.name, c.concept, c.description, c.gm_notes, c.portrait_id, \
-             u.display_name AS owner_name, c.sheet, c.created_at \
+             u.display_name AS owner_name, c.sheet, c.created_at, c.kind, c.template, \
+             c.revealed, c.location_id, c.npc \
              FROM characters c LEFT JOIN users u ON u.id = c.owner_id \
              WHERE c.campaign_id = ? ORDER BY c.created_at, c.id",
         )
@@ -549,6 +556,9 @@ impl Database {
         .await?;
         let mut characters = Vec::with_capacity(character_rows.len());
         let mut character_ids: Vec<CharacterId> = Vec::with_capacity(character_rows.len());
+        // Rôles, résolus une fois les lieux numérotés : (genre, modèle,
+        // révélé, lieu, détails).
+        let mut roles = Vec::with_capacity(character_rows.len());
         for row in character_rows {
             let character: CharacterId = crate::convert::parse_id("characters.id", &row.id)?;
             let stats = character_stats_of(&mut tx, id, character)
@@ -592,6 +602,13 @@ impl Database {
                     })
                 })
                 .collect::<DbResult<_>>()?;
+            roles.push((
+                row.kind,
+                row.template,
+                row.revealed,
+                row.location_id,
+                row.npc,
+            ));
             characters.push(ExportedCharacter {
                 portrait: images.reference(row.portrait_id.as_deref())?,
                 name: row.name,
@@ -604,6 +621,7 @@ impl Database {
                 stats,
                 abilities: owned_abilities,
                 inventory,
+                role: None,
                 created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             });
             character_ids.push(character);
@@ -696,6 +714,35 @@ impl Database {
             })
             .collect::<DbResult<Vec<_>>>()?;
         let world = world_of(&mut tx, id, &character_ids, &mut images).await?;
+        let location_ids: Vec<LocationId> = locations_of(&mut tx, id)
+            .await?
+            .into_iter()
+            .map(|l| l.id)
+            .collect();
+        let location_at = places(location_ids.iter().copied());
+        for (character, (kind, template, revealed, location, npc)) in
+            characters.iter_mut().zip(roles)
+        {
+            let location = location
+                .as_deref()
+                .map(|l| crate::convert::parse_id::<LocationId>("characters.location_id", l))
+                .transpose()?
+                .and_then(|l| location_at.get(&l).copied());
+            character.role = exported_role(&kind, template, revealed, location, &npc)?;
+        }
+        let living: Vec<bool> = characters
+            .iter()
+            .map(|c| !c.role.as_ref().is_some_and(|r| r.template))
+            .collect();
+        let society = society_of(
+            &mut tx,
+            id,
+            &character_ids,
+            &living,
+            &location_ids,
+            &mut images,
+        )
+        .await?;
         tx.commit().await?;
 
         Ok(CampaignExport {
@@ -719,6 +766,7 @@ impl Database {
             journal,
             history,
             world: Some(world),
+            society: Some(society),
             images: images.exported,
         })
     }
@@ -847,9 +895,19 @@ impl Database {
 
         // Univers et cartes ; sans eux (fichier antérieur), les types de
         // lieux par défaut.
-        match &export.world {
+        let location_ids = match &export.world {
             Some(world) => import_world(&mut tx, id, world, images, &character_ids).await?,
-            None => seed_default_location_types(&mut tx, id).await?,
+            None => {
+                seed_default_location_types(&mut tx, id).await?;
+                Vec::new()
+            }
+        };
+
+        // Rôles des personnages, puis habitants du monde et chronique.
+        let roles: Vec<_> = export.characters.iter().map(|c| c.role.clone()).collect();
+        import_roles(&mut tx, &roles, &character_ids, &location_ids).await?;
+        if let Some(society) = &export.society {
+            import_society(&mut tx, id, society, images, &character_ids, &location_ids).await?;
         }
 
         for session in &export.sessions {
@@ -1056,7 +1114,7 @@ async fn import_world(
     world: &ExportedWorld,
     images: &HashMap<String, NewImage>,
     characters: &[CharacterId],
-) -> DbResult<()> {
+) -> DbResult<Vec<LocationId>> {
     let mut type_ids = Vec::with_capacity(world.location_types.len());
     for (position, kind) in world.location_types.iter().enumerate() {
         type_ids
@@ -1192,10 +1250,13 @@ async fn import_world(
             insert_element(conn, map_id, MapElementId::new(), &draft).await?;
         }
     }
-    Ok(())
+    Ok(location_ids)
 }
 
-fn image_for<'a>(images: &'a HashMap<String, NewImage>, key: &str) -> DbResult<&'a NewImage> {
+pub(crate) fn image_for<'a>(
+    images: &'a HashMap<String, NewImage>,
+    key: &str,
+) -> DbResult<&'a NewImage> {
     images
         .get(key)
         .ok_or_else(|| corrupt("image importée", key.to_owned()))

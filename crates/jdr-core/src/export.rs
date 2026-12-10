@@ -26,6 +26,11 @@ use crate::abilities::{
 use crate::campaign::{CampaignStatus, CampaignUpdate};
 use crate::character::{CharacterDraft, CharacterProfile};
 use crate::dice::DiceRules;
+pub use crate::export_society::{
+    ExportedAppliedEffect, ExportedBond, ExportedEffect, ExportedEvent, ExportedFaction,
+    ExportedMember, ExportedRelation, ExportedRole, ExportedSimulation, ExportedSociety, Places,
+};
+use crate::export_society::{validate_role, validate_society};
 use crate::export_world::validate_world;
 pub use crate::export_world::{
     ExportedElement, ExportedLayer, ExportedLocation, ExportedLocationType, ExportedMap,
@@ -102,6 +107,10 @@ pub struct CampaignExport {
     /// importée reçoit les types de lieux par défaut.
     #[serde(default)]
     pub world: Option<ExportedWorld>,
+    /// Factions, relations, liens, chronique et simulation ; absent des
+    /// fichiers antérieurs.
+    #[serde(default)]
+    pub society: Option<ExportedSociety>,
     /// Images utilisées par la campagne, chacune une seule fois.
     #[serde(default)]
     pub images: Vec<ExportedImage>,
@@ -155,6 +164,9 @@ pub struct ExportedCharacter {
     /// Inventaire, dans son ordre, parmi [`ExportedRules::items`].
     #[serde(default)]
     pub inventory: Vec<ExportedInventoryEntry>,
+    /// Joueur, PNJ ou créature, modèle, lieu ; absent : personnage joueur.
+    #[serde(default)]
+    pub role: Option<ExportedRole>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -1123,6 +1135,7 @@ impl CampaignExport {
                 stats,
                 abilities,
                 inventory,
+                role: character.role,
                 created_at: character.created_at,
             });
         }
@@ -1244,6 +1257,23 @@ impl CampaignExport {
             .map(|world| validate_world(world, &keys, characters.len()))
             .transpose()?;
 
+        // Rôles des personnages, puis habitants du monde et chronique.
+        let locations = world.as_ref().map_or(0, |w| w.locations.len());
+        for (index, character) in characters.iter_mut().enumerate() {
+            if let Some(role) = character.role.take() {
+                let label = format!("Personnage {} (« {} »)", index + 1, character.name);
+                character.role = Some(validate_role(role, locations, &label)?);
+            }
+        }
+        let living: Vec<bool> = characters
+            .iter()
+            .map(|c| !c.role.as_ref().is_some_and(|r| r.template))
+            .collect();
+        let society = self
+            .society
+            .map(|society| validate_society(society, &keys, &living, locations))
+            .transpose()?;
+
         // Historique : textes courts, rien d'autre à vérifier.
         let clip =
             |text: String| -> String { text.chars().take(IMPORT_HISTORY_TEXT_MAX_CHARS).collect() };
@@ -1270,6 +1300,7 @@ impl CampaignExport {
             journal,
             history,
             world,
+            society,
             images: self.images,
         })
     }
@@ -1288,6 +1319,7 @@ impl CampaignExport {
             .chain(items)
             .map(String::as_str)
             .chain(self.world.iter().flat_map(ExportedWorld::used_images))
+            .chain(self.society.iter().flat_map(ExportedSociety::used_images))
             .collect()
     }
 }
@@ -1372,6 +1404,7 @@ mod tests {
                 stats: Vec::new(),
                 abilities: Vec::new(),
                 inventory: Vec::new(),
+                role: None,
                 created_at: DateTime::UNIX_EPOCH,
             }],
             sessions: vec![
@@ -1403,6 +1436,7 @@ mod tests {
                 created_at: DateTime::UNIX_EPOCH,
             }],
             world: None,
+            society: None,
             images: vec![ExportedImage {
                 sha256: KEY.into(),
                 format: ImageFormat::Png,

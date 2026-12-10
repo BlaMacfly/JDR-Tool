@@ -68,9 +68,10 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
 |---|---|---|---|
 | `crates/jdr-core` | Types du domaine (campagne, code d'accès, identifiants typés) et règles de validation. | `jdr-dice`, `serde`, `uuid`, `chrono` | faire d'entrée/sortie, dépendre d'un runtime asynchrone, d'une base ou d'une interface |
 | `crates/jdr-dice` | Moteur de dés : lecture d'un lancer (`3d6!kh2+5`), bornes, tirage avec une source de hasard fournie par l'appelant. Le serveur tire, l'interface vérifie la saisie et calcule les bornes avec le même code. | `serde`, `thiserror` | faire d'entrée/sortie, choisir lui-même sa source de hasard |
+| `crates/jdr-simulation` | Simulation du monde : à partir d'un instantané (factions, relations, territoires, événements en attente) et des réglages du MJ, propose des événements selon des règles fixes et des événements personnalisés. Le hasard est fourni par l'appelant. | `jdr-core` | écrire quoi que ce soit, choisir lui-même sa source de hasard |
 | `crates/jdr-shared` | Protocole : routes de l'API, corps des requêtes et réponses, format d'erreur. | `jdr-core`, `jdr-dice` | contenir de la logique métier |
 | `crates/jdr-db` | Schéma, migrations, requêtes SQL. Seule crate qui connaît SQL. | `jdr-core`, `sqlx` | exposer des types SQL à ses appelants, valider des règles métier |
-| `crates/jdr-server` | API HTTP, autorisations, garde-fous réseau, service de l'interface embarquée. Bibliothèque + binaire `jdr-server`. | `jdr-core`, `jdr-shared`, `jdr-db`, `axum` | contenir des règles métier qui devraient être dans le cœur |
+| `crates/jdr-server` | API HTTP, autorisations, garde-fous réseau, service de l'interface embarquée. Bibliothèque + binaire `jdr-server`. | `jdr-core`, `jdr-shared`, `jdr-db`, `jdr-simulation`, `axum` | contenir des règles métier qui devraient être dans le cœur |
 | `crates/jdr-net` | Connexion à distance sans redirection de port : nœud pair à pair (iroh, QUIC, percement de NAT, relais de secours), codes d'invitation, HTTP sur flux QUIC (hébergement et tunnel côté joueur), téléchargement vérifié et reprenable des packs de ressources. | `jdr-shared`, `iroh`, `hyper`, `axum` | connaître la base ou les règles métier : il transporte, le serveur décide |
 | `apps/frontend` | Interface (Leptos, WebAssembly). | `jdr-core`, `jdr-shared`, `jdr-dice` | accéder aux données autrement que par l'API |
 | `apps/native` | Application native Tauri : démarre le serveur local et ouvre la fenêtre. | `jdr-server`, `tauri` | offrir à l'interface un accès aux données qui contourne l'API |
@@ -269,7 +270,7 @@ coquilles vides ne documente rien.
 |---|---|---|
 | 3 | personnages, rangs qualitatifs, inventaire, équipement, journal | fait : modules de `jdr-core` (`sheet`, `stats`, `abilities`, `inventory`, `journal`) |
 | 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | fait : modules de `jdr-core` (`world`, `maps`, `fog`, `export_world`) + moteur de rendu `apps/frontend/src/map_canvas.rs` |
-| 5 | PNJ, factions, relations, événements, simulation | `crates/jdr-world`, `crates/jdr-simulation` (pur) |
+| 5 | PNJ, factions, relations, événements, simulation | fait : modules de `jdr-core` (`society`, `chronicle`, `export_society`) + moteur pur `crates/jdr-simulation` |
 | 6 | moteur de règles déclaratif, magie | `crates/jdr-rules` (pur) |
 | 7 | synchronisation temps réel ; connexion sans redirection de port ✅ | `jdr-shared` (messages), `jdr-server::realtime` ; `crates/jdr-net` ✅ |
 
@@ -277,7 +278,9 @@ Chaque moteur (dés, règles, simulation) reste une crate pure : il se teste san
 serveur ni interface, et tourne à l'identique sur toutes les plateformes. Les
 phases 3 et 4 n'ont pas apporté de moteur mais des types et des règles de
 validation partagés par tous : ils sont restés dans `jdr-core`, déjà pur, où
-une crate de plus n'aurait rien isolé.
+une crate de plus n'aurait rien isolé. La phase 5 a fait de même pour les
+habitants du monde et la chronique ; seul son moteur, la simulation, a sa
+crate.
 
 ## Chaîne de construction
 

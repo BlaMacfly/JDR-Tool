@@ -32,6 +32,8 @@ décrit pour qui voudrait lire ou produire ces fichiers avec un autre outil.
 | historique de la campagne | la musique d'ambiance en cours (un état du moment) |
 | univers : types de lieux, arbre des lieux (fiches, images, voisins, ce qui est montré aux joueurs) | le **brouillard propre à chaque joueur** (les joueurs ne voyagent pas avec la campagne) ; seul celui du groupe est exporté |
 | cartes : réglages, fond en tuiles, calques, éléments, brouillard du groupe | un fond de carte dont l'envoi n'était pas terminé (la carte est exportée vierge) |
+| rôle des personnages (PNJ, créatures, modèles, lieu où ils se trouvent), factions et emblèmes, relations, liens entre personnages | la date du prochain tour automatique (les tours reprennent à partir de l'import) |
+| chronique du monde (effets compris, avec de quoi les annuler) et réglages de la simulation | |
 
 Le fichier contient les **notes privées du MJ** : il se garde et se transmet
 comme elles.
@@ -51,6 +53,7 @@ comme elles.
   "journal": [ … ],
   "history": [ … ],
   "world": { … },
+  "society": { … },
   "images": [ … ]
 }
 ```
@@ -68,6 +71,7 @@ comme elles.
 | `journal` | liste, facultative (`[]`) | son journal, du plus ancien au plus récent |
 | `history` | liste, facultative (`[]`) | son historique, du plus ancien au plus récent |
 | `world` | objet ou `null`, facultatif | son univers et ses cartes ; absent : la campagne importée reçoit les types de lieux par défaut, sans lieu ni carte |
+| `society` | objet ou `null`, facultatif | factions, relations, liens, chronique et simulation ; absent : rien de tout cela |
 | `images` | liste, facultative (`[]`) | les images utilisées, chacune une fois |
 
 ### `campaign`
@@ -192,6 +196,7 @@ haut (1 à 30 rangs), chacun :
 | `stats` | liste, facultative | ses rangs, voir ci-dessous |
 | `abilities` | liste, facultative | ses compétences et capacités |
 | `inventory` | liste, facultative | son inventaire, dans l'ordre |
+| `role` | objet ou `null`, facultatif | son rôle dans le monde, voir ci-dessous ; absent : personnage joueur |
 | `created_at` | date | création |
 
 `sheet` : tous les champs sont facultatifs (vides par défaut) et soumis aux
@@ -203,6 +208,17 @@ limites décrites dans `DATABASE.md` (table `characters`).
 | `appearance`, `backstory`, `reputation`, `wounds` | texte |
 | `level`, `experience` | entier ≥ 0 ou `null` |
 | `titles`, `physical_states`, `mental_states`, `temporary_effects`, `curses`, `blessings` | liste de textes |
+
+`role` : genre du personnage et ce qui va avec. Tous les champs sont
+facultatifs.
+
+| Champ | Type | Description |
+|---|---|---|
+| `kind` | code (`player`) | `player`, `npc`, `merchant`, `inhabitant`, `guard`, `noble`, `ruler`, `monster`, `creature`, `enemy` ou `boss` |
+| `template` | booléen (`false`) | modèle dont on tire des copies, jamais joué lui-même |
+| `revealed` | booléen (`false`) | PNJ ou créature connu des joueurs (sans effet pour un personnage joueur) |
+| `location` | place ou `null` | lieu où il se trouve, dans `world.locations` |
+| `details` | objet | `behavior` (2 000 caractères max.), `dialogues` (50 répliques de 500 caractères au plus), `danger` (comme pour un lieu, ou `null`) |
 
 `stats[]` : une entrée au plus par statistique ; une statistique absente n'est
 pas évaluée.
@@ -361,6 +377,110 @@ doit correspondre aux dimensions de la carte.
 | `character` | place ou `null`, facultatif | personnage qu'il représente (pion, genre `character` seulement) |
 | `secret` | booléen, facultatif (`false`) | caché aux joueurs, quel que soit son calque |
 
+### `society`
+
+Les habitants du monde et ce qui leur arrive : factions, relations entre
+elles, liens entre personnages, chronique et réglages de la simulation. Les
+personnages eux-mêmes sont dans `characters` (avec leur `role`) ; les lieux,
+dans `world.locations`.
+
+| Champ | Type | Description |
+|---|---|---|
+| `factions` | liste, facultative (`[]`) | factions (300 au plus) |
+| `relations` | liste, facultative (`[]`) | relations entre deux factions, une par paire |
+| `bonds` | liste, facultative (`[]`) | liens entre deux personnages (5 000 au plus) |
+| `events` | liste, facultative (`[]`) | chronique, **du plus ancien au plus récent** (10 000 au plus) |
+| `simulation` | objet ou `null`, facultatif | réglages et avancement de la simulation ; absent : simulation hors service |
+
+Un modèle de personnage (`role.template`) n'appartient à aucune faction, n'a
+pas de lien et ne figure dans aucun événement.
+
+`factions[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `name` | texte | nom (1 à 120 caractères) |
+| `kind` | code | `kingdom`, `empire`, `guild`, `organization`, `army`, `religion`, `noble_house`, `people`, `civilization`, `corporation`, `criminal` ou `other` |
+| `emblem` | empreinte ou `null`, facultatif | son emblème, parmi `images` |
+| `details` | objet, facultatif | `description`, `history`, `gm_notes` (10 000 caractères max. chacun), `resources`, `objectives` (2 000 max.) |
+| `leader` | place ou `null`, facultatif | son dirigeant, dans `characters` |
+| `power`, `stability` | entiers | jauges de 0 à 100 |
+| `revealed` | booléen, facultatif (`false`) | connue des joueurs |
+| `members` | liste, facultative (`[]`) | membres (500 au plus) : `character` (place) et `role` (80 caractères max.) |
+| `territory` | liste de places, facultative (`[]`) | lieux qu'elle contrôle, dans `world.locations` ; **un lieu n'a qu'un maître** |
+
+`relations[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `a`, `b` | places | les deux factions (distinctes), dans `factions` |
+| `standing` | code | la vérité : `allied`, `very_friendly`, `friendly`, `neutral`, `wary`, `rival`, `hostile` ou `at_war` |
+| `official` | code ou `null`, facultatif | la façade qu'en voit le public ; `null` : pas de façade |
+| `value` | entier ou `null`, facultatif | valeur interne, de −100 à 100 |
+| `secrecy` | code, facultatif (`public`) | `public`, `secret` ou `gm_only` |
+| `known_by` | liste de places, facultative (`[]`) | personnages qui connaissent la vérité (100 au plus) |
+| `note` | texte, facultatif | 500 caractères max. |
+
+`bonds[]` : un lien de chaque genre au plus entre deux personnages, dans un
+sens donné.
+
+| Champ | Type | Description |
+|---|---|---|
+| `from`, `to` | places | les deux personnages (distincts), dans `characters` |
+| `kind` | code | `friendship`, `love`, `rivalry`, `trust`, `distrust`, `respect`, `hatred`, `loyalty`, `debt`, `betrayal` ou `kinship` |
+| `intensity` | entier | de 1 à 5 |
+| `secrecy` | code, facultatif (`public`) | `public`, `private` (connu des intéressés) ou `gm_only` |
+| `note` | texte, facultatif | 500 caractères max. |
+
+`events[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `kind` | code | genre : `war_preparation`, `war_declared`, `conquest`, `territory_lost`, `treaty`, `alliance`, `rapprochement`, `diplomatic_break`, `rebellion`, `coup`, `leader_change`, `assassination`, `crisis`, `shortage`, `influence`, `recovery` ou `other` |
+| `title` | texte | 1 à 160 caractères |
+| `description` | texte, facultatif | récit (10 000 caractères max.) |
+| `date` | texte, facultatif | date dans le monde, libre (80 caractères max.) |
+| `public` | booléen, facultatif (`false`) | connu des joueurs |
+| `factions`, `locations`, `characters` | listes de places, facultatives | ce qu'il concerne (50 au plus en tout) ; les cibles de ses effets s'y ajoutent |
+| `effects` | liste, facultative (`[]`) | ce qu'il change dans le monde (30 au plus), voir ci-dessous |
+| `status` | code | `proposed` (attend le MJ), `applied`, `narrative` (pour le récit, sans effets), `cancelled` ou `rejected` |
+| `origin` | code | `gm` ou `simulation` |
+| `rule` | code ou `null`, facultatif | règle de la simulation qui l'a produit (seulement pour `simulation`) |
+| `turn` | entier ou `null`, facultatif | tour de simulation |
+| `created_at` | date | création |
+
+Chaque entrée de `effects` vaut `{ "effect": …, "before": … }`. `effect` a un
+champ `type` :
+
+| `type` | Champs | Effet |
+|---|---|---|
+| `standing` | `a`, `b` (factions), `standing` (code ou `null`) | relation entre deux factions ; `null` : plus de relation |
+| `territory` | `location`, `faction` (ou `null`) | maître d'un lieu |
+| `leader` | `faction`, `leader` (personnage ou `null`) | dirigeant d'une faction |
+| `power`, `stability` | `faction`, `value` (0 à 100) | jauge d'une faction |
+| `bond` | `from`, `to` (personnages), `kind`, `intensity` (1 à 5 ou `null`) | lien entre deux personnages ; `null` : plus de lien |
+
+`before` est l'état que l'effet a remplacé, de même `type` et sur la même
+chose. Il est **exigé** pour un événement `applied` et ignoré sinon. Les
+effets d'un événement appliqué ne sont **pas rejoués** à l'import (l'état
+exporté les contient déjà) : `before` permet de les annuler ensuite.
+
+`simulation` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `settings` | objet | réglages, voir ci-dessous |
+| `turn` | entier, facultatif (`0`) | tours déjà joués |
+| `last_tick` | date ou `null`, facultatif | dernier tour joué |
+
+`settings` : `enabled`, `paused`, `auto_apply` (booléens), `interval_hours`
+(0 à 720 ; 0 : à la demande seulement), `per_tick` (1 à 20), `max_pending`
+(1 à 100), `rules` (une entrée par règle : `rule`, `enabled`, `chance` de 0 à
+100) et `custom` (événements personnalisés, 30 au plus : `title`, `kind`,
+`description`, `target` — code de genre de faction ou `null` —, `chance`,
+`power` et `stability` de −50 à 50, `enabled`). Les tours automatiques
+reprennent à partir de l'import.
+
 ### `images[]`
 
 | Champ | Type | Description |
@@ -395,7 +515,11 @@ fichier refusé ne crée rien, et le refus est expliqué.
    pour l'univers : un lieu après celui qui le contient, profondeur et nombre
    de voisins bornés, fond de carte complet ou absent, brouillard aux
    dimensions de la carte, pas d'élément sur le calque du brouillard, pas de
-   carte qui mène à elle-même.
+   carte qui mène à elle-même ; pour les habitants du monde : un lieu sans
+   second maître, une relation par paire de factions, un lien de chaque genre
+   par paire de personnages, pas de modèle dans une faction, un lien ou un
+   événement, l'état remplacé d'un effet appliqué présent et portant sur la
+   même chose.
 5. **Images** : chaque image utilisée est décodée du base64, contrôlée comme un
    envoi d'image (format réel lu dans le contenu, PNG, JPEG, WebP ou GIF,
    10 Mo et 8 192 pixels de côté au plus) et son empreinte recalculée doit

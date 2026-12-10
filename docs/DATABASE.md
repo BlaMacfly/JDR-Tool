@@ -231,6 +231,11 @@ Personnages d'une campagne.
 | `portrait_id` | TEXT | → `assets`, mise à `NULL` si l'image disparaît | portrait |
 | `sheet` | TEXT | JSON, défaut `'{}'` | reste de la fiche (`CharacterSheet`) : identité détaillée, progression, état ; `{}` donne une fiche vide |
 | `owner_id` | TEXT | → `users`, mise à `NULL`, indexée | joueur à qui le personnage est confié |
+| `kind` | TEXT | `player` \| `npc` \| `merchant` \| `inhabitant` \| `guard` \| `noble` \| `ruler` \| `monster` \| `creature` \| `enemy` \| `boss`, défaut `player` | genre ; seul un personnage joueur se confie à un joueur |
+| `template` | INTEGER | 0 ou 1 | modèle : sert à créer des personnages semblables, jamais joué ni membre de rien |
+| `revealed` | INTEGER | 0 ou 1 | PNJ ou créature connu des joueurs |
+| `location_id` | TEXT | → `locations`, mise à `NULL`, indexée | lieu où il se trouve |
+| `npc` | TEXT | JSON, défaut `'{}'` | comportement, répliques, niveau de danger (`NpcDetails`) |
 | `created_at`, `updated_at` | TEXT | | création, dernière modification |
 
 Un personnage n'est confié qu'à un **joueur accepté** de sa campagne : la
@@ -694,6 +699,95 @@ user_id)`, deux masques de bits, `revealed` (révélé à lui seul) et `hidden`
 - **Export** : tout, sauf le brouillard propre à chaque joueur (voir
   [EXPORT_FORMAT.md](EXPORT_FORMAT.md)).
 
+### Monde vivant : `factions`, `faction_members`, `faction_territories`, `faction_relations`, `faction_relation_witnesses`, `character_bonds`, `world_events`, `world_event_links`, `world_simulations`
+
+Habitants du monde, politique et chronique (migration `0014_society.sql`). Les
+PNJ, créatures et adversaires sont des personnages (table `characters`,
+colonnes de rôle ci-dessus) : ils ont la même fiche que ceux des joueurs.
+
+**`factions`** : royaumes, guildes, religions…
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade | campagne |
+| `name` | TEXT | non vide | nom (120 caractères max.) |
+| `kind` | TEXT | `kingdom` \| `empire` \| `guild` \| `organization` \| `army` \| `religion` \| `noble_house` \| `people` \| `civilization` \| `corporation` \| `criminal` \| `other` | genre |
+| `emblem_id` | TEXT | → `assets`, mise à `NULL` | emblème |
+| `details` | TEXT | JSON, défaut `'{}'` | description, histoire, ressources, objectifs, notes du MJ (`FactionDetails`) |
+| `leader_id` | TEXT | → `characters`, mise à `NULL` | dirigeant |
+| `power`, `stability` | INTEGER | 0 à 100, défaut 50 | jauges, lues et changées par les événements |
+| `revealed` | INTEGER | 0 ou 1 | connue des joueurs |
+| `created_at`, `updated_at` | TEXT | | |
+
+- **`faction_members`** (`faction_id`, `character_id`, `position`, `role`) :
+  membres dans l'ordre choisi, un rôle libre de 80 caractères. Un modèle de
+  personnage n'est membre de rien.
+- **`faction_territories`** (`location_id` clé primaire, `faction_id`) : les
+  lieux d'une faction ; **un lieu n'a qu'un maître**, la clé primaire le
+  garantit.
+- **`faction_relations`** : une ligne par paire, `faction_a < faction_b`
+  (contrainte `CHECK`) ; `standing` est la vérité, `official` la façade
+  facultative, `value` une valeur interne facultative (−100 à 100), `secrecy`
+  `public`, `secret` ou `gm_only`. **`faction_relation_witnesses`** : les
+  personnages qui connaissent la vérité d'une relation secrète.
+- **`character_bonds`** : liens **orientés** entre deux personnages
+  distincts (`from_id` éprouve `kind` envers `to_id`), intensité de 1 à 5,
+  `secrecy` `public`, `private` (connu des intéressés) ou `gm_only` ; un lien
+  de chaque genre au plus par paire orientée (`UNIQUE`).
+
+**`world_events`** : la chronique.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade ; indexée avec `created_at` | campagne |
+| `kind` | TEXT | non vide | genre (`war_declared`, `coup`, `crisis`…) ; un code inconnu se lit `other` |
+| `title`, `description`, `date` | TEXT | titre non vide | titre (160), récit (10 000), date libre dans le monde (80) |
+| `public` | INTEGER | 0 ou 1 | dans la chronique des joueurs |
+| `effects` | TEXT | JSON, défaut `'[]'` | liste d'`AppliedEffect` : l'effet, et l'état qu'il a remplacé s'il est appliqué |
+| `status` | TEXT | `proposed` \| `applied` \| `narrative` \| `cancelled` \| `rejected` | état |
+| `origin` | TEXT | `gm` \| `simulation` | auteur |
+| `rule`, `turn` | TEXT, INTEGER | facultatifs | règle et tour de la simulation qui l'a proposé |
+| `created_at`, `updated_at` | TEXT | | |
+
+- **`world_event_links`** (`event_id`, `position`, et exactement un de
+  `faction_id`, `location_id`, `character_id`) : ce que concerne
+  l'événement ; les cibles de ses effets y figurent toujours. Supprimer une
+  faction, un lieu ou un personnage retire le lien ; les effets qui le
+  nommaient restent dans le JSON et ne peuvent plus être annulés.
+- **Appliquer** un événement change le monde et note, pour chaque effet,
+  l'état trouvé ; **annuler** le rétablit, dans la même transaction, et refuse
+  si quelque chose a changé depuis (le message nomme l'effet en cause). Un
+  événement appliqué ne se supprime pas et ses effets ne se modifient pas.
+
+**`world_simulations`** : une ligne par campagne dont la simulation a été
+réglée ; sans ligne, les réglages par défaut (hors service).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `campaign_id` | TEXT | clé primaire, → `campaigns`, cascade | campagne |
+| `settings` | TEXT | JSON | `SimulationSettings` : en service, suspendue, intervalle, application automatique, événements par tour, plafond des événements en attente, chance de chaque règle, événements personnalisés |
+| `turn` | INTEGER | ≥ 0 | tours joués |
+| `scheduled_since` | TEXT | facultatif | depuis quand les tours automatiques courent (mise en service, reprise, nouvel intervalle, import) ; `NULL` s'ils ne courent pas |
+| `last_tick_at` | TEXT | facultatif | dernier tour joué |
+| `updated_at` | TEXT | | |
+
+- Le serveur regarde **toutes les 5 minutes** (et à son démarrage) quelles campagnes ont un tour dû
+  (dernier tour ou `scheduled_since`, plus l'intervalle) et le joue. Un tour
+  vérifie le numéro lu avant de simuler : deux tours concurrents n'en font
+  qu'un. Plus de tour automatique tant que `max_pending` événements attendent
+  une décision.
+- **Ce que voit un joueur** est calculé par `jdr-core` (`player_society`,
+  `player_chronicle`) : factions révélées, PNJ et créatures révélés,
+  relations publiques (leur façade) et celles que ses personnages
+  connaissent (la vérité), liens publics et ceux de ses personnages,
+  événements publics, avec seulement les éléments qu'il connaît.
+- **Historique** : factions, relations, liens, événements (création,
+  modification, décision, suppression), réglages de la simulation et chaque
+  tour joué (avec le nombre d'événements proposés).
+- **Export** : tout (voir [EXPORT_FORMAT.md](EXPORT_FORMAT.md#society)).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -760,16 +854,6 @@ fichier, pour ne relire que ce qui change).
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
 créée par la phase indiquée, et ce document mis à jour à ce moment-là.
-
-### Phase 5 — monde vivant
-
-| Table | Contenu |
-|---|---|
-| `factions` | organisations : emblème, dirigeant, territoire, ressources, objectifs |
-| `faction_relations` | relation entre deux factions : niveau public, niveau réel, valeur interne facultative, visibilité |
-| `character_relations` | relations individuelles (amitié, dette, loyauté…) |
-| `world_events` | événements : type, date en jeu, entités touchées, état (proposé, validé, annulé) |
-| `simulation_rules` | règles de la simulation du monde (JSON déclaratif) |
 
 ### Phase 6 — règles et magie
 

@@ -30,8 +30,9 @@ Sommaire :
 22. [Univers et cartes : un arbre, des tuiles, un brouillard en cellules](#22-univers-et-cartes--un-arbre-des-tuiles-un-brouillard-en-cellules)
 23. [Rendu des cartes : Canvas 2D, mesuré](#23-rendu-des-cartes--canvas-2d-mesuré)
 24. [Connexion à distance : iroh, HTTP sur QUIC, packs vérifiés](#24-connexion-à-distance--iroh-http-sur-quic-packs-vérifiés)
-25. [Décisions ouvertes](#25-décisions-ouvertes)
-26. [Risques techniques identifiés](#26-risques-techniques-identifiés)
+25. [Monde vivant : des personnages d'un autre genre, des effets réversibles, une simulation pure](#25-monde-vivant--des-personnages-dun-autre-genre-des-effets-réversibles-une-simulation-pure)
+26. [Décisions ouvertes](#26-décisions-ouvertes)
+27. [Risques techniques identifiés](#27-risques-techniques-identifiés)
 
 ---
 
@@ -859,8 +860,10 @@ la musique décalée d'autant ; en ambiance, c'est sans conséquence.
   bordure, jusqu'à une tuile ou un élément de plus.
 - *Annulation* : l'annulation et le rétablissement de l'éditeur couvrent les
   éléments, pas les réglages de la carte, les calques ni le brouillard.
-- *En attendant la phase 5* : faction dominante, PNJ présents et événements
-  d'un lieu sont du texte libre.
+- *Fiche d'un lieu* : faction dominante, PNJ présents et événements restent
+  aussi des champs de texte libre ; depuis la phase 5, la fiche montre en plus
+  le vrai maître du lieu, les personnages qui s'y trouvent et les événements
+  qui le concernent (§25).
 - *Export* : le brouillard propre à chaque joueur ne suit pas la campagne
   exportée (les joueurs non plus) ; celui du groupe, si.
 - *Pas encore de temps réel* : la carte d'un joueur se relit toutes les cinq
@@ -1004,7 +1007,82 @@ et par un relais public, celui que ce relais accorde.
   (`unstable-net-report`) : version d'iroh fixée par `Cargo.lock`, à
   revérifier à chaque mise à jour.
 
-## 25. Décisions ouvertes
+## 25. Monde vivant : des personnages d'un autre genre, des effets réversibles, une simulation pure
+
+**Contexte.** La phase 5 fait vivre le monde : PNJ, créatures et boss,
+factions et leur politique, liens entre personnages, événements qui changent
+le monde, et une simulation qui en propose. Le cahier des charges exige que le
+MJ garde la main : rien ne change sans lui, tout se suspend, se valide et
+s'annule.
+
+**Décision.**
+
+- **Un PNJ est un personnage** (colonne `characters.kind`), pas une table à
+  part : il a la même fiche, les mêmes statistiques, compétences, inventaire
+  et portrait que ceux des joueurs, et tous les écrans existants le servent.
+  Son rôle (lieu, comportement, répliques, danger) s'ajoute en colonnes. Un
+  **modèle** est un personnage marqué `template` dont on tire des copies ; il
+  n'est jamais joué, ni membre d'une faction, ni lié à personne.
+- **Une relation par paire de factions**, rangée `faction_a < faction_b`
+  (contrainte de la base) : symétrique par construction, impossible à
+  dédoubler. Elle porte la **vérité** (`standing`), une **façade** facultative
+  (`official`) et qui la connaît (`secrecy`, `known_by`). Les liens entre
+  personnages sont au contraire **orientés** : Brom peut aimer Mira sans
+  retour.
+- **Ce que voit un joueur est calculé dans `jdr-core`** (`player_society`,
+  `player_chronicle`), à partir de tout le monde et de ses personnages : la
+  façade d'une relation publique, la vérité s'il la connaît, les seuls
+  membres, liens et éléments d'événement qu'il connaît. Le serveur n'envoie
+  que ce résultat ; les emblèmes et portraits d'éléments inconnus lui sont
+  refusés.
+- **Des effets réversibles.** Un événement porte des effets typés (relation,
+  maître d'un lieu, dirigeant, puissance, stabilité, lien). Les appliquer
+  note, dans la même transaction, l'état que chacun remplace ; annuler
+  rétablit ces états, **seulement si rien n'y a touché depuis** (sinon le
+  refus nomme l'effet en cause). Un événement appliqué ne se modifie ni ne se
+  supprime : on l'annule d'abord.
+- **La simulation est une crate pure** (`crates/jdr-simulation`) : elle lit
+  un instantané du monde (`WorldSnapshot`) et rend des propositions
+  (`Proposal`), sans rien écrire ni tirer elle-même au sort (la source de
+  hasard est fournie, comme pour les dés ; les tests en donnent une
+  scriptée). Ses règles sont fixes et lisibles (guerre entre factions
+  hostiles et puissantes, usure de la guerre, conquête, paix, crise, coup
+  d'État…), chacune avec une chance réglable, plus des événements
+  personnalisés du MJ. Une faction n'est concernée que par un événement par
+  tour, et pas du tout si un événement la concernant attend déjà une
+  décision.
+- **Le MJ décide.** Par défaut, une proposition attend sa validation ; il peut
+  permettre l'application automatique. Plus de tour automatique tant que trop
+  d'événements attendent (`max_pending`). Le serveur regarde toutes les cinq
+  minutes si un tour est dû ; un tour vérifie le numéro qu'il a lu, si bien
+  qu'un tour à la main et un tour automatique simultanés n'en font qu'un.
+- **Export** : tout voyage, chaque élément désigné par sa place ; les effets
+  d'un événement appliqué ne sont **pas rejoués** à l'import (l'état exporté
+  les contient) mais gardent leur état d'avant : on peut toujours les annuler
+  dans la campagne importée.
+
+**Écarté.**
+
+- *Une table pour les PNJ* : il aurait fallu dupliquer fiche, statistiques,
+  inventaire, et tous leurs écrans.
+- *Une simulation qui écrit directement* : impossible à suspendre ou à
+  valider proprement, et à tester sans base.
+- *Annuler en rejouant l'inverse sans vérifier* : écraserait les changements
+  faits depuis par le MJ.
+- *Une intelligence artificielle* : la simulation par règles suffit au cahier
+  des charges et reste explicable ; une autre source de propositions pourrait
+  produire les mêmes `Proposal` plus tard.
+
+**Ce que ça coûte.**
+
+- Un événement dont une cible a été supprimée garde ses effets dans le JSON
+  mais ne peut plus être annulé.
+- Les règles de la simulation sont simples : elles font bouger le monde, pas
+  le raconter finement ; le récit reste au MJ.
+- Pas encore de temps réel : la vue « Le monde » d'un joueur se relit toutes
+  les quinze secondes, en attendant la phase 7.
+
+## 26. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1055,7 +1133,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 26. Risques techniques identifiés
+## 27. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

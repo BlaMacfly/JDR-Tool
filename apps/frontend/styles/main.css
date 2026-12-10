@@ -4324,3 +4324,236 @@ textarea.input.item-short-text {
 .sync p {
     margin: 0.4rem 0;
 }
+
+/* ---- Chronique du monde et simulation (phase 5) ---- */
+
+.filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.75rem 0;
+}
+
+.filter-button {
+    padding: 0.2rem 0.65rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-sunken);
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.filter-button:hover {
+    border-color: var(--gold-700);
+}
+
+.filter-button.selected {
+    border-color: var(--gold-400);
+    background: var(--gold-900);
+    color: var(--gold-300);
+}
+
+.button.selected {
+    border-color: var(--gold-400);
+}
+
+.event-item {
+    align-items: center;
+}
+
+.event-status {
+    flex-shrink: 0;
+    font-size: 0.75rem;
+}
+
+.event-proposed {
+    color: var(--gold-300);
+    border-color: var(--gold-700);
+    background: var(--gold-900);
+}
+
+.event-applied {
+    color: var(--verdant);
+    border-color: rgba(111, 191, 142, 0.5);
+    background: var(--verdant-soft);
+}
+
+.event-narrative {
+    color: var(--arcane);
+    border-color: rgba(143, 132, 255, 0.5);
+    background: var(--arcane-soft);
+}
+
+.event-cancelled,
+.event-rejected {
+    color: var(--ink-faint);
+    border-color: var(--border);
+    background: var(--surface-sunken);
+}
+
+.effect-list,
+.effect-summary,
+.custom-rules {
+    list-style: none;
+    margin: 0.5rem 0;
+    padding: 0;
+    display: grid;
+    gap: 0.6rem;
+}
+
+.effect-row,
+.custom-rule {
+    padding: 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+}
+
+.effect-row.invalid {
+    border-color: var(--ember);
+}
+
+.effect-head {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.5rem;
+}
+
+.effect-head select {
+    flex: 1;
+}
+
+.effect-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.5rem;
+    align-items: center;
+}
+
+.effect-fields select {
+    flex: 1 1 10rem;
+    width: auto;
+}
+
+.effect-word {
+    color: var(--ink-faint);
+    font-size: 0.9rem;
+}
+
+.effect-gauge {
+    display: flex;
+    flex: 1 1 12rem;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.9rem;
+}
+
+.effect-summary li {
+    padding: 0.4rem 0.6rem;
+    border-left: 3px solid var(--verdant);
+    background: var(--surface-sunken);
+}
+
+.decision {
+    margin-top: 1rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+}
+
+.custom-rule-numbers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 0.5rem;
+}
+
+.rule-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.rule-table td {
+    padding: 0.45rem 0.25rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+}
+
+.rule-chance {
+    width: 7rem;
+    white-space: nowrap;
+}
+
+.rule-chance input {
+    width: 4.5rem;
+    display: inline-block;
+}
+
+.location-links {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.35rem 1rem;
+    margin: 0.5rem 0 0;
+}
+
+.location-links dt {
+    color: var(--ink-faint);
+}
+
+.location-links dd {
+    margin: 0;
+}
+
+.society-list {
+    list-style: none;
+    margin: 0 0 1rem;
+    padding: 0;
+    display: grid;
+    gap: 0.4rem;
+}
+
+.society-entry summary {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    cursor: pointer;
+    padding: 0.3rem 0;
+}
+
+.society-name {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.society-details {
+    padding: 0.25rem 0 0.75rem 0.5rem;
+    border-left: 2px solid var(--border-gold);
+    margin-left: 1rem;
+}
+
+.chronicle {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.75rem;
+}
+
+.chronicle-entry {
+    padding-left: 0.75rem;
+    border-left: 2px solid var(--gold-700);
+}
+
+.chronicle-entry p {
+    margin: 0.15rem 0;
+}
+
+.chronicle-head {
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.chronicle-date {
+    color: var(--gold-300);
+}

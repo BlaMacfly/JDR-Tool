@@ -25,6 +25,7 @@ use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::journal::{JournalPanel, JournalSide};
+use crate::pages::player_society::PlayerSocietyPanel;
 use crate::pages::player_world::{PlayerMapSlot, PlayerWorldPanel, map_open};
 use crate::pages::remote::TunnelBanner;
 use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
@@ -288,6 +289,7 @@ fn PlayerCampaign() -> impl IntoView {
                     </div>
                 })}
                 {move || id.get().map(|campaign| view! { <PlayerWorldPanel campaign=campaign /> })}
+                {move || id.get().map(|campaign| view! { <PlayerSocietyPanel campaign=campaign /> })}
                 {move || id.get().map(|campaign| view! {
                     <JournalPanel campaign=campaign side=JournalSide::Player active=Signal::derive(|| true) />
                 })}

@@ -17,6 +17,7 @@ mod chronicle;
 mod convert;
 mod dice;
 mod export;
+mod export_society;
 mod history;
 mod inventory;
 mod journal;

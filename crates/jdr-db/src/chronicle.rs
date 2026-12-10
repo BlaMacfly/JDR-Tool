@@ -89,11 +89,11 @@ struct SimulationRow {
     last_tick_at: Option<String>,
 }
 
-fn effects_json(effects: &[AppliedEffect]) -> DbResult<String> {
+pub(crate) fn effects_json(effects: &[AppliedEffect]) -> DbResult<String> {
     serde_json::to_string(effects).map_err(|e| corrupt("world_events.effects", e.to_string()))
 }
 
-fn settings_json(settings: &SimulationSettings) -> DbResult<String> {
+pub(crate) fn settings_json(settings: &SimulationSettings) -> DbResult<String> {
     serde_json::to_string(settings)
         .map_err(|e| corrupt("world_simulations.settings", e.to_string()))
 }
@@ -216,7 +216,7 @@ async fn event_of(
     event_from(row, own)
 }
 
-async fn replace_links(
+pub(crate) async fn replace_links(
     conn: &mut SqliteConnection,
     id: WorldEventId,
     draft: &WorldEventDraft,
@@ -705,7 +705,7 @@ async fn insert_event(
     Ok(Ok(id))
 }
 
-fn schedulable(settings: &SimulationSettings) -> bool {
+pub(crate) fn schedulable(settings: &SimulationSettings) -> bool {
     settings.enabled && !settings.paused && settings.interval_hours > 0
 }
 
@@ -967,7 +967,7 @@ impl Database {
     /// Campagnes dont un tour automatique est dû à cette date.
     pub async fn simulations_due(&self, at: DateTime<Utc>) -> DbResult<Vec<CampaignId>> {
         let rows: Vec<DueRow> = sqlx::query_as(
-            "SELECT campaign_id, settings, turn, scheduled_since, last_tick_at              FROM world_simulations",
+            "SELECT campaign_id, settings, turn, scheduled_since, last_tick_at FROM world_simulations",
         )
         .fetch_all(&self.pool)
         .await?;
