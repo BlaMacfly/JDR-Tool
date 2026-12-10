@@ -13,6 +13,8 @@ jdr-core.workspace = true
 jdr-shared.workspace = true
 jdr-db.workspace = true
 jdr-dice.workspace = true
+jdr-simulation.workspace = true
+jdr-net.workspace = true
 serde.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
@@ -22,7 +24,9 @@ tracing.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 axum = { version = "0.8", features = ["macros"] }
-tower-http = { version = "0.7", features = ["trace"] }
+tower-http = { version = "0.7", features = ["trace", "fs"] }
+tower = { version = "0.5", features = ["util"] }
+blake3 = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2"
@@ -40,6 +44,10 @@ if-addrs = "0.16.0"
 directories = "6"
 
 [dev-dependencies]
+jdr-net.workspace = true
+iroh = { version = "1.6", features = ["test-utils"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tokio = { workspace = true, features = ["io-util"] }
 serde_json.workspace = true
 tower = { version = "0.5", features = ["util"] }

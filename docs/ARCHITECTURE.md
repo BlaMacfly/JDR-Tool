@@ -71,6 +71,7 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
 | `crates/jdr-shared` | Protocole : routes de l'API, corps des requêtes et réponses, format d'erreur. | `jdr-core`, `jdr-dice` | contenir de la logique métier |
 | `crates/jdr-db` | Schéma, migrations, requêtes SQL. Seule crate qui connaît SQL. | `jdr-core`, `sqlx` | exposer des types SQL à ses appelants, valider des règles métier |
 | `crates/jdr-server` | API HTTP, autorisations, garde-fous réseau, service de l'interface embarquée. Bibliothèque + binaire `jdr-server`. | `jdr-core`, `jdr-shared`, `jdr-db`, `axum` | contenir des règles métier qui devraient être dans le cœur |
+| `crates/jdr-net` | Connexion à distance sans redirection de port : nœud pair à pair (iroh, QUIC, percement de NAT, relais de secours), codes d'invitation, HTTP sur flux QUIC (hébergement et tunnel côté joueur), téléchargement vérifié et reprenable des packs de ressources. | `jdr-shared`, `iroh`, `hyper`, `axum` | connaître la base ou les règles métier : il transporte, le serveur décide |
 | `apps/frontend` | Interface (Leptos, WebAssembly). | `jdr-core`, `jdr-shared`, `jdr-dice` | accéder aux données autrement que par l'API |
 | `apps/native` | Application native Tauri : démarre le serveur local et ouvre la fenêtre. | `jdr-server`, `tauri` | offrir à l'interface un accès aux données qui contourne l'API |
 
@@ -93,7 +94,7 @@ de protocole casse la compilation de l'interface au lieu de casser à l'exécuti
 | Mode | Qui lance le serveur | Écoute | Données |
 |---|---|---|---|
 | **Local** | l'application native | `127.0.0.1:17878` (port de repli attribué par le système) | dossier de données de l'utilisateur |
-| **Hébergé par le MJ** | l'application native ou `jdr-server` sur le poste du MJ | en plus de l'écoute locale, partage sur le réseau (`0.0.0.0:17879` par défaut) ouvert depuis les réglages du MJ ; Internet sans réglage de la box : phase 7 | poste du MJ |
+| **Hébergé par le MJ** | l'application native ou `jdr-server` sur le poste du MJ | en plus de l'écoute locale, partage sur le réseau (`0.0.0.0:17879` par défaut) ouvert depuis les réglages du MJ ; **connexion à distance** par Internet sans réglage de la box (voir ci-dessous) | poste du MJ |
 | **Serveur distant** *(phases 2 et 7)* | `jdr-server` sur un VPS | Internet | serveur du MJ |
 
 Dans les trois cas le MJ garde ses données : il n'y a aucun service central, et
@@ -113,6 +114,42 @@ entre-temps, le serveur démarre quand même et le signale dans les réglages. L
 adresses proposées aux joueurs viennent de la liste des cartes réseau, classées
 (réseau local, Hamachi, ZeroTier, Tailscale, machines virtuelles).
 
+**Connexion à distance sans redirection de port.** Le MJ l'active dans ses
+réglages (module `jdr-server::remote`, crate `jdr-net`). Son serveur devient un
+nœud pair à pair, désigné par une clé publique stable (`cle-distance.key`) ;
+il donne à ses joueurs un **code d'invitation** (`jdr1-…`). Dans l'application
+d'un joueur, ce code ouvre un **tunnel** : une adresse locale
+(`http://127.77.0.x:port`) où s'affiche l'interface du serveur du MJ, chaque
+requête traversant une connexion QUIC chiffrée de bout en bout.
+
+```text
+ application du joueur                                   serveur du MJ
+ ┌──────────────────────────┐                          ┌──────────────────────┐
+ │ fenêtre → 127.77.0.1:p   │  QUIC chiffré (iroh)     │ jdr-net::host        │
+ │ jdr-net::tunnel ─────────┼──── direct, NAT percé ───┼→ un flux = une       │
+ │  ├ /api/tunnel/…         │  ou par un relais        │  connexion HTTP      │
+ │  └ packs-recus/ (cache)  │  (public ou auto-hébergé)│→ routeur jdr-server  │
+ └──────────────────────────┘                          └──────────────────────┘
+```
+
+- **Établissement** : les deux nœuds joignent leur relais de rattachement,
+  échangent leurs adresses, tentent le percement de NAT (UDP) en s'aidant de
+  l'UPnP, du NAT-PMP ou du PCP ; le trafic bascule sur le chemin direct dès
+  qu'il existe et reste sur le relais sinon. Le tunnel se reconnecte de
+  lui-même si la connexion tombe.
+- **Identité des joueurs à distance** : chaque pair reçoit une adresse
+  virtuelle `fd4a:4452:…` dérivée de sa clé. Elle n'est jamais locale : la
+  connexion du MJ sans mot de passe est impossible à travers le tunnel, et les
+  limites par adresse s'appliquent à chaque joueur.
+- **Packs de ressources** : sous-dossiers de `packs/`, dans le dossier de
+  données du MJ ; chaque campagne désigne les siens. À l'ouverture de la page
+  de la campagne, l'application du joueur télécharge ceux qui manquent dans
+  `packs-recus/<clé du serveur>/`, quatre fichiers à la fois, avec reprise
+  (`Range`) et vérification BLAKE3, puis les sert elle-même depuis le disque.
+- Les joueurs **par navigateur seul** ne peuvent pas utiliser cette connexion
+  (un navigateur ne fait pas de percement de NAT) : pour eux, partage sur le
+  réseau local, réseau privé virtuel, ou serveur distant.
+
 ### Dossier de données
 
 | Plateforme | Emplacement |
@@ -122,7 +159,11 @@ adresses proposées aux joueurs viennent de la liste des cartes réseau, classé
 | Android | dossier privé de l'application (`…/data/`) |
 
 Il contient `jdr-tool.db` (la base), `jdr-tool.log` (journal de l'application
-native), `reseau.json` (partage sur le réseau) et le dossier `sauvegardes`
+native), `reseau.json` (partage sur le réseau), `distance.json` et
+`cle-distance.key` (connexion à distance ; la clé fait l'adresse du serveur, à
+ne pas copier sur une autre machine), les dossiers `packs` (packs de ressources
+du MJ) et `packs-recus` (packs téléchargés depuis les serveurs d'autres MJ), et
+le dossier `sauvegardes`
 (copies complètes de la base, voir [DATABASE.md](DATABASE.md#sauvegardes)). L'application de bureau et le binaire
 `jdr-server` utilisent le même dossier par défaut : ils partagent donc les
 mêmes campagnes et les mêmes sauvegardes.
@@ -230,7 +271,7 @@ coquilles vides ne documente rien.
 | 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | fait : modules de `jdr-core` (`world`, `maps`, `fog`, `export_world`) + moteur de rendu `apps/frontend/src/map_canvas.rs` |
 | 5 | PNJ, factions, relations, événements, simulation | `crates/jdr-world`, `crates/jdr-simulation` (pur) |
 | 6 | moteur de règles déclaratif, magie | `crates/jdr-rules` (pur) |
-| 7 | synchronisation temps réel, connexion sans redirection de port | `jdr-shared` (messages), `jdr-server::realtime`, `crates/jdr-relay` |
+| 7 | synchronisation temps réel ; connexion sans redirection de port ✅ | `jdr-shared` (messages), `jdr-server::realtime` ; `crates/jdr-net` ✅ |
 
 Chaque moteur (dés, règles, simulation) reste une crate pure : il se teste sans
 serveur ni interface, et tourne à l'identique sur toutes les plateformes. Les

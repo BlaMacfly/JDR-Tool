@@ -110,6 +110,25 @@ actions! {
     CharacterTransferredOut => "character_transferred_out", "transféré vers";
     CharacterTransferredIn => "character_transferred_in", "reçu de";
     CharacterDeleted => "character_deleted", "personnage supprimé";
+    CharacterRoleChanged => "character_role_changed", "rôle dans le monde modifié";
+    TemplateCopied => "template_copied", "créé à partir du modèle";
+    FactionCreated => "faction_created", "faction créée";
+    FactionUpdated => "faction_updated", "faction modifiée";
+    FactionEmblemChanged => "faction_emblem_changed", "emblème changé";
+    FactionDeleted => "faction_deleted", "faction supprimée";
+    FactionRelationChanged => "faction_relation_changed", "relation entre factions modifiée";
+    BondCreated => "bond_created", "lien entre personnages créé";
+    BondUpdated => "bond_updated", "lien entre personnages modifié";
+    BondDeleted => "bond_deleted", "lien entre personnages supprimé";
+    EventCreated => "event_created", "événement du monde créé";
+    EventUpdated => "event_updated", "événement du monde modifié";
+    EventApplied => "event_applied", "événement appliqué";
+    EventRejected => "event_rejected", "événement rejeté";
+    EventCancelled => "event_cancelled", "événement annulé";
+    EventNarrated => "event_narrated", "événement gardé pour le récit";
+    EventDeleted => "event_deleted", "événement du monde supprimé";
+    SimulationChanged => "simulation_changed", "réglages de la simulation modifiés";
+    SimulationTurn => "simulation_turn", "tour de simulation joué";
     SessionPlanned => "session_planned", "séance prévue";
     SessionUpdated => "session_updated", "séance modifiée";
     SessionOpened => "session_opened", "séance commencée";
@@ -122,6 +141,9 @@ actions! {
     BackupDeleted => "backup_deleted", "sauvegarde supprimée";
     NetworkOpened => "network_opened", "partage sur le réseau ouvert";
     NetworkClosed => "network_closed", "partage sur le réseau fermé";
+    RemoteOpened => "remote_opened", "connexion à distance ouverte";
+    RemoteClosed => "remote_closed", "connexion à distance fermée";
+    PacksChanged => "packs_changed", "packs de ressources de la campagne modifiés";
 }
 
 /// Une entrée de l'historique.

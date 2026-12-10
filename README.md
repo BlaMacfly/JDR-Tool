@@ -40,12 +40,12 @@ d'abonnement, pas de serveur central.
 |---|---|
 | Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | PNJ, créatures, factions, politique, monde vivant |
 | Compte du MJ, identités de joueurs sans mot de passe | Magie et moteur de règles personnalisables |
-| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Jeu en temps réel, connexion sans redirection de port |
+| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Jeu en temps réel |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | PostgreSQL pour les serveurs à nombreux joueurs |
 | Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores et musiques d'ambiance par genre, choisies par le MJ, réglages du son sur chaque appareil | |
 | Univers : arbre des lieux à types libres (de l'univers à la pièce), fiche de lieu, lieux voisins, ce que les joueurs en savent ; cartes : fond en tuiles jusqu'à 16 384 pixels, grille et échelle, zones, routes, rivières, villes, symboles et textes, calques, annulation, règle de mesure, cartes imbriquées avec fil d'Ariane, brouillard de guerre pour le groupe ou pour un joueur ; carte vue du joueur ; banc de mesure des performances | |
 | Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes, règles, fiches, journal, univers et cartes compris ([format](docs/EXPORT_FORMAT.md)) | |
-| Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) | |
+| Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) ; **connexion à distance sans redirection de port** (directe à travers les NAT, relais sinon) et téléchargement automatique des packs de ressources de la campagne | |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 [feuille de route](docs/ROADMAP.md).
@@ -104,6 +104,18 @@ l'ouvrir dans leur navigateur. Pour jouer à distance sans toucher à votre box,
 rejoignez un même réseau privé virtuel (Hamachi, ZeroTier, Tailscale) : son
 adresse apparaît dans la liste. À la première ouverture, le pare-feu de Windows
 demande l'autorisation ; le choix est retenu d'un lancement à l'autre.
+
+**Jouer à distance, sans réglage de la box.** *Réglages* → *Connexion à
+distance* → *Accepter des joueurs à distance* : JDR Tool affiche un code
+d'invitation (`jdr1-…`). Chaque joueur le colle dans son application JDR Tool
+(*Maître du jeu* → *Rejoindre une partie à distance*) : la partie s'ouvre dans
+sa fenêtre, par une connexion chiffrée, directe quand les box le permettent,
+par un relais sinon. Les **packs de ressources** sont des dossiers placés dans
+`packs`, dans le dossier de données du MJ (un sous-dossier par pack) ; le MJ
+coche ceux de chaque campagne, et les joueurs les téléchargent tout seuls en
+ouvrant la campagne, une seule fois (seuls les fichiers nouveaux ou modifiés
+repassent ensuite). Cette connexion demande l'application : un simple
+navigateur ne peut pas l'utiliser.
 
 ### Serveur et navigateur
 

@@ -1,7 +1,8 @@
 //! Personnages d'une campagne.
 
 use jdr_core::{
-    CampaignId, Character, CharacterDraft, CharacterId, CharacterProfile, CharacterSheet, UserId,
+    AssetId, CampaignId, Character, CharacterDraft, CharacterId, CharacterKind, CharacterProfile,
+    CharacterRole, CharacterSheet, InventoryEntryId, NpcDetails, TemplateCopies, UserId,
 };
 use sqlx::SqliteConnection;
 
@@ -17,7 +18,8 @@ use crate::{Database, DbError, DbResult};
 macro_rules! character_columns {
     () => {
         "ch.id, ch.campaign_id, ch.name, ch.concept, ch.description, ch.gm_notes, \
-         ch.portrait_id, ch.owner_id, ch.sheet, ch.created_at, ch.updated_at"
+         ch.portrait_id, ch.owner_id, ch.sheet, ch.kind, ch.template, ch.revealed, \
+         ch.location_id, ch.npc, ch.created_at, ch.updated_at"
     };
 }
 
@@ -49,6 +51,11 @@ struct CharacterRow {
     portrait_id: Option<String>,
     owner_id: Option<String>,
     sheet: String,
+    kind: String,
+    template: bool,
+    revealed: bool,
+    location_id: Option<String>,
+    npc: String,
     created_at: String,
     updated_at: String,
 }
@@ -72,6 +79,19 @@ impl TryFrom<CharacterRow> for Character {
                 .transpose()?,
             sheet: serde_json::from_str(&row.sheet)
                 .map_err(|e| corrupt("characters.sheet", e.to_string()))?,
+            role: CharacterRole {
+                kind: CharacterKind::from_code(&row.kind)
+                    .ok_or_else(|| corrupt("characters.kind", row.kind.clone()))?,
+                template: row.template,
+                revealed: row.revealed,
+                location: row
+                    .location_id
+                    .as_deref()
+                    .map(|id| parse_id("characters.location_id", id))
+                    .transpose()?,
+                details: serde_json::from_str(&row.npc)
+                    .map_err(|e| corrupt("characters.npc", e.to_string()))?,
+            },
             created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             updated_at: parse_timestamp("characters.updated_at", &row.updated_at)?,
         })
@@ -105,20 +125,32 @@ struct OwnedCharacterRow {
 }
 
 impl Database {
-    /// Crée un personnage à partir d'une saisie **déjà validée** (voir
+    /// Crée un personnage joueur à partir d'une saisie **déjà validée** (voir
     /// [`CharacterDraft::normalized`]).
     pub async fn create_character(
         &self,
         campaign: CampaignId,
         draft: &CharacterDraft,
     ) -> DbResult<Character> {
+        self.create_character_with_role(campaign, draft, &CharacterRole::default())
+            .await
+    }
+
+    /// Crée un personnage de n'importe quel genre ; rôle **déjà validé** et
+    /// lieu de la campagne.
+    pub async fn create_character_with_role(
+        &self,
+        campaign: CampaignId,
+        draft: &CharacterDraft,
+        role: &CharacterRole,
+    ) -> DbResult<Character> {
         let id = CharacterId::new();
         let now = now();
         sqlx::query(
             "INSERT INTO characters \
-             (id, campaign_id, name, concept, description, gm_notes, sheet, created_at, \
-              updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, campaign_id, name, concept, description, gm_notes, sheet, kind, template, \
+              revealed, location_id, npc, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(campaign.to_string())
@@ -127,11 +159,158 @@ impl Database {
         .bind(&draft.profile.description)
         .bind(&draft.gm_notes)
         .bind(sheet_json(&draft.profile.sheet)?)
+        .bind(role.kind.code())
+        .bind(role.template)
+        .bind(role.revealed)
+        .bind(role.location.map(|l| l.to_string()))
+        .bind(npc_json(&role.details)?)
         .bind(&now)
         .bind(&now)
         .execute(&self.pool)
         .await?;
         self.character(campaign, id).await
+    }
+
+    /// Change le rôle d'un personnage ; rôle **déjà validé** et lieu de la
+    /// campagne. Un personnage qui ne peut plus être joué redevient libre ;
+    /// un modèle quitte ses factions et perd ses liens.
+    pub async fn set_character_role(
+        &self,
+        campaign: CampaignId,
+        id: CharacterId,
+        role: &CharacterRole,
+    ) -> DbResult<Character> {
+        let mut tx = self.pool.begin().await?;
+        let result = sqlx::query(
+            "UPDATE characters \
+             SET kind = ?, template = ?, revealed = ?, location_id = ?, npc = ?, \
+                 owner_id = CASE WHEN ? THEN owner_id ELSE NULL END, updated_at = ? \
+             WHERE id = ? AND campaign_id = ?",
+        )
+        .bind(role.kind.code())
+        .bind(role.template)
+        .bind(role.revealed)
+        .bind(role.location.map(|l| l.to_string()))
+        .bind(npc_json(&role.details)?)
+        .bind(role.playable())
+        .bind(now())
+        .bind(id.to_string())
+        .bind(campaign.to_string())
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() == 0 {
+            return Err(DbError::NotFound);
+        }
+        if role.template {
+            detach_from_society(&mut tx, id).await?;
+        }
+        tx.commit().await?;
+        self.character(campaign, id).await
+    }
+
+    /// Crée des personnages à partir d'un modèle : fiche, portrait,
+    /// statistiques, compétences, inventaire et rôle (sauf le genre, choisi,
+    /// et « connu des joueurs », à décider pour chacun).
+    pub async fn copy_template(
+        &self,
+        campaign: CampaignId,
+        template: CharacterId,
+        copies: &TemplateCopies,
+    ) -> DbResult<Vec<Character>> {
+        let model = self.character(campaign, template).await?;
+        let mut tx = self.pool.begin().await?;
+        let mut created = Vec::new();
+        for name in copies.names() {
+            let id = CharacterId::new();
+            let now = now();
+            let portrait = match model.portrait {
+                Some(portrait) => {
+                    let copy = AssetId::new();
+                    sqlx::query(
+                        "INSERT INTO assets \
+                         (id, campaign_id, sha256, format, byte_size, width, height, created_at) \
+                         SELECT ?, campaign_id, sha256, format, byte_size, width, height, ? \
+                         FROM assets WHERE id = ?",
+                    )
+                    .bind(copy.to_string())
+                    .bind(&now)
+                    .bind(portrait.to_string())
+                    .execute(&mut *tx)
+                    .await?;
+                    Some(copy)
+                }
+                None => None,
+            };
+            sqlx::query(
+                "INSERT INTO characters \
+                 (id, campaign_id, name, concept, description, gm_notes, portrait_id, sheet, \
+                  kind, template, revealed, location_id, npc, created_at, updated_at) \
+                 SELECT ?, campaign_id, ?, concept, description, gm_notes, ?, sheet, ?, 0, 0, \
+                        location_id, npc, ?, ? \
+                 FROM characters WHERE id = ?",
+            )
+            .bind(id.to_string())
+            .bind(&name)
+            .bind(portrait.map(|p| p.to_string()))
+            .bind(copies.kind.code())
+            .bind(&now)
+            .bind(&now)
+            .bind(template.to_string())
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO character_stats (character_id, stat_id, rank_id, value, updated_at) \
+                 SELECT ?, stat_id, rank_id, value, ? FROM character_stats \
+                 WHERE character_id = ?",
+            )
+            .bind(id.to_string())
+            .bind(&now)
+            .bind(template.to_string())
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO character_abilities \
+                 (character_id, ability_id, rank_id, value, note, updated_at) \
+                 SELECT ?, ability_id, rank_id, value, note, ? FROM character_abilities \
+                 WHERE character_id = ?",
+            )
+            .bind(id.to_string())
+            .bind(&now)
+            .bind(template.to_string())
+            .execute(&mut *tx)
+            .await?;
+            let entries: Vec<(String, i64, i64, String, Option<String>)> = sqlx::query_as(
+                "SELECT item_id, position, quantity, note, slot_id FROM inventory_entries \
+                 WHERE character_id = ? ORDER BY position",
+            )
+            .bind(template.to_string())
+            .fetch_all(&mut *tx)
+            .await?;
+            for (item, position, quantity, note, slot) in entries {
+                sqlx::query(
+                    "INSERT INTO inventory_entries \
+                     (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(InventoryEntryId::new().to_string())
+                .bind(id.to_string())
+                .bind(item)
+                .bind(position)
+                .bind(quantity)
+                .bind(note)
+                .bind(slot)
+                .bind(&now)
+                .execute(&mut *tx)
+                .await?;
+            }
+            created.push(id);
+        }
+        tx.commit().await?;
+        let mut characters = Vec::with_capacity(created.len());
+        for id in created {
+            characters.push(self.character(campaign, id).await?);
+        }
+        Ok(characters)
     }
 
     /// Les personnages d'une campagne, par ordre alphabétique, avec le nom du
@@ -196,6 +375,7 @@ impl Database {
             "SELECT ",
             character_columns!(),
             " FROM characters ch WHERE ch.campaign_id = ? AND ch.owner_id IS NULL \
+               AND ch.kind = 'player' AND ch.template = 0 \
              ORDER BY ch.name, ch.id"
         ))
         .bind(campaign.to_string())
@@ -300,7 +480,8 @@ impl Database {
             Some(owner) => {
                 sqlx::query(concat!(
                     "UPDATE characters SET owner_id = ?, updated_at = ? \
-                     WHERE id = ? AND campaign_id = ? AND ",
+                     WHERE id = ? AND campaign_id = ? AND kind = 'player' AND template = 0 \
+                       AND ",
                     approved_player!()
                 ))
                 .bind(owner.to_string())
@@ -342,6 +523,7 @@ impl Database {
         let result = sqlx::query(concat!(
             "UPDATE characters SET owner_id = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ? AND owner_id IS NULL \
+               AND kind = 'player' AND template = 0 \
                AND NOT EXISTS (SELECT 1 FROM characters other \
                                WHERE other.campaign_id = ? AND other.owner_id = ?) \
                AND ",
@@ -425,6 +607,16 @@ impl Database {
         carry_abilities_over(&mut tx, id, from, to).await?;
         carry_inventory_over(&mut tx, id, from, to).await?;
         carry_journal_over(&mut tx, id, to).await?;
+        // Factions, liens, lieu et événements restent dans l'ancienne campagne.
+        detach_from_society(&mut tx, id).await?;
+        sqlx::query("UPDATE characters SET location_id = NULL WHERE id = ?")
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM world_event_links WHERE character_id = ?")
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         self.character(to, id).await
     }
@@ -463,6 +655,29 @@ impl Database {
         tx.commit().await?;
         self.character(campaign, id).await
     }
+}
+
+/// Détails de PNJ, tels qu'ils sont rangés dans la base.
+pub(crate) fn npc_json(details: &NpcDetails) -> DbResult<String> {
+    serde_json::to_string(details).map_err(|e| corrupt("characters.npc", e.to_string()))
+}
+
+/// Retire un personnage de ses factions (membre, dirigeant), des secrets de
+/// relations qu'il connaissait et de ses liens avec d'autres personnages.
+pub(crate) async fn detach_from_society(
+    conn: &mut SqliteConnection,
+    id: CharacterId,
+) -> DbResult<()> {
+    let id = id.to_string();
+    for statement in [
+        "DELETE FROM faction_members WHERE character_id = ?1",
+        "UPDATE factions SET leader_id = NULL WHERE leader_id = ?1",
+        "DELETE FROM faction_relation_witnesses WHERE character_id = ?1",
+        "DELETE FROM character_bonds WHERE from_id = ?1 OR to_id = ?1",
+    ] {
+        sqlx::query(statement).bind(&id).execute(&mut *conn).await?;
+    }
+    Ok(())
 }
 
 /// Fiche complète, telle qu'elle est rangée dans la base.

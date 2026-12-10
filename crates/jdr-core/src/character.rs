@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{AssetId, CampaignId, CharacterId, UserId};
 use crate::sheet::{CharacterSheet, SheetField, SheetFields};
+use crate::society::CharacterRole;
 use crate::validation::{Collector, ValidationErrors, collapse_spaces};
 
 pub const CHARACTER_NAME_MAX_CHARS: usize = 120;
@@ -36,6 +37,9 @@ pub struct Character {
     /// Identité détaillée, progression, état.
     #[serde(default)]
     pub sheet: CharacterSheet,
+    /// Genre (personnage joueur, PNJ, créature…), modèle, lieu, comportement.
+    #[serde(default)]
+    pub role: CharacterRole,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

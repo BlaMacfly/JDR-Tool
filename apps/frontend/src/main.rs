@@ -10,6 +10,7 @@ mod app;
 mod audio;
 mod auth;
 mod components;
+mod graph;
 mod js;
 mod map_canvas;
 mod pages;

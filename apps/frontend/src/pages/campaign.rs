@@ -20,11 +20,14 @@ use crate::pages::abilities::AbilitiesPanel;
 use crate::pages::ambiance::AmbiancePanel;
 use crate::pages::characters::CharactersPanel;
 use crate::pages::dice::GmDiceTable;
+use crate::pages::factions::FactionsPanel;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::items::ItemsPanel;
 use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::maps::MapsPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
+use crate::pages::relations::RelationsPanel;
+use crate::pages::remote::CampaignPacksPanel;
 use crate::pages::sessions::SessionsPanel;
 use crate::pages::stats::StatsPanel;
 use crate::pages::world::LocationsPanel;
@@ -35,6 +38,8 @@ enum Tab {
     Campaign,
     Players,
     Characters,
+    Factions,
+    Relations,
     Stats,
     Abilities,
     Items,
@@ -48,10 +53,12 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
+        Self::Factions,
+        Self::Relations,
         Self::Stats,
         Self::Abilities,
         Self::Items,
@@ -69,6 +76,8 @@ impl Tab {
             Self::Campaign => "campagne",
             Self::Players => "joueurs",
             Self::Characters => "personnages",
+            Self::Factions => "factions",
+            Self::Relations => "relations",
             Self::Stats => "statistiques",
             Self::Abilities => "competences",
             Self::Items => "objets",
@@ -87,6 +96,8 @@ impl Tab {
             Self::Campaign => "Campagne",
             Self::Players => "Joueurs",
             Self::Characters => "Personnages",
+            Self::Factions => "Factions",
+            Self::Relations => "Relations",
             Self::Stats => "Statistiques",
             Self::Abilities => "Compétences",
             Self::Items => "Objets",
@@ -359,6 +370,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                     </span>
                 </div>
             </form>
+            <CampaignPacksPanel campaign=initial.id />
             </div>
 
             <aside class="campaign-side">
@@ -389,6 +401,20 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
 
         <div hidden=move || tab.get() != Tab::Characters>
             <CharactersPanel campaign=initial.id feed=feed />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Factions>
+            <FactionsPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Factions)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Relations>
+            <RelationsPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Relations)
+            />
         </div>
 
         <div hidden=move || tab.get() != Tab::Stats>

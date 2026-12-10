@@ -29,8 +29,9 @@ Sommaire :
 21. [Son : une banque intégrée, des réglages par appareil](#21-son--une-banque-intégrée-des-réglages-par-appareil)
 22. [Univers et cartes : un arbre, des tuiles, un brouillard en cellules](#22-univers-et-cartes--un-arbre-des-tuiles-un-brouillard-en-cellules)
 23. [Rendu des cartes : Canvas 2D, mesuré](#23-rendu-des-cartes--canvas-2d-mesuré)
-24. [Décisions ouvertes](#24-décisions-ouvertes)
-25. [Risques techniques identifiés](#25-risques-techniques-identifiés)
+24. [Connexion à distance : iroh, HTTP sur QUIC, packs vérifiés](#24-connexion-à-distance--iroh-http-sur-quic-packs-vérifiés)
+25. [Décisions ouvertes](#25-décisions-ouvertes)
+26. [Risques techniques identifiés](#26-risques-techniques-identifiés)
 
 ---
 
@@ -928,7 +929,82 @@ carte graphique. Le banc s'ouvre sur n'importe quel appareil ; le critère de
 bascule vers WebGL reste valable si un téléphone de milieu de gamme réel
 descend sous 60 images par seconde.
 
-## 24. Décisions ouvertes
+## 24. Connexion à distance : iroh, HTTP sur QUIC, packs vérifiés
+
+**Contexte.** Un MJ qui héberge depuis chez lui doit être joignable par ses
+joueurs sans toucher à sa box : connexion directe quand les NAT et pare-feu le
+permettent, relais sinon, et transfert fiable de packs de ressources de
+plusieurs gigaoctets.
+
+**Décision.**
+
+- **Transport : iroh** (`crates/jdr-net`, bibliothèque Rust libre, MIT/Apache).
+  Chaque nœud est désigné par une clé publique ; les connexions sont en QUIC,
+  chiffrées de bout en bout (TLS 1.3 sur les clés des nœuds). iroh fait le
+  travail difficile : relais de rattachement, échange d'adresses, percement de
+  NAT, UPnP/NAT-PMP/PCP, bascule à chaud du relais vers le chemin direct,
+  diagnostic du réseau (UDP disponible, NAT « symétrique »).
+- **Relais** : par défaut, les relais publics et gratuits du projet iroh ; au
+  choix du MJ, ses propres relais (programme libre `iroh-relay`, sur un petit
+  serveur) ; ou aucun. L'adresse du relais du MJ voyage dans le code
+  d'invitation : les joueurs n'ont rien à régler. Le relais ne voit que des
+  paquets chiffrés.
+- **Ce qui passe dans le tunnel : HTTP/1.1, une connexion par flux QUIC.**
+  L'hébergeur sert chaque flux entrant avec le routeur complet du serveur
+  (politique « serveur exposé ») ; le joueur ouvre une adresse de bouclage
+  propre au tunnel (`127.77.0.x`) qui relaie chaque requête, montées de
+  protocole (WebSocket) comprises. L'interface, l'API et ses contrôles
+  d'accès sont donc exactement ceux d'un serveur sur le réseau : aucune API
+  parallèle à sécuriser.
+- **Adresse virtuelle par pair** (`fd4a:4452:…`, dérivée de sa clé) : jamais
+  locale, si bien que la connexion du MJ sans mot de passe est impossible à
+  travers le tunnel ; les limites par adresse s'appliquent à chaque joueur.
+- **Adresse de bouclage distincte** de `127.0.0.1` : les cookies d'une partie
+  distante ne se mêlent pas à ceux de l'application locale. Le tunnel refuse
+  les requêtes adressées à un autre nom que le sien (« DNS rebinding »).
+- **Packs** : des dossiers, pas des archives (rien à reconstruire, les
+  fichiers se servent tels quels). Empreinte BLAKE3 par fichier dans un
+  manifeste ; côté joueur, réception dans `.part`, reprise par `Range` après
+  revérification du début, contrôle de taille et d'empreinte avant de
+  renommer, six essais avec attente croissante, quatre fichiers en parallèle
+  (un flux QUIC chacun), index local pour ne retransférer que ce qui a changé.
+  Les chemins venus du serveur sont validés (pas de `..`, pas de noms
+  interdits sous Windows) avant toute écriture. Le téléchargement utilise le
+  cookie du joueur : le serveur du MJ applique ses droits habituels.
+
+**Mesures** (cette machine, relais de test local, test `debit_gros_pack`) :
+1 Gio en 9,8 s en direct (≈ 104 Mio/s), en 21 s par le relais seul
+(≈ 49 Mio/s). Par Internet, le débit sera celui de la liaison montante du MJ,
+et par un relais public, celui que ce relais accorde.
+
+**Écarté.**
+
+- *Réseau privé virtuel (WireGuard, interface TUN)* : demande des droits
+  d'administration et un pilote sur chaque poste.
+- *WebRTC* : utilisable par les navigateurs, mais demande signalisation,
+  STUN/TURN et une pile lourde ; iroh couvre le cas des applications avec
+  moins de pièces.
+- *Archive unique par pack* : une coupure ou un fichier modifié obligerait à
+  tout retransférer ou à gérer des décalages dans l'archive.
+- *`iroh-blobs`* (transfert vérifié par arbre BAO) : plus fin, mais un format
+  de stockage de plus ; l'empreinte par fichier et la reprise HTTP suffisent.
+
+**Coût.**
+
+- Les joueurs **par navigateur seul** n'en profitent pas : un navigateur ne
+  fait ni UDP ni percement de NAT. Il leur faut le réseau local, un réseau
+  privé virtuel, ou un serveur distant (une passerelle web par le relais reste
+  possible plus tard).
+- Avec les réglages par défaut, la clé publique et les adresses du nœud sont
+  publiées sur le service de résolution d'iroh (`iroh.link`) et les relais
+  publics voient passer les paquets chiffrés : c'est le prix du « sans
+  réglage ». Le MJ peut choisir ses propres relais.
+- Une dépendance importante de plus (iroh et sa pile QUIC) dans le binaire.
+- Le diagnostic du réseau utilise une API marquée instable d'iroh
+  (`unstable-net-report`) : version d'iroh fixée par `Cargo.lock`, à
+  revérifier à chaque mise à jour.
+
+## 25. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -954,6 +1030,8 @@ manqués depuis son dernier numéro.
 
 ### Connexion sans redirection de port (phase 7)
 
+Tranché pour les applications : voir §24. Le texte d'origine suit.
+
 **Besoin.** Un MJ qui héberge depuis chez lui ne doit pas avoir à configurer sa
 box (redirection de port, pare-feu). Il faut l'équivalent d'un « Hamachi
 simplifié », intégré à l'application.
@@ -977,7 +1055,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 25. Risques techniques identifiés
+## 26. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

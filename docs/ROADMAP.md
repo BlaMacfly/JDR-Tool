@@ -251,10 +251,19 @@ l'application complète).
 - ⬜ Reconnexion automatique et reprise
 - ⬜ Notifications
 - ⬜ Hébergement par le MJ et sur serveur distant, PostgreSQL
-- ⬜ **Connexion sans redirection de port** : relais intégré et
-  auto-hébergeable, pour qu'un MJ héberge depuis chez lui sans configurer sa
-  box (voir « Décisions ouvertes » dans
-  [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md))
+- ✅ **Connexion sans redirection de port** (crate `jdr-net`, iroh) : code
+  d'invitation, percement de NAT avec UPnP/NAT-PMP/PCP, relais public ou
+  auto-hébergé quand la connexion directe échoue, reconnexion automatique,
+  diagnostic du réseau dans les réglages du MJ ; **packs de ressources**
+  (dossiers d'images, sons, musiques…) choisis par campagne et téléchargés
+  automatiquement par les joueurs, avec reprise et vérification BLAKE3
+  (voir [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#24-connexion-à-distance--iroh-http-sur-quic-packs-vérifiés)).
+  *Vérifié* : tests automatisés (relais seul, direct, reprise d'un fichier
+  coupé, fichier corrompu, reconnexion, chemins piégés, droits d'accès) ; essai
+  réel entre deux serveurs sur ce poste par le relais public européen d'iroh,
+  pack de 318 Mo reçu intact. *Pas encore* : essai entre deux box différentes
+  par Internet, Android, débit réel d'un relais public. Les joueurs par
+  navigateur seul ne peuvent pas l'utiliser.
 - ⬜ Chiffrement du transport
 
 ## Phase 8 — Multiplateforme ⬜

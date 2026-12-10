@@ -1,11 +1,15 @@
-//! Personnages d'une campagne, côté MJ : création, fiche, portrait,
-//! attribution aux joueurs, transfert, suppression.
+//! Personnages d'une campagne, côté MJ : personnages joueurs, PNJ, créatures
+//! et modèles ; création, fiche, rôle dans le monde, portrait, attribution
+//! aux joueurs, transfert, suppression.
 
+use jdr_core::society::KindGroup;
 use jdr_core::{
-    CampaignId, Character, CharacterDraft, CharacterId, CharacterProfile, FieldError, UserId,
+    CampaignId, Character, CharacterDraft, CharacterId, CharacterKind, CharacterProfile,
+    CharacterRole, FieldError, UserId,
 };
 use jdr_shared::{
-    CharacterOwnerChange, CharacterTransfer, Empty, GmCampaignSummary, GmCharacter, routes,
+    CharacterOwnerChange, CharacterTransfer, Empty, GmCampaignSummary, GmCharacter, NewCharacter,
+    routes,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -16,8 +20,42 @@ use crate::components::{ErrorNotice, ImagePicker, Loading, Portrait, TextArea, T
 use crate::pages::abilities::CharacterAbilitiesEditor;
 use crate::pages::inventory::CharacterInventoryEditor;
 use crate::pages::members::MembersFeed;
+use crate::pages::npcs::{KindSelect, RoleEditor, TemplateCopier, load_places, role_summary};
 use crate::pages::sheet::{SheetEditor, SheetInputs, every_field};
 use crate::pages::stats::CharacterStatsEditor;
+
+/// Les personnages montrés dans la liste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Filter {
+    All,
+    Group(KindGroup),
+    Templates,
+}
+
+impl Filter {
+    fn code(self) -> &'static str {
+        match self {
+            Self::All => "",
+            Self::Group(group) => group.code(),
+            Self::Templates => "templates",
+        }
+    }
+
+    fn from_code(code: &str) -> Self {
+        match code {
+            "templates" => Self::Templates,
+            other => KindGroup::from_code(other).map_or(Self::All, Self::Group),
+        }
+    }
+
+    fn keeps(self, role: &CharacterRole) -> bool {
+        match self {
+            Self::All => true,
+            Self::Group(group) => !role.template && role.kind.group() == group,
+            Self::Templates => role.template,
+        }
+    }
+}
 
 /// Ce qu'affiche la partie droite de l'onglet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +70,8 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
     let auth = use_auth();
     let characters = RwSignal::new(Load::<Vec<GmCharacter>>::Loading);
     let detail = RwSignal::new(Detail::Nothing);
+    let filter = RwSignal::new(Filter::All);
+    let places = load_places(campaign);
     // Dernière action notable (transfert, suppression), affichée au-dessus de la liste.
     let notice = RwSignal::new(None::<String>);
 
@@ -105,6 +145,30 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
                         "Nouveau personnage"
                     </button>
                 </div>
+                <label class="field">
+                    <span class="field-label">"Montrer"</span>
+                    <select
+                        class="input"
+                        name="filter"
+                        on:change=move |ev| filter.set(Filter::from_code(&event_target_value(&ev)))
+                    >
+                        <option value="" selected=move || filter.get() == Filter::All>"Tous"</option>
+                        {KindGroup::ALL
+                            .into_iter()
+                            .map(|group| view! {
+                                <option
+                                    value=group.code()
+                                    selected=move || filter.get() == Filter::Group(group)
+                                >
+                                    {group.plural()}
+                                </option>
+                            })
+                            .collect_view()}
+                        <option value=Filter::Templates.code() selected=move || filter.get() == Filter::Templates>
+                            "Modèles"
+                        </option>
+                    </select>
+                </label>
                 {move || notice.get().map(|message| view! {
                     <p class="notice notice-info" role="status">{message}</p>
                 })}
@@ -118,7 +182,19 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
                         </p>
                     }
                     .into_any(),
-                    Load::Ready(list) => view! {
+                    Load::Ready(list) => {
+                        let shown = filter.get();
+                        let list: Vec<GmCharacter> = list
+                            .into_iter()
+                            .filter(|entry| shown.keeps(&entry.character.role))
+                            .collect();
+                        if list.is_empty() {
+                            return view! {
+                                <p class="muted">"Aucun personnage de ce genre."</p>
+                            }
+                            .into_any();
+                        }
+                        view! {
                         <ul class="roster-list">
                             {list
                                 .into_iter()
@@ -144,10 +220,10 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
                                                 <span class="roster-text">
                                                     <span class="roster-name">{name}</span>
                                                     <span class="roster-meta">
-                                                        {match entry.owner_name {
-                                                            Some(owner) => format!("Joué par {owner}"),
-                                                            None => "Libre".to_owned(),
-                                                        }}
+                                                        {role_summary(
+                                                            &entry.character.role,
+                                                            entry.owner_name.as_deref(),
+                                                        )}
                                                     </span>
                                                 </span>
                                             </button>
@@ -156,8 +232,9 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
                                 })
                                 .collect_view()}
                         </ul>
+                        }
+                        .into_any()
                     }
-                    .into_any(),
                 }}
             </div>
 
@@ -193,6 +270,7 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
                                     campaign=campaign
                                     initial=entry
                                     feed=feed
+                                    places=places
                                     on_changed=load
                                     on_gone=gone
                                 />
@@ -216,6 +294,8 @@ fn CharacterCreator(
     let auth = use_auth();
     let name = RwSignal::new(String::new());
     let concept = RwSignal::new(String::new());
+    let kind = RwSignal::new(CharacterKind::Player);
+    let template = RwSignal::new(false);
     let field_errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
     let busy = RwSignal::new(false);
@@ -244,8 +324,16 @@ fn CharacterCreator(
         };
         field_errors.set(vec![]);
         busy.set(true);
+        let new = NewCharacter {
+            draft,
+            role: CharacterRole {
+                kind: kind.get_untracked(),
+                template: template.get_untracked(),
+                ..CharacterRole::default()
+            },
+        };
         spawn_local(async move {
-            match api::post::<_, Character>(&routes::campaign_characters(campaign), &draft).await {
+            match api::post::<_, Character>(&routes::campaign_characters(campaign), &new).await {
                 Ok(character) => on_created(character),
                 Err(error) => {
                     busy.set(false);
@@ -270,6 +358,18 @@ fn CharacterCreator(
                 errors=field_errors
                 placeholder="Rôdeuse exilée, mercenaire au grand cœur…"
             />
+            <label class="field">
+                <span class="field-label">"Genre"</span>
+                <KindSelect value=kind />
+                <span class="field-hint">
+                    "Un personnage joueur peut être confié à un joueur ; les autres sont joués par "
+                    "vous. Leur rôle se règle ensuite sur leur fiche."
+                </span>
+            </label>
+            <label class="choice">
+                <input type="checkbox" bind:checked=template />
+                <span>"Modèle, pour créer ensuite des personnages semblables"</span>
+            </label>
             {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
             <div class="form-actions">
                 <button type="submit" class="button button-primary" disabled=move || busy.get()>
@@ -296,6 +396,7 @@ fn CharacterEditor(
     campaign: CampaignId,
     initial: GmCharacter,
     feed: MembersFeed,
+    places: RwSignal<Vec<crate::pages::npcs::PlaceOption>>,
     /// Le personnage a changé : la liste doit être rechargée.
     on_changed: impl Fn() + Copy + Send + Sync + 'static,
     /// Le personnage a quitté la campagne (transfert, suppression).
@@ -312,8 +413,9 @@ fn CharacterEditor(
     let gm_notes = RwSignal::new(character.gm_notes);
     let portrait = RwSignal::new(character.portrait);
     let owner = RwSignal::new(character.owner);
+    let role = RwSignal::new(character.role.clone());
     let sheet = SheetInputs::new(&character.sheet);
-    let owner_name = initial.owner_name;
+    let owner_name = StoredValue::new(initial.owner_name);
 
     let field_errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
@@ -482,7 +584,7 @@ fn CharacterEditor(
     // (encore) dans la liste chargée.
     let owner_choices = move || {
         let mut choices = feed.approved();
-        if let (Some(current), Some(current_name)) = (owner.get(), owner_name.clone())
+        if let (Some(current), Some(current_name)) = (owner.get(), owner_name.get_value())
             && !choices.iter().any(|(id, _)| *id == current)
         {
             choices.push((current, current_name));
@@ -519,6 +621,18 @@ fn CharacterEditor(
                         </div>
                     </div>
                 </div>
+                <Show
+                    when=move || role.with(CharacterRole::playable)
+                    fallback=move || view! {
+                        <p class="muted">
+                            {move || role.with(|r| if r.template {
+                                "Modèle : il ne joue pas, il sert à créer des personnages semblables."
+                            } else {
+                                "Joué par vous, le MJ."
+                            })}
+                        </p>
+                    }
+                >
                 <label class="field">
                     <span class="field-label">"Joué par"</span>
                     <select
@@ -545,8 +659,31 @@ fn CharacterEditor(
                         "Seuls les joueurs acceptés dans la campagne peuvent recevoir un personnage."
                     </span>
                 </label>
+                </Show>
                 {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
             </div>
+
+            <RoleEditor
+                campaign=campaign
+                character=id
+                initial=character.role.clone()
+                owned=Signal::derive(move || owner.get().is_some())
+                places=places
+                on_saved=move |updated: Character| {
+                    owner.set(updated.owner);
+                    role.set(updated.role);
+                    on_changed();
+                }
+            />
+            <Show when=move || role.with(|r| r.template)>
+                <TemplateCopier
+                    campaign=campaign
+                    model=id
+                    model_name=saved.with_untracked(|c| c.name.clone())
+                    model_kind=role.with_untracked(|r| r.kind)
+                    on_created=move |_| on_changed()
+                />
+            </Show>
 
             <form class="panel form" on:submit=submit novalidate>
                 <h2>"Fiche"</h2>

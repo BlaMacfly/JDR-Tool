@@ -1,0 +1,15 @@
+[package]
+name = "jdr-simulation"
+description = "Simulation du monde de JDR Tool : propose des événements selon des règles réglées par le MJ, sans entrée/sortie ni hasard propre."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jdr-core.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

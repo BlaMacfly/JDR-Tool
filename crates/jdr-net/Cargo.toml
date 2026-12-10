@@ -1,0 +1,34 @@
+[package]
+name = "jdr-net"
+description = "Connexion à distance de JDR Tool : tunnel pair à pair (QUIC, percement de NAT, relais de secours) et transfert des packs de ressources."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jdr-shared.workspace = true
+jdr-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+iroh = { version = "1.6", features = ["unstable-net-report"] }
+axum = "0.8"
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7", features = ["fs"] }
+base64 = "0.22"
+blake3 = "1"
+
+[dev-dependencies]
+tempfile = "3"
+iroh = { version = "1.6", features = ["test-utils"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+blake3 = "1"

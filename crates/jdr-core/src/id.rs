@@ -157,6 +157,21 @@ typed_id!(
     MapElementId
 );
 
+typed_id!(
+    /// Identifiant d'une faction.
+    FactionId
+);
+
+typed_id!(
+    /// Identifiant d'un lien entre deux personnages.
+    BondId
+);
+
+typed_id!(
+    /// Identifiant d'un événement du monde.
+    WorldEventId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

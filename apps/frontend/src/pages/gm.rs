@@ -11,6 +11,7 @@ use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, FilePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
+use crate::pages::remote::JoinRemotePanel;
 
 #[component]
 pub fn GmSpace() -> impl IntoView {
@@ -117,6 +118,11 @@ fn CampaignList() -> impl IntoView {
                 }
                 .into_any(),
             }}
+
+            // Dans l'application, sur ce poste : rejoindre la partie d'un autre MJ.
+            <Show when=move || auth.me.with(|me| matches!(me, Load::Ready(me) if me.local_gm_login))>
+                <JoinRemotePanel />
+            </Show>
         </section>
     }
 }

@@ -19,6 +19,8 @@ mod error;
 mod guard;
 mod images;
 pub mod network;
+pub mod packs;
+pub mod remote;
 mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -30,6 +32,8 @@ use axum::Router;
 use backups::Backups;
 use jdr_db::{Database, NewChange};
 use network::Network;
+use packs::Packs;
+use remote::Remote;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -53,16 +57,29 @@ pub struct AppState {
     pub local_gm_login: bool,
     pub backups: Arc<Backups>,
     pub network: Arc<Network>,
+    /// Connexion à distance sans redirection de port.
+    pub remote: Arc<Remote>,
+    /// Packs de ressources.
+    pub packs: Arc<Packs>,
     pub(crate) limits: auth::Limits,
 }
 
 impl AppState {
-    pub fn new(db: Database, local_gm_login: bool, backups: Backups, network: Network) -> Self {
+    pub fn new(
+        db: Database,
+        local_gm_login: bool,
+        backups: Backups,
+        network: Network,
+        remote: Remote,
+        packs: Packs,
+    ) -> Self {
         Self {
             db,
             local_gm_login,
             backups: Arc::new(backups),
             network: Arc::new(network),
+            remote: Arc::new(remote),
+            packs: Arc::new(packs),
             limits: auth::Limits::default(),
         }
     }
@@ -166,9 +183,11 @@ pub struct RunningServer {
     addr: SocketAddr,
     serving: Serving,
     automatic_backups: JoinHandle<()>,
+    automatic_simulation: JoinHandle<()>,
     db: Database,
     backups: Arc<Backups>,
     network: Arc<Network>,
+    remote: Arc<Remote>,
 }
 
 impl RunningServer {
@@ -194,7 +213,9 @@ impl RunningServer {
     /// Les requêtes en cours ont [`SHUTDOWN_GRACE`] pour se terminer.
     pub async fn stop(self) {
         self.automatic_backups.abort();
+        self.automatic_simulation.abort();
         self.network.shutdown().await;
+        self.remote.shutdown().await;
         self.serving.stop().await;
         backups::run_automatic(&self.db, &self.backups, Duration::ZERO).await;
         self.db.close().await;
@@ -280,7 +301,16 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         addr,
         config.share_ip,
     );
-    let state = AppState::new(db.clone(), config.local_gm_login, backups, network);
+    let remote = Remote::new(config.data_dir.clone(), format!("http://{addr}"));
+    let packs = Packs::new(config.data_dir.join(packs::PACKS_DIR));
+    let state = AppState::new(
+        db.clone(),
+        config.local_gm_login,
+        backups,
+        network,
+        remote,
+        packs,
+    );
     let backups = state.backups.clone();
     let automatic_backups = tokio::spawn({
         let db = db.clone();
@@ -294,8 +324,20 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
             }
         }
     });
+    let automatic_simulation = tokio::spawn({
+        let state = state.clone();
+        async move {
+            let mut ticker = tokio::time::interval(api::chronicle::SIMULATION_CHECK_EVERY);
+            loop {
+                ticker.tick().await;
+                api::chronicle::run_due_simulations(&state).await;
+            }
+        }
+    });
     state.network.resume(&state).await;
+    state.remote.resume(&state).await;
     let network = state.network.clone();
+    let remote = state.remote.clone();
     let serving = Serving::spawn(listener, router(state, policy));
 
     tracing::info!("JDR Tool écoute sur http://{addr}");
@@ -303,8 +345,10 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         addr,
         serving,
         automatic_backups,
+        automatic_simulation,
         db,
         backups,
         network,
+        remote,
     })
 }

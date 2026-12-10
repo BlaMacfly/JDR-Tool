@@ -16,6 +16,10 @@ use jdr_core::{
     RollVisibility, SheetFields, StatDefinition, StatId, StatLine, StatSheet, User, UserId,
 };
 use jdr_core::{
+    Bond, CharacterDraft, CharacterKind, CharacterRole, EventDecision, Faction, FactionRelation,
+    LocationId, PlayerEvent, PlayerSociety, SimulationState, WorldEvent,
+};
+use jdr_core::{
     FogGrid, FogMask, GameMap, Location, LocationType, MapElement, MapFog, MapLayer, MapTile,
     PlayerLocation,
 };
@@ -44,6 +48,45 @@ pub mod routes {
     pub const SERVER_HISTORY: &str = "/api/history";
     pub const BACKUPS: &str = "/api/backups";
     pub const NETWORK: &str = "/api/network";
+    /// Connexion à distance sans redirection de port (MJ).
+    pub const REMOTE: &str = "/api/remote";
+    /// Parties à distance rejointes depuis ce poste.
+    pub const REMOTE_JOINED: &str = "/api/remote/joined";
+    /// Bibliothèque des packs de ressources du serveur (MJ).
+    pub const PACKS: &str = "/api/packs";
+    /// Relecture du dossier des packs (MJ).
+    pub const PACKS_SCAN: &str = "/api/packs/scan";
+    /// État du tunnel, servi par l'application du joueur elle-même (sous
+    /// `/api`, pour recevoir le cookie de session du joueur).
+    pub const TUNNEL_STATUS: &str = "/api/tunnel/status";
+    /// Téléchargement des packs d'une campagne par l'application du joueur.
+    pub const TUNNEL_SYNC: &str = "/api/tunnel/sync";
+
+    /// Une partie à distance rejointe depuis ce poste.
+    pub fn remote_joined(id: impl std::fmt::Display) -> String {
+        format!("/api/remote/joined/{id}")
+    }
+
+    /// Packs de ressources demandés par une campagne (MJ).
+    pub fn campaign_packs(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/packs")
+    }
+
+    /// Manifestes des packs d'une campagne, pour un joueur.
+    pub fn player_campaign_packs(id: impl std::fmt::Display) -> String {
+        format!("/api/player/campaigns/{id}/packs")
+    }
+
+    /// Un fichier d'un pack. Le pack et chaque segment du chemin sont encodés
+    /// pour l'URL.
+    pub fn pack_file(pack: &str, path: &str) -> String {
+        let mut url = format!("/api/packs/{}/files", super::encode_segment(pack));
+        for segment in path.split('/') {
+            url.push('/');
+            url.push_str(&super::encode_segment(segment));
+        }
+        url
+    }
 
     pub fn campaign_export(id: impl std::fmt::Display) -> String {
         format!("/api/campaigns/{id}/export")
@@ -440,6 +483,78 @@ pub mod routes {
 
     pub fn player_map(id: impl std::fmt::Display, map: impl std::fmt::Display) -> String {
         format!("{PLAYER_CAMPAIGNS}/{id}/maps/{map}")
+    }
+
+    pub fn campaign_character_role(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/role")
+    }
+
+    pub fn campaign_character_copies(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/copies")
+    }
+
+    pub fn campaign_society(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/society")
+    }
+
+    pub fn campaign_factions(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/factions")
+    }
+
+    pub fn campaign_faction(id: impl std::fmt::Display, faction: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/factions/{faction}")
+    }
+
+    pub fn campaign_faction_emblem(
+        id: impl std::fmt::Display,
+        faction: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/factions/{faction}/emblem")
+    }
+
+    pub fn campaign_faction_relations(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/faction-relations")
+    }
+
+    pub fn campaign_bonds(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/bonds")
+    }
+
+    pub fn campaign_bond(id: impl std::fmt::Display, bond: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/bonds/{bond}")
+    }
+
+    pub fn campaign_events(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/events")
+    }
+
+    pub fn campaign_event(id: impl std::fmt::Display, event: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/events/{event}")
+    }
+
+    pub fn campaign_event_decision(
+        id: impl std::fmt::Display,
+        event: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/events/{event}/decision")
+    }
+
+    pub fn campaign_simulation(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/simulation")
+    }
+
+    pub fn campaign_simulation_tick(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/simulation/tick")
+    }
+
+    pub fn player_society(id: impl std::fmt::Display) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/society")
     }
 }
 
@@ -1184,4 +1299,338 @@ pub struct PlayerMapView {
     pub tiles: Vec<MapTile>,
     /// `None` si la carte n'a pas de brouillard.
     pub fog: Option<PlayerFogView>,
+}
+
+/// Corps de `POST /api/campaigns/{id}/characters` : la fiche, et le rôle du
+/// personnage dans le monde (personnage joueur s'il est omis).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NewCharacter {
+    #[serde(flatten)]
+    pub draft: CharacterDraft,
+    #[serde(default)]
+    pub role: CharacterRole,
+}
+
+/// Un personnage, tel que les écrans du monde le nomment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocietyCharacter {
+    pub id: CharacterId,
+    pub name: String,
+    pub kind: CharacterKind,
+    pub template: bool,
+    pub portrait: Option<AssetId>,
+    pub location: Option<LocationId>,
+}
+
+impl From<&Character> for SocietyCharacter {
+    fn from(character: &Character) -> Self {
+        Self {
+            id: character.id,
+            name: character.name.clone(),
+            kind: character.role.kind,
+            template: character.role.template,
+            portrait: character.portrait,
+            location: character.role.location,
+        }
+    }
+}
+
+/// Un lieu, nommé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub id: LocationId,
+    pub name: String,
+}
+
+/// Les habitants du monde et leurs liens, vus par le MJ.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocietyView {
+    pub factions: Vec<Faction>,
+    pub relations: Vec<FactionRelation>,
+    pub bonds: Vec<Bond>,
+    /// Tous les personnages de la campagne, par nom.
+    pub characters: Vec<SocietyCharacter>,
+    /// Tous les lieux, dans l'ordre de l'arbre.
+    pub places: Vec<Place>,
+}
+
+/// La chronique du monde et l'état de la simulation, vus par le MJ.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChronicleView {
+    /// Du plus récent au plus ancien.
+    pub events: Vec<WorldEvent>,
+    pub simulation: SimulationState,
+}
+
+/// Corps de `POST /api/campaigns/{id}/events/{event}/decision`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventDecisionRequest {
+    pub decision: EventDecision,
+}
+
+/// Réponse de `POST /api/campaigns/{id}/simulation/tick`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TickOutcome {
+    /// Le tour qui vient d'être joué.
+    pub turn: u32,
+    /// Événements qu'il a produits.
+    pub events: usize,
+    pub chronicle: ChronicleView,
+}
+
+/// Ce qu'un joueur sait des habitants du monde et de son histoire.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PlayerSocietyView {
+    #[serde(flatten)]
+    pub society: PlayerSociety,
+    /// Chronique publique, du plus récent au plus ancien.
+    pub events: Vec<PlayerEvent>,
+    /// Les lieux connus du joueur, pour nommer territoires et événements.
+    pub places: Vec<Place>,
+}
+
+impl PlayerSocietyView {
+    /// Les images que montre cette vue : emblèmes et portraits.
+    pub fn images(&self) -> Vec<AssetId> {
+        self.society
+            .factions
+            .iter()
+            .filter_map(|f| f.emblem)
+            .chain(self.society.characters.iter().filter_map(|c| c.portrait))
+            .collect()
+    }
+}
+
+/// Encode un segment de chemin d'URL (tout sauf les caractères non réservés).
+pub fn encode_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+// --- Connexion à distance -------------------------------------------------
+
+/// Relais utilisés quand la connexion directe est impossible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RelayChoice {
+    /// Relais publics et gratuits du projet iroh (n0), répartis dans le monde.
+    #[default]
+    Public,
+    /// Relais auto-hébergés, dont les adresses sont données.
+    Custom,
+    /// Aucun relais : connexion directe seulement.
+    Disabled,
+}
+
+/// Réglages de la connexion à distance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RemoteSettings {
+    /// Le serveur accepte les joueurs à distance.
+    pub hosting: bool,
+    pub relays: RelayChoice,
+    /// Adresses des relais auto-hébergés (`https://…`), pour [`RelayChoice::Custom`].
+    #[serde(default)]
+    pub custom_relays: Vec<String>,
+}
+
+/// Chemin emprunté par une connexion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// Connexion directe, NAT percé ou adresse joignable.
+    Direct,
+    /// Par un relais : la connexion directe n'a pas (encore) abouti.
+    Relay,
+    /// En cours d'établissement.
+    Connecting,
+}
+
+/// Une connexion pair à pair ouverte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerLink {
+    /// Identifiant abrégé de l'autre extrémité.
+    pub peer: String,
+    pub route: Route,
+    /// Aller-retour mesuré, en millisecondes.
+    pub rtt_ms: Option<u32>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+}
+
+/// Ce que le réseau du poste permet, mesuré au démarrage de la connexion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NatReport {
+    /// L'UDP sort vers Internet (indispensable à la connexion directe).
+    pub udp: bool,
+    /// Adresse publique vue d'Internet.
+    pub public_address: Option<String>,
+    /// Vrai si le NAT change de port selon la destination (NAT « symétrique ») :
+    /// la connexion directe échouera souvent et passera par le relais.
+    pub hard_nat: Option<bool>,
+}
+
+/// État de la connexion à distance d'un serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteStatus {
+    pub settings: RemoteSettings,
+    /// Le nœud pair à pair est démarré (hébergement, ou partie rejointe).
+    pub online: bool,
+    /// Identifiant public du serveur (clé publique) : son adresse, stable.
+    pub node: Option<String>,
+    /// Code d'invitation à transmettre aux joueurs (si l'hébergement est actif).
+    pub invitation: Option<String>,
+    /// Relais de rattachement, et s'il est joint.
+    pub home_relay: Option<String>,
+    pub relay_connected: bool,
+    pub nat: Option<NatReport>,
+    /// Joueurs connectés à distance.
+    pub peers: Vec<PeerLink>,
+    /// Le démarrage a échoué (relais invalide, réseau absent…).
+    pub problem: Option<String>,
+}
+
+/// Demande pour rejoindre une partie à distance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinRemoteRequest {
+    pub invitation: String,
+}
+
+/// Une partie à distance rejointe depuis ce poste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinedRemote {
+    /// Numéro du tunnel sur ce poste.
+    pub id: u32,
+    /// Identifiant abrégé du serveur du MJ.
+    pub peer: String,
+    /// Adresse locale qui mène à la partie.
+    pub url: String,
+    pub link: Option<PeerLink>,
+}
+
+/// Progression du téléchargement des packs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncState {
+    #[default]
+    Idle,
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct PackSyncStatus {
+    pub state: SyncState,
+    pub files_total: u64,
+    pub files_done: u64,
+    pub bytes_total: u64,
+    /// Octets disponibles localement (déjà présents ou reçus).
+    pub bytes_done: u64,
+    /// Octets réellement reçus par le réseau pendant ce téléchargement.
+    pub bytes_transferred: u64,
+    /// Fichier en cours.
+    pub current: Option<String>,
+    pub error: Option<String>,
+}
+
+/// État du tunnel, vu depuis la page servie à travers lui.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TunnelStatus {
+    pub peer: String,
+    pub link: Option<PeerLink>,
+    /// Adresse de l'application locale, pour quitter la partie.
+    pub home: Option<String>,
+    pub sync: PackSyncStatus,
+}
+
+/// Demande de téléchargement des packs d'une campagne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackSyncRequest {
+    pub campaign: CampaignId,
+}
+
+// --- Packs de ressources --------------------------------------------------
+
+/// Un fichier d'un pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackFile {
+    /// Chemin relatif au dossier du pack, séparé par `/`.
+    pub path: String,
+    pub size: u64,
+    /// Empreinte BLAKE3 du contenu, en hexadécimal.
+    pub hash: String,
+}
+
+/// Contenu d'un pack, tel qu'un joueur le télécharge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackManifest {
+    pub name: String,
+    pub files: Vec<PackFile>,
+}
+
+impl PackManifest {
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+/// Nom de pack ou segment de chemin de fichier acceptable sur tous les
+/// systèmes (Windows compris) et sans échappée possible hors du dossier.
+pub fn valid_pack_component(name: &str) -> bool {
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    let stem = name.split('.').next().unwrap_or_default();
+    !name.is_empty()
+        && name.len() <= 200
+        && name != "."
+        && name != ".."
+        && !name.ends_with(['.', ' '])
+        && !name.starts_with(' ')
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        })
+        && !RESERVED.iter().any(|r| r.eq_ignore_ascii_case(stem))
+}
+
+/// Chemin relatif de fichier de pack acceptable (segments séparés par `/`).
+pub fn valid_pack_path(path: &str) -> bool {
+    path.split('/').count() <= 32 && path.split('/').all(valid_pack_component)
+}
+
+/// Empreinte BLAKE3 en hexadécimal minuscule.
+pub fn valid_pack_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Résumé d'un pack de la bibliothèque.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackSummary {
+    pub name: String,
+    pub files: u64,
+    pub bytes: u64,
+}
+
+/// Bibliothèque des packs du serveur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PacksView {
+    /// Dossier où déposer les packs (un sous-dossier par pack).
+    pub folder: String,
+    pub packs: Vec<PackSummary>,
+    /// Fichiers ignorés à la lecture (liens, noms invalides…).
+    pub skipped: Vec<String>,
+}
+
+/// Packs demandés par une campagne, dans l'ordre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct CampaignPacks {
+    pub packs: Vec<String>,
 }

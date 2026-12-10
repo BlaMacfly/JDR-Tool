@@ -13,6 +13,7 @@ mod auth;
 mod backups;
 mod campaigns;
 mod characters;
+pub(crate) mod chronicle;
 mod dice;
 mod exchange;
 mod history;
@@ -23,8 +24,11 @@ mod journal;
 mod maps;
 mod members;
 mod network;
+mod packs;
 mod player;
+mod remote;
 mod sessions;
+mod society;
 mod stats;
 mod world;
 
@@ -73,11 +77,15 @@ pub fn router() -> Router<AppState> {
         .merge(join::routes())
         .merge(members::routes())
         .merge(network::routes())
+        .merge(remote::routes())
+        .merge(packs::routes())
         .merge(player::routes())
         .merge(sessions::routes())
         .merge(stats::routes())
         .merge(world::routes())
         .merge(maps::routes())
+        .merge(society::routes())
+        .merge(chronicle::routes())
         .fallback(unknown_route)
 }
 

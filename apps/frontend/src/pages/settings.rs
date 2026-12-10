@@ -1,5 +1,5 @@
-//! Réglages du maître du jeu : nom affiché, partage sur le réseau, mot de
-//! passe, session.
+//! Réglages du maître du jeu : nom affiché, partage sur le réseau, connexion
+//! à distance, packs de ressources, mot de passe, session.
 
 use jdr_core::user::check_new_password;
 use jdr_core::{FieldError, Role, User};
@@ -15,6 +15,7 @@ use crate::api::{self, ClientError, Load};
 use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, Loading, TextField};
 use crate::js;
+use crate::pages::remote::{PacksPanel, RemotePanel};
 
 #[component]
 pub fn GmSettingsPage() -> impl IntoView {
@@ -54,6 +55,8 @@ fn GmSettings() -> impl IntoView {
             </header>
             <NamePanel initial=name.unwrap_or_default() />
             <NetworkPanel password_set=password_set />
+            <RemotePanel />
+            <PacksPanel />
             <PasswordPanel password_set=password_set />
             <Show when=move || !local.get()>
                 <LogoutPanel />

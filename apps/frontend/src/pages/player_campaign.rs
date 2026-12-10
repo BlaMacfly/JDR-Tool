@@ -26,6 +26,7 @@ use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::player_world::{PlayerMapSlot, PlayerWorldPanel, map_open};
+use crate::pages::remote::TunnelBanner;
 use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
 use crate::pages::stats::StatList;
 
@@ -196,6 +197,7 @@ fn PlayerCampaign() -> impl IntoView {
         <Show when=move || !loaded.get()>
             <Loading />
         </Show>
+        {move || id.get().map(|campaign| view! { <TunnelBanner campaign=campaign /> })}
         <Show when=move || data.with(Option::is_some)>
             {move || illustration.get().map(|id| view! {
                 <img class="illustration illustration-banner" src=routes::asset(id) alt="" />

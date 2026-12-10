@@ -12,6 +12,7 @@ use jdr_shared::Empty;
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
 use super::maps::player_sees_world_image;
 use super::player::visible_view;
+use super::society::player_sees_society_image;
 use super::{ApiJson, ApiResult};
 use crate::AppState;
 use crate::auth::{Gm, identity};
@@ -41,6 +42,10 @@ async fn can_see(state: &AppState, headers: &HeaderMap, image: &StoredImage) -> 
         if let Some(view) = visible_view(state, image.campaign_id, &player).await?
             && view.images().contains(&image.id)
         {
+            return Ok(true);
+        }
+        // Emblèmes des factions et portraits des PNJ connus.
+        if player_sees_society_image(state, image, &player).await? {
             return Ok(true);
         }
         // Images de l'univers : lieux révélés, tuiles des cartes montrées.

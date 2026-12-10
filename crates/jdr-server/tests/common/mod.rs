@@ -19,6 +19,8 @@ use jdr_core::{Campaign, User};
 use jdr_db::Database;
 use jdr_server::backups::Backups;
 use jdr_server::network::{Network, SETTINGS_FILE};
+use jdr_server::packs::Packs;
+use jdr_server::remote::Remote;
 use jdr_server::{AppState, HostPolicy};
 use jdr_shared::Me;
 use serde::de::DeserializeOwned;
@@ -137,7 +139,14 @@ impl TestServer {
             "127.0.0.1".parse().unwrap(),
         );
         Self {
-            state: AppState::new(db, enabled, backups, network),
+            state: AppState::new(
+                db,
+                enabled,
+                backups,
+                network,
+                Remote::new(dir.path().to_path_buf(), "http://127.0.0.1:17878".into()),
+                Packs::new(dir.path().join(jdr_server::packs::PACKS_DIR)),
+            ),
             dir: Arc::new(dir),
         }
     }

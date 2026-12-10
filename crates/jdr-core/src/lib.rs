@@ -13,6 +13,7 @@ pub mod access_code;
 pub mod ambiance;
 pub mod campaign;
 pub mod character;
+pub mod chronicle;
 pub mod dice;
 pub mod export;
 pub mod export_world;
@@ -26,6 +27,7 @@ pub mod maps;
 pub mod membership;
 pub mod session;
 pub mod sheet;
+pub mod society;
 pub mod stats;
 pub mod user;
 pub mod validation;
@@ -38,6 +40,11 @@ pub use access_code::{AccessCode, AccessCodeError};
 pub use ambiance::{AMBIANCE_TRACKS, Ambiance, AmbianceStyle, AmbianceTrack};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
 pub use character::{Character, CharacterDraft, CharacterProfile};
+pub use chronicle::{
+    CustomRule, Effect, EventDecision, EventKind, EventOrigin, EventStatus, NewWorldEvent,
+    PlayerEvent, RuleKind, RuleSetting, SimulationSettings, SimulationState, WorldEvent,
+    WorldEventDraft,
+};
 pub use dice::{DicePreset, DiceRoll, DiceRules, RollDraft, RollVisibility};
 pub use export::{CampaignExport, ImportError};
 pub use fog::{FogAction, FogAudience, FogChange, FogGrid, FogMask, FogShape, MapFog, PlayerFog};
@@ -47,6 +54,7 @@ pub use id::{
     GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LocationId, LocationTypeId,
     LogEntryId, MapElementId, MapId, MapLayerId, RankId, RankScaleId, StatId, UserId,
 };
+pub use id::{BondId, FactionId, WorldEventId};
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use inventory::{
     EquipmentSlot, InventoryEntry, InventoryEntryDraft, InventoryLine, ItemCategory,
@@ -64,6 +72,11 @@ pub use maps::{
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
 pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};
+pub use society::{
+    Bond, BondDraft, BondKind, BondSecrecy, CharacterKind, CharacterRole, Faction, FactionDetails,
+    FactionDraft, FactionKind, FactionMember, FactionRelation, FactionRelationChange, KindGroup,
+    NpcDetails, PlayerSociety, RelationTerms, Secrecy, Stance, Standing, TemplateCopies,
+};
 pub use stats::{
     CharacterStat, Rank, RankBadge, RankDraft, RankScale, RankScaleDraft, StatDefinition,
     StatDraft, StatLine, StatSheet, StatsDraft,

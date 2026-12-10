@@ -352,6 +352,8 @@ mod tests {
             true,
             Backups::new(dir.path().join("sauvegardes")),
             network,
+            crate::remote::Remote::new(dir.path().to_path_buf(), String::new()),
+            crate::packs::Packs::new(dir.path().join("packs")),
         );
         assert!(matches!(
             state.network.update(&state, true, 18000).await,

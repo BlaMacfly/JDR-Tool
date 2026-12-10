@@ -734,6 +734,28 @@ pour la règle des sauvegardes automatiques.
   historique et laisse une entrée dans ce journal.
 - **Lecture** : réservée au MJ du serveur, par pages de 50.
 
+### `campaign_packs`
+
+Packs de ressources demandés par une campagne (migration `0015_packs.sql`).
+Le contenu des packs n'est pas dans la base : ce sont les sous-dossiers de
+`packs/`, dans le dossier de données ; le serveur en calcule les empreintes
+BLAKE3 et les garde dans `packs/.index-jdr.json` (taille et date de chaque
+fichier, pour ne relire que ce qui change).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `campaign_id` | TEXT | → `campaigns`, cascade ; clé primaire avec `pack` | campagne |
+| `pack` | TEXT | 1 à 200 caractères, indexée | nom du pack (nom de son dossier) |
+| `position` | INTEGER | | ordre de téléchargement |
+
+- Un joueur peut télécharger un fichier de pack s'il est **accepté** dans une
+  campagne qui demande ce pack ; le MJ, tous. Seuls les chemins listés dans le
+  manifeste du pack sont servis.
+- Au plus 50 packs par campagne. Un pack retiré du dossier reste nommé ici,
+  mais n'est plus proposé aux joueurs tant qu'il n'est pas revenu.
+- Les packs ne font pas partie de l'export d'une campagne (ni leurs noms) : ce
+  sont des fichiers, à copier avec le dossier `packs`.
+
 ## Modèle prévu
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera

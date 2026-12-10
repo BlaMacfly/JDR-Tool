@@ -3,9 +3,11 @@ resolver = "3"
 members = [
     "crates/jdr-core",
     "crates/jdr-dice",
+    "crates/jdr-simulation",
     "crates/jdr-shared",
     "crates/jdr-db",
     "crates/jdr-server",
+    "crates/jdr-net",
     "apps/frontend",
     "apps/native",
 ]
@@ -15,9 +17,11 @@ members = [
 default-members = [
     "crates/jdr-core",
     "crates/jdr-dice",
+    "crates/jdr-simulation",
     "crates/jdr-shared",
     "crates/jdr-db",
     "crates/jdr-server",
+    "crates/jdr-net",
 ]
 
 [workspace.package]
@@ -31,9 +35,11 @@ publish = false
 [workspace.dependencies]
 jdr-core = { path = "crates/jdr-core" }
 jdr-dice = { path = "crates/jdr-dice" }
+jdr-simulation = { path = "crates/jdr-simulation" }
 jdr-shared = { path = "crates/jdr-shared" }
 jdr-db = { path = "crates/jdr-db" }
 jdr-server = { path = "crates/jdr-server" }
+jdr-net = { path = "crates/jdr-net" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -5,9 +5,9 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post, put};
-use jdr_core::{CampaignId, ChangeAction, Character, CharacterDraft, CharacterId};
+use jdr_core::{CampaignId, ChangeAction, Character, CharacterDraft, CharacterId, CharacterRole};
 use jdr_db::{DbError, NewChange};
-use jdr_shared::{CharacterOwnerChange, CharacterTransfer, Empty, GmCharacter};
+use jdr_shared::{CharacterOwnerChange, CharacterTransfer, Empty, GmCharacter, NewCharacter};
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
 use super::{ApiJson, ApiResult};
@@ -61,6 +61,23 @@ pub(crate) async fn campaign_character(
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))
 }
 
+/// Le lieu du rôle doit être de la campagne.
+pub(crate) async fn check_role_location(
+    state: &AppState,
+    campaign: CampaignId,
+    role: &CharacterRole,
+) -> ApiResult<()> {
+    if let Some(location) = role.location
+        && !state.db.location_ids(campaign).await?.contains(&location)
+    {
+        return Err(field_error(
+            "location",
+            "Ce lieu n'existe plus : rechargez la page.",
+        ));
+    }
+    Ok(())
+}
+
 async fn list_characters(
     State(state): State<AppState>,
     Gm(gm): Gm,
@@ -84,13 +101,15 @@ async fn create_character(
     State(state): State<AppState>,
     Gm(gm): Gm,
     Path(id): Path<String>,
-    ApiJson(draft): ApiJson<CharacterDraft>,
+    ApiJson(new): ApiJson<NewCharacter>,
 ) -> ApiResult<(StatusCode, ApiJson<Character>)> {
     let id = owned_campaign(&state, &gm, &id).await?;
-    let draft = draft.normalized()?;
+    let draft = new.draft.normalized()?;
+    let role = new.role.normalized()?;
+    check_role_location(&state, id, &role).await?;
     let character = state
         .db
-        .create_character(id, &draft)
+        .create_character_with_role(id, &draft, &role)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     tracing::info!(campaign = %id, character = %character.id, "personnage créé");
@@ -170,6 +189,12 @@ async fn change_owner(
 ) -> ApiResult<ApiJson<Character>> {
     let id = owned_campaign(&state, &gm, &id).await?;
     let character = campaign_character(&state, id, &character).await?;
+    if change.owner.is_some() && !character.role.playable() {
+        return Err(field_error(
+            "owner",
+            "Seul un personnage joueur (pas un PNJ, une créature ni un modèle) peut être confié à              un joueur.",
+        ));
+    }
     let updated = state
         .db
         .set_character_owner(id, character.id, change.owner)
