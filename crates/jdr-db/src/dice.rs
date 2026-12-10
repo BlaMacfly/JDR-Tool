@@ -82,16 +82,25 @@ pub enum RollViewer {
     Player(UserId),
 }
 
+/// Règles de lancer d'une campagne, lues sur `conn`.
+pub(crate) async fn dice_rules_of(
+    conn: &mut sqlx::SqliteConnection,
+    campaign: CampaignId,
+) -> DbResult<DiceRules> {
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT dice_rules FROM campaigns WHERE id = ?")
+            .bind(campaign.to_string())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let stored = stored.ok_or(DbError::NotFound)?;
+    serde_json::from_str(&stored).map_err(|e| corrupt("campaigns.dice_rules", e.to_string()))
+}
+
 impl Database {
     /// Règles de lancer d'une campagne.
     pub async fn dice_rules(&self, campaign: CampaignId) -> DbResult<DiceRules> {
-        let stored: Option<String> =
-            sqlx::query_scalar("SELECT dice_rules FROM campaigns WHERE id = ?")
-                .bind(campaign.to_string())
-                .fetch_optional(&self.pool)
-                .await?;
-        let stored = stored.ok_or(DbError::NotFound)?;
-        serde_json::from_str(&stored).map_err(|e| corrupt("campaigns.dice_rules", e.to_string()))
+        let mut conn = self.pool.acquire().await?;
+        dice_rules_of(&mut conn, campaign).await
     }
 
     /// Remplace les règles de lancer d'une campagne, **déjà validées** (voir

@@ -514,10 +514,12 @@ fn ExportPanel(campaign: CampaignId) -> impl IntoView {
         <div class="panel">
             <h2>"Exporter"</h2>
             <p class="muted">
-                "Un fichier avec toute la campagne : informations, personnages (vos notes "
-                "comprises), séances, historique et images. Il s'importe sur n'importe quel "
-                "serveur JDR Tool. Les joueurs n'y figurent pas : ils rejoindront la copie "
-                "avec son nouveau code."
+                "Un fichier avec toute la campagne : informations, règles (statistiques, "
+                "compétences, objets, dés), personnages avec leur fiche et leur inventaire "
+                "(vos notes comprises), journal, séances, historique et images. Il "
+                "s'importe sur n'importe quel serveur JDR Tool. Les joueurs n'y figurent "
+                "pas : ils rejoindront la copie avec son nouveau code. Leurs notes privées "
+                "du journal restent ici."
             </p>
             <div class="form-actions">
                 <a class="button button-small" href=routes::campaign_export(campaign) download="">

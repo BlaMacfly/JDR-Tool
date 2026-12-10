@@ -6,20 +6,44 @@
 //! évolution incompatible augmente [`EXPORT_VERSION`].
 //!
 //! Ce qui n'est **pas** exporté : les joueurs (leurs identités n'ont de sens que
-//! sur leur serveur) et le code d'accès (un nouveau est tiré à l'import).
+//! sur leur serveur), le code d'accès (un nouveau est tiré à l'import), les
+//! notes privées des joueurs (le MJ ne les lit pas), les lancers de dés et la
+//! musique d'ambiance en cours.
+//!
+//! Dans les règles et les fiches, un élément en désigne un autre par sa place
+//! dans sa liste, à partir de 0 : les identifiants ne quittent pas le serveur.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
+use uuid::Uuid;
 
+use crate::abilities::{
+    ABILITIES_MAX, AbilityDefinition, AbilityDraft, AbilityKind, CharacterAbility,
+    check_character_abilities, normalize_character_abilities,
+};
 use crate::campaign::{CampaignStatus, CampaignUpdate};
 use crate::character::{CharacterDraft, CharacterProfile};
+use crate::dice::DiceRules;
 use crate::history::ChangeAction;
+use crate::id::{AbilityId, CharacterId, EquipmentSlotId, ItemId, RankId, RankScaleId, StatId};
 use crate::image::ImageFormat;
+use crate::inventory::{
+    EquipmentSlot, ITEMS_MAX, InventoryEntryDraft, ItemCategory, ItemDefinition, ItemDraft,
+    Measure, Rarity, SlotDraft, SlotsDraft, StatModifier, check_inventory, normalize_inventory,
+};
+use crate::journal::{
+    JOURNAL_CHARACTER_MAX, JOURNAL_TABLE_MAX, JournalCategory, JournalEntryDraft, JournalStatus,
+    JournalVisibility,
+};
 use crate::membership::CampaignAccess;
 use crate::session::{GameSessionDraft, GameSessionStatus, default_session_title};
 use crate::sheet::CharacterSheet;
+use crate::stats::{
+    CharacterStat, RANK_SCALES_MAX, Rank, RankDraft, RankScale, RankScaleDraft, StatDefinition,
+    StatDraft, StatSheet, StatsDraft, normalize_character_stats,
+};
 use crate::validation::ValidationErrors;
 
 /// Valeur du champ `format` d'un export de campagne.
@@ -35,6 +59,8 @@ pub const IMPORT_MAX_SESSIONS: usize = 5_000;
 pub const IMPORT_MAX_HISTORY: usize = 100_000;
 /// Longueur maximale des textes d'une entrée d'historique importée.
 pub const IMPORT_HISTORY_TEXT_MAX_CHARS: usize = 300;
+/// Longueur maximale du nom de l'auteur d'une entrée de journal importée.
+pub const IMPORT_AUTHOR_MAX_CHARS: usize = 60;
 
 /// Export complet d'une campagne.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,10 +75,19 @@ pub struct CampaignExport {
     #[serde(default)]
     pub generator: String,
     pub campaign: ExportedCampaign,
+    /// Règles de la campagne : statistiques, compétences et capacités,
+    /// emplacements d'équipement, objets, dés. Absentes des fichiers
+    /// antérieurs : la campagne importée reçoit les règles par défaut.
+    #[serde(default)]
+    pub rules: Option<ExportedRules>,
     #[serde(default)]
     pub characters: Vec<ExportedCharacter>,
     #[serde(default)]
     pub sessions: Vec<ExportedSession>,
+    /// Journal : publications du MJ et notes publiques des joueurs, de la plus
+    /// ancienne à la plus récente.
+    #[serde(default)]
+    pub journal: Vec<ExportedJournalEntry>,
     /// Historique de la campagne, du plus ancien au plus récent. Les entrées
     /// dont l'action est inconnue de cette version (ajoutée par une version
     /// plus récente) sont ignorées à la lecture.
@@ -101,7 +136,197 @@ pub struct ExportedCharacter {
     /// fichiers antérieurs : fiche vide.
     #[serde(default)]
     pub sheet: CharacterSheet,
+    /// Rangs et valeurs internes, pour les statistiques de
+    /// [`ExportedRules::stats`].
+    #[serde(default)]
+    pub stats: Vec<ExportedCharacterStat>,
+    /// Compétences et capacités, parmi [`ExportedRules::abilities`].
+    #[serde(default)]
+    pub abilities: Vec<ExportedCharacterAbility>,
+    /// Inventaire, dans son ordre, parmi [`ExportedRules::items`].
+    #[serde(default)]
+    pub inventory: Vec<ExportedInventoryEntry>,
     pub created_at: DateTime<Utc>,
+}
+
+/// Règles d'une campagne.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedRules {
+    /// Système hybride : les rangs ont des valeurs internes.
+    #[serde(default)]
+    pub internal_values: bool,
+    #[serde(default)]
+    pub scales: Vec<ExportedScale>,
+    /// Dans l'ordre de la fiche.
+    #[serde(default)]
+    pub stats: Vec<ExportedStat>,
+    #[serde(default)]
+    pub abilities: Vec<ExportedAbility>,
+    /// Dans l'ordre d'affichage.
+    #[serde(default)]
+    pub slots: Vec<ExportedSlot>,
+    #[serde(default)]
+    pub items: Vec<ExportedItem>,
+    #[serde(default)]
+    pub dice: DiceRules,
+}
+
+/// Échelle de rangs, du plus bas au plus haut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedScale {
+    pub name: String,
+    pub ranks: Vec<ExportedRank>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedRank {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub progression: String,
+    #[serde(default)]
+    pub value: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedStat {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Place de son échelle dans [`ExportedRules::scales`].
+    pub scale: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedAbility {
+    pub kind: AbilityKind,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Place de l'échelle de maîtrise ; `None` : sans maîtrise.
+    #[serde(default)]
+    pub scale: Option<usize>,
+    #[serde(default)]
+    pub open_to_players: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedSlot {
+    pub name: String,
+    #[serde(default = "one_u8")]
+    pub capacity: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedItem {
+    pub category: ItemCategory,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Empreinte de l'illustration, parmi [`CampaignExport::images`].
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub rarity: Rarity,
+    #[serde(default)]
+    pub weight: Option<Measure>,
+    #[serde(default)]
+    pub value: Option<Measure>,
+    #[serde(default)]
+    pub properties: Vec<String>,
+    #[serde(default)]
+    pub effects: String,
+    #[serde(default)]
+    pub conditions: String,
+    /// Places des emplacements où il s'équipe.
+    #[serde(default)]
+    pub slots: Vec<usize>,
+    #[serde(default)]
+    pub modifiers: Vec<ExportedModifier>,
+    /// Places des capacités conférées.
+    #[serde(default)]
+    pub grants: Vec<usize>,
+}
+
+/// Effet d'un objet équipé sur une statistique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedModifier {
+    pub stat: usize,
+    #[serde(default)]
+    pub ranks: i32,
+    #[serde(default)]
+    pub value: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedCharacterStat {
+    pub stat: usize,
+    /// Place du rang dans l'échelle de la statistique ; `None` : non évaluée.
+    #[serde(default)]
+    pub rank: Option<usize>,
+    #[serde(default)]
+    pub value: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedCharacterAbility {
+    pub ability: usize,
+    /// Place du rang de maîtrise dans l'échelle de la capacité.
+    #[serde(default)]
+    pub rank: Option<usize>,
+    #[serde(default)]
+    pub value: Option<i32>,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedInventoryEntry {
+    pub item: usize,
+    #[serde(default = "one_u32")]
+    pub quantity: u32,
+    #[serde(default)]
+    pub note: String,
+    /// Place de l'emplacement où l'entrée est équipée ; `None` : dans le sac.
+    #[serde(default)]
+    pub slot: Option<usize>,
+}
+
+/// Entrée du journal. Les notes privées des joueurs ne sont jamais exportées.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedJournalEntry {
+    /// Place du personnage dans [`CampaignExport::characters`] ; `None` :
+    /// journal de toute la table.
+    #[serde(default)]
+    pub character: Option<usize>,
+    /// Nom de l'auteur au moment où il l'a écrite.
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub by_game_master: bool,
+    pub category: JournalCategory,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub visibility: JournalVisibility,
+    #[serde(default)]
+    pub status: JournalStatus,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+fn one_u8() -> u8 {
+    1
+}
+
+fn one_u32() -> u32 {
+    1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,17 +443,527 @@ fn field_label(field: &str) -> &str {
         "concept" => "concept",
         "gm_notes" => "notes du MJ",
         "title" => "titre",
+        "body" => "texte",
+        "ranks" => "rangs",
+        "stats" => "statistiques",
+        "slots" => "emplacements",
+        "presets" => "lancers prédéfinis",
+        "properties" => "propriétés",
+        "effects" => "effets",
+        "conditions" => "conditions",
+        "modifiers" => "effets sur les statistiques",
+        "grants" => "capacités conférées",
+        "inventory" => "inventaire",
+        "abilities" => "compétences et capacités",
         other => other,
     }
 }
 
+/// Les erreurs, lisibles : « nom : … », ou « n° 3 : … » pour le troisième
+/// élément d'une liste.
 fn describe(errors: &ValidationErrors) -> String {
     errors
         .fields
         .iter()
-        .map(|error| format!("{} : {}", field_label(&error.field), error.message))
+        .map(|error| {
+            let mut path = error.field.split('.');
+            let head = path.next().unwrap_or_default();
+            match path.next().and_then(|index| index.parse::<usize>().ok()) {
+                Some(index) => format!("n° {} : {}", index + 1, error.message),
+                None => format!("{} : {}", field_label(head), error.message),
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ; ")
+}
+
+/// Une image désignée doit figurer dans le fichier.
+fn check_image(keys: &HashSet<&str>, key: Option<&String>, owner: &str) -> Result<(), ImportError> {
+    match key {
+        Some(key) if !keys.contains(key.as_str()) => Err(ImportError::Invalid(format!(
+            "{owner} : image introuvable dans le fichier ({key})."
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Les règles d'un export, avec des identifiants provisoires : de quoi vérifier
+/// les fiches avec les contrôles de la saisie. Les listes gardent l'ordre du
+/// fichier.
+#[derive(Default)]
+struct Catalog {
+    sheet: StatSheet,
+    abilities: Vec<AbilityDefinition>,
+    slots: Vec<EquipmentSlot>,
+    items: Vec<ItemDefinition>,
+    stat_at: HashMap<StatId, usize>,
+    ability_at: HashMap<AbilityId, usize>,
+    slot_at: HashMap<EquipmentSlotId, usize>,
+    item_at: HashMap<ItemId, usize>,
+}
+
+impl Catalog {
+    /// Place d'un rang dans l'échelle `scale`.
+    fn rank_place(&self, scale: Option<RankScaleId>, rank: Option<RankId>) -> Option<usize> {
+        let scale = self.sheet.scale(scale?)?;
+        scale.rank(rank?).map(|(place, _)| place)
+    }
+
+    /// Identifiant provisoire du rang `place` de l'échelle `scale`.
+    fn rank_id(&self, scale: Option<RankScaleId>, place: usize) -> Option<RankId> {
+        let scale = self.sheet.scale(scale?)?;
+        scale.ranks.get(place).map(|rank| rank.id)
+    }
+}
+
+/// Identifiants provisoires, uniques le temps d'une vérification (le cœur ne
+/// tire pas d'identifiant : la base en donnera de vrais à l'import).
+struct Provisional(u128);
+
+impl Provisional {
+    fn next(&mut self) -> Uuid {
+        self.0 += 1;
+        Uuid::from_u128(self.0)
+    }
+}
+
+fn invalid<T>(message: String) -> Result<T, ImportError> {
+    Err(ImportError::Invalid(message))
+}
+
+fn validate_rules(
+    rules: ExportedRules,
+    keys: &HashSet<&str>,
+) -> Result<(ExportedRules, Catalog), ImportError> {
+    let mut catalog = Catalog::default();
+    let mut ids = Provisional(0);
+
+    // Échelles.
+    if rules.scales.len() > RANK_SCALES_MAX {
+        return invalid(format!("Règles : {RANK_SCALES_MAX} échelles au plus."));
+    }
+    let mut scales = Vec::with_capacity(rules.scales.len());
+    for (index, scale) in rules.scales.into_iter().enumerate() {
+        let label = format!("Échelle {} (« {} »)", index + 1, scale.name.trim());
+        let draft = RankScaleDraft {
+            name: scale.name,
+            ranks: scale
+                .ranks
+                .into_iter()
+                .map(|rank| RankDraft {
+                    id: None,
+                    name: rank.name,
+                    description: rank.description,
+                    color: rank.color,
+                    icon: rank.icon,
+                    progression: rank.progression,
+                    value: rank.value,
+                })
+                .collect(),
+        }
+        .normalized()
+        .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
+        catalog.sheet.scales.push(RankScale {
+            id: RankScaleId::from_uuid(ids.next()),
+            name: draft.name.clone(),
+            ranks: draft
+                .ranks
+                .iter()
+                .map(|rank| Rank {
+                    id: RankId::from_uuid(ids.next()),
+                    name: rank.name.clone(),
+                    description: rank.description.clone(),
+                    color: rank.color.clone(),
+                    icon: rank.icon.clone(),
+                    progression: rank.progression.clone(),
+                    value: rank.value,
+                })
+                .collect(),
+        });
+        scales.push(ExportedScale {
+            name: draft.name,
+            ranks: draft
+                .ranks
+                .into_iter()
+                .map(|rank| ExportedRank {
+                    name: rank.name,
+                    description: rank.description,
+                    color: rank.color,
+                    icon: rank.icon,
+                    progression: rank.progression,
+                    value: rank.value,
+                })
+                .collect(),
+        });
+    }
+    let scale_ids: Vec<RankScaleId> = catalog.sheet.scales.iter().map(|s| s.id).collect();
+    let scale_id = |place: usize, owner: &str| -> Result<RankScaleId, ImportError> {
+        scale_ids.get(place).copied().ok_or_else(|| {
+            ImportError::Invalid(format!("{owner} : échelle introuvable dans le fichier."))
+        })
+    };
+
+    // Statistiques.
+    let mut drafts = Vec::with_capacity(rules.stats.len());
+    for (index, stat) in rules.stats.iter().enumerate() {
+        let owner = format!("Statistique {} (« {} »)", index + 1, stat.name.trim());
+        drafts.push(StatDraft {
+            id: None,
+            name: stat.name.clone(),
+            description: stat.description.clone(),
+            scale: scale_id(stat.scale, &owner)?,
+        });
+    }
+    let stats = StatsDraft {
+        internal_values: rules.internal_values,
+        stats: drafts,
+    }
+    .normalized()
+    .map_err(|errors| ImportError::Invalid(format!("Statistiques — {}", describe(&errors))))?;
+    let mut exported_stats = Vec::with_capacity(stats.stats.len());
+    for (draft, source) in stats.stats.into_iter().zip(&rules.stats) {
+        let id = StatId::from_uuid(ids.next());
+        catalog.stat_at.insert(id, catalog.sheet.stats.len());
+        catalog.sheet.stats.push(StatDefinition {
+            id,
+            name: draft.name.clone(),
+            description: draft.description.clone(),
+            scale: draft.scale,
+        });
+        exported_stats.push(ExportedStat {
+            name: draft.name,
+            description: draft.description,
+            scale: source.scale,
+        });
+    }
+    catalog.sheet.internal_values = stats.internal_values;
+
+    // Compétences et capacités.
+    if rules.abilities.len() > ABILITIES_MAX {
+        return invalid(format!("{ABILITIES_MAX} compétences et capacités au plus."));
+    }
+    let mut abilities = Vec::with_capacity(rules.abilities.len());
+    for (index, ability) in rules.abilities.into_iter().enumerate() {
+        let label = format!("Capacité {} (« {} »)", index + 1, ability.name.trim());
+        let scale = ability
+            .scale
+            .map(|place| scale_id(place, &label))
+            .transpose()?;
+        let draft = AbilityDraft {
+            kind: ability.kind,
+            name: ability.name,
+            description: ability.description,
+            scale,
+            open_to_players: ability.open_to_players,
+        }
+        .normalized()
+        .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
+        let id = AbilityId::from_uuid(ids.next());
+        catalog.ability_at.insert(id, catalog.abilities.len());
+        catalog.abilities.push(AbilityDefinition {
+            id,
+            kind: draft.kind,
+            name: draft.name.clone(),
+            description: draft.description.clone(),
+            scale: draft.scale,
+            open_to_players: draft.open_to_players,
+        });
+        abilities.push(ExportedAbility {
+            kind: draft.kind,
+            name: draft.name,
+            description: draft.description,
+            scale: ability.scale,
+            open_to_players: draft.open_to_players,
+        });
+    }
+
+    // Emplacements.
+    let slots = SlotsDraft {
+        slots: rules
+            .slots
+            .into_iter()
+            .map(|slot| SlotDraft {
+                id: None,
+                name: slot.name,
+                capacity: slot.capacity,
+            })
+            .collect(),
+    }
+    .normalized()
+    .map_err(|errors| {
+        ImportError::Invalid(format!("Emplacements d'équipement — {}", describe(&errors)))
+    })?;
+    let mut exported_slots = Vec::with_capacity(slots.slots.len());
+    for slot in slots.slots {
+        let id = EquipmentSlotId::from_uuid(ids.next());
+        catalog.slot_at.insert(id, catalog.slots.len());
+        catalog.slots.push(EquipmentSlot {
+            id,
+            name: slot.name.clone(),
+            capacity: slot.capacity,
+        });
+        exported_slots.push(ExportedSlot {
+            name: slot.name,
+            capacity: slot.capacity,
+        });
+    }
+
+    // Objets.
+    if rules.items.len() > ITEMS_MAX {
+        return invalid(format!("{ITEMS_MAX} objets au plus."));
+    }
+    let mut items = Vec::with_capacity(rules.items.len());
+    for (index, item) in rules.items.into_iter().enumerate() {
+        let label = format!("Objet {} (« {} »)", index + 1, item.name.trim());
+        check_image(keys, item.image.as_ref(), &label)?;
+        let missing = |what: &str| {
+            ImportError::Invalid(format!("{label} : {what} introuvable dans le fichier."))
+        };
+        let slots = item
+            .slots
+            .iter()
+            .map(|&place| catalog.slots.get(place).map(|slot| slot.id))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| missing("emplacement"))?;
+        let modifiers = item
+            .modifiers
+            .iter()
+            .map(|modifier| {
+                catalog
+                    .sheet
+                    .stats
+                    .get(modifier.stat)
+                    .map(|stat| StatModifier {
+                        stat: stat.id,
+                        ranks: modifier.ranks,
+                        value: modifier.value,
+                    })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| missing("statistique"))?;
+        let grants = item
+            .grants
+            .iter()
+            .map(|&place| catalog.abilities.get(place).map(|ability| ability.id))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| missing("capacité conférée"))?;
+        let draft = ItemDraft {
+            category: item.category,
+            name: item.name,
+            description: item.description,
+            rarity: item.rarity,
+            weight: item.weight,
+            value: item.value,
+            properties: item.properties,
+            effects: item.effects,
+            conditions: item.conditions,
+            slots,
+            modifiers,
+            grants,
+        }
+        .normalized()
+        .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
+        let id = ItemId::from_uuid(ids.next());
+        catalog.item_at.insert(id, catalog.items.len());
+        items.push(ExportedItem {
+            category: draft.category,
+            name: draft.name.clone(),
+            description: draft.description.clone(),
+            image: item.image,
+            rarity: draft.rarity,
+            weight: draft.weight,
+            value: draft.value,
+            properties: draft.properties.clone(),
+            effects: draft.effects.clone(),
+            conditions: draft.conditions.clone(),
+            slots: draft.slots.iter().map(|id| catalog.slot_at[id]).collect(),
+            modifiers: draft
+                .modifiers
+                .iter()
+                .map(|modifier| ExportedModifier {
+                    stat: catalog.stat_at[&modifier.stat],
+                    ranks: modifier.ranks,
+                    value: modifier.value,
+                })
+                .collect(),
+            grants: draft
+                .grants
+                .iter()
+                .map(|id| catalog.ability_at[id])
+                .collect(),
+        });
+        catalog.items.push(ItemDefinition {
+            id,
+            category: draft.category,
+            name: draft.name,
+            description: draft.description,
+            image: None,
+            rarity: draft.rarity,
+            weight: draft.weight,
+            value: draft.value,
+            properties: draft.properties,
+            effects: draft.effects,
+            conditions: draft.conditions,
+            slots: draft.slots,
+            modifiers: draft.modifiers,
+            grants: draft.grants,
+        });
+    }
+
+    let dice = rules.dice.normalized().map_err(|errors| {
+        ImportError::Invalid(format!("Règles de lancer — {}", describe(&errors)))
+    })?;
+
+    Ok((
+        ExportedRules {
+            internal_values: catalog.sheet.internal_values,
+            scales,
+            stats: exported_stats,
+            abilities,
+            slots: exported_slots,
+            items,
+            dice,
+        },
+        catalog,
+    ))
+}
+
+/// Statistiques d'un personnage : une par statistique, des rangs de son
+/// échelle.
+fn validate_character_stats(
+    catalog: &Catalog,
+    entries: Vec<ExportedCharacterStat>,
+) -> Result<Vec<ExportedCharacterStat>, String> {
+    let mut values = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let stat = catalog.sheet.stats.get(entry.stat).ok_or_else(|| {
+            format!(
+                "n° {} : statistique introuvable dans le fichier.",
+                index + 1
+            )
+        })?;
+        let rank = match entry.rank {
+            Some(place) => Some(catalog.rank_id(Some(stat.scale), place).ok_or_else(|| {
+                format!(
+                    "n° {} : rang absent de l'échelle de « {} ».",
+                    index + 1,
+                    stat.name
+                )
+            })?),
+            None => None,
+        };
+        values.push(CharacterStat {
+            stat: stat.id,
+            rank,
+            value: entry.value,
+        });
+    }
+    let values = normalize_character_stats(values).map_err(|errors| describe(&errors))?;
+    catalog
+        .sheet
+        .check(&values)
+        .map_err(|errors| describe(&errors))?;
+    Ok(values
+        .into_iter()
+        .map(|value| {
+            let scale = catalog.sheet.stat(value.stat).map(|stat| stat.scale);
+            ExportedCharacterStat {
+                stat: catalog.stat_at[&value.stat],
+                rank: catalog.rank_place(scale, value.rank),
+                value: value.value,
+            }
+        })
+        .collect())
+}
+
+/// Compétences et capacités d'un personnage, maîtrise lue dans leur échelle.
+fn validate_character_abilities(
+    catalog: &Catalog,
+    entries: Vec<ExportedCharacterAbility>,
+) -> Result<Vec<ExportedCharacterAbility>, String> {
+    let mut values = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let ability = catalog
+            .abilities
+            .get(entry.ability)
+            .ok_or_else(|| format!("n° {} : capacité introuvable dans le fichier.", index + 1))?;
+        let rank = match entry.rank {
+            Some(place) => Some(catalog.rank_id(ability.scale, place).ok_or_else(|| {
+                format!(
+                    "n° {} : rang absent de l'échelle de maîtrise de « {} ».",
+                    index + 1,
+                    ability.name
+                )
+            })?),
+            None => None,
+        };
+        values.push(CharacterAbility {
+            ability: ability.id,
+            rank,
+            value: entry.value,
+            note: entry.note,
+        });
+    }
+    let values = normalize_character_abilities(values).map_err(|errors| describe(&errors))?;
+    check_character_abilities(&catalog.abilities, &catalog.sheet, &values)
+        .map_err(|errors| describe(&errors))?;
+    Ok(values
+        .into_iter()
+        .map(|value| {
+            let at = catalog.ability_at[&value.ability];
+            ExportedCharacterAbility {
+                ability: at,
+                rank: catalog.rank_place(catalog.abilities[at].scale, value.rank),
+                value: value.value,
+                note: value.note,
+            }
+        })
+        .collect())
+}
+
+/// Inventaire d'un personnage : objets du catalogue, équipés à des
+/// emplacements qui les acceptent et qui ne débordent pas.
+fn validate_inventory(
+    catalog: &Catalog,
+    entries: Vec<ExportedInventoryEntry>,
+) -> Result<Vec<ExportedInventoryEntry>, String> {
+    let mut drafts = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let item = catalog
+            .items
+            .get(entry.item)
+            .ok_or_else(|| format!("n° {} : objet introuvable dans le fichier.", index + 1))?;
+        let slot =
+            match entry.slot {
+                Some(place) => Some(catalog.slots.get(place).map(|slot| slot.id).ok_or_else(
+                    || {
+                        format!(
+                            "n° {} : emplacement introuvable dans le fichier.",
+                            index + 1
+                        )
+                    },
+                )?),
+                None => None,
+            };
+        drafts.push(InventoryEntryDraft {
+            id: None,
+            item: item.id,
+            quantity: entry.quantity,
+            note: entry.note,
+            slot,
+        });
+    }
+    let drafts = normalize_inventory(drafts).map_err(|errors| describe(&errors))?;
+    check_inventory(&catalog.items, &catalog.slots, &drafts).map_err(|errors| describe(&errors))?;
+    Ok(drafts
+        .into_iter()
+        .map(|draft| ExportedInventoryEntry {
+            item: catalog.item_at[&draft.item],
+            quantity: draft.quantity,
+            note: draft.note,
+            slot: draft.slot.map(|slot| catalog.slot_at[&slot]),
+        })
+        .collect())
 }
 
 fn is_sha256(value: &str) -> bool {
@@ -249,7 +984,6 @@ impl CampaignExport {
         }
         .check()?;
 
-        let invalid = |message: String| Err(ImportError::Invalid(message));
         if self.characters.len() > IMPORT_MAX_CHARACTERS {
             return invalid(format!(
                 "Trop de personnages ({} au plus).",
@@ -282,16 +1016,14 @@ impl CampaignExport {
                 return invalid(format!("Image en double : {}.", image.sha256));
             }
         }
-        let known_image = |key: &Option<String>, owner: &str| match key {
-            Some(key) if !keys.contains(key.as_str()) => Err(ImportError::Invalid(format!(
-                "{owner} : image introuvable dans le fichier ({key})."
-            ))),
-            _ => Ok(()),
-        };
 
         // Campagne.
         let source = self.campaign;
-        known_image(&source.illustration, "Illustration de la campagne")?;
+        check_image(
+            &keys,
+            source.illustration.as_ref(),
+            "Illustration de la campagne",
+        )?;
         let update = CampaignUpdate {
             name: source.name,
             description: source.description,
@@ -312,11 +1044,32 @@ impl CampaignExport {
             created_at: source.created_at,
         };
 
+        // Règles : sans elles (fichier antérieur), les fiches ne désignent
+        // rien.
+        let (rules, catalog) = match self.rules {
+            Some(rules) => {
+                let (rules, catalog) = validate_rules(rules, &keys)?;
+                (Some(rules), catalog)
+            }
+            None => (None, Catalog::default()),
+        };
+
         // Personnages.
         let mut characters = Vec::with_capacity(self.characters.len());
         for (index, character) in self.characters.into_iter().enumerate() {
             let label = format!("Personnage {} (« {} »)", index + 1, character.name.trim());
-            known_image(&character.portrait, &label)?;
+            check_image(&keys, character.portrait.as_ref(), &label)?;
+            let stats = validate_character_stats(&catalog, character.stats).map_err(|message| {
+                ImportError::Invalid(format!("{label} — statistiques — {message}"))
+            })?;
+            let abilities =
+                validate_character_abilities(&catalog, character.abilities).map_err(|message| {
+                    ImportError::Invalid(format!("{label} — compétences et capacités — {message}"))
+                })?;
+            let inventory =
+                validate_inventory(&catalog, character.inventory).map_err(|message| {
+                    ImportError::Invalid(format!("{label} — inventaire — {message}"))
+                })?;
             let draft = CharacterDraft {
                 profile: CharacterProfile {
                     name: character.name,
@@ -339,6 +1092,9 @@ impl CampaignExport {
                     .map(|name| name.trim().chars().take(60).collect::<String>())
                     .filter(|name| !name.is_empty()),
                 sheet: draft.profile.sheet,
+                stats,
+                abilities,
+                inventory,
                 created_at: character.created_at,
             });
         }
@@ -383,6 +1139,77 @@ impl CampaignExport {
             return invalid("Plusieurs séances sont commencées : une seule peut l'être.".into());
         }
 
+        // Journal : publications du MJ et notes publiques, dans les limites
+        // de l'application.
+        let mut per_character = vec![0_usize; characters.len()];
+        let mut on_table = 0_usize;
+        let mut journal = Vec::with_capacity(self.journal.len());
+        for (index, entry) in self.journal.into_iter().enumerate() {
+            let label = format!("Journal, entrée {} (« {} »)", index + 1, entry.title.trim());
+            match entry.character {
+                Some(character) => {
+                    let Some(count) = per_character.get_mut(character) else {
+                        return invalid(format!(
+                            "{label} : personnage introuvable dans le fichier."
+                        ));
+                    };
+                    *count += 1;
+                    if *count > JOURNAL_CHARACTER_MAX {
+                        return invalid(format!(
+                            "{label} : {JOURNAL_CHARACTER_MAX} entrées au plus par journal de \
+                             personnage."
+                        ));
+                    }
+                }
+                None => {
+                    if !entry.by_game_master {
+                        return invalid(format!(
+                            "{label} : seul le MJ écrit dans le journal de toute la table."
+                        ));
+                    }
+                    on_table += 1;
+                    if on_table > JOURNAL_TABLE_MAX {
+                        return invalid(format!(
+                            "{label} : {JOURNAL_TABLE_MAX} publications au plus dans le journal \
+                             de la table."
+                        ));
+                    }
+                }
+            }
+            if !entry.by_game_master && entry.visibility == JournalVisibility::Private {
+                return invalid(format!(
+                    "{label} : les notes privées des joueurs ne s'importent pas."
+                ));
+            }
+            let draft = JournalEntryDraft {
+                character: entry.character.map(|_| CharacterId::from_uuid(Uuid::nil())),
+                category: entry.category,
+                title: entry.title,
+                body: entry.body,
+                visibility: entry.visibility,
+                status: entry.status,
+            }
+            .normalized()
+            .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
+            journal.push(ExportedJournalEntry {
+                character: entry.character,
+                author: entry
+                    .author
+                    .trim()
+                    .chars()
+                    .take(IMPORT_AUTHOR_MAX_CHARS)
+                    .collect(),
+                by_game_master: entry.by_game_master,
+                category: draft.category,
+                title: draft.title,
+                body: draft.body,
+                visibility: draft.visibility,
+                status: draft.status,
+                created_at: entry.created_at,
+                updated_at: entry.updated_at,
+            });
+        }
+
         // Historique : textes courts, rien d'autre à vérifier.
         let clip =
             |text: String| -> String { text.chars().take(IMPORT_HISTORY_TEXT_MAX_CHARS).collect() };
@@ -403,19 +1230,27 @@ impl CampaignExport {
             exported_at: self.exported_at,
             generator: self.generator,
             campaign,
+            rules,
             characters,
             sessions,
+            journal,
             history,
             images: self.images,
         })
     }
 
-    /// Empreintes des images réellement utilisées (illustration, portraits).
+    /// Empreintes des images réellement utilisées (illustration, portraits,
+    /// objets).
     pub fn used_images(&self) -> HashSet<&str> {
+        let items = self
+            .rules
+            .iter()
+            .flat_map(|rules| rules.items.iter().filter_map(|item| item.image.as_ref()));
         self.campaign
             .illustration
             .iter()
             .chain(self.characters.iter().filter_map(|c| c.portrait.as_ref()))
+            .chain(items)
             .map(String::as_str)
             .collect()
     }
@@ -461,6 +1296,7 @@ fn fold_accent(c: char) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dice::DicePreset;
     use crate::membership::JoinPolicy;
 
     const KEY: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
@@ -484,6 +1320,7 @@ mod tests {
                 illustration: Some(KEY.into()),
                 created_at: DateTime::UNIX_EPOCH,
             },
+            rules: None,
             characters: vec![ExportedCharacter {
                 name: " Elara ".into(),
                 concept: String::new(),
@@ -496,6 +1333,9 @@ mod tests {
                     titles: vec!["Exilée".into()],
                     ..CharacterSheet::default()
                 },
+                stats: Vec::new(),
+                abilities: Vec::new(),
+                inventory: Vec::new(),
                 created_at: DateTime::UNIX_EPOCH,
             }],
             sessions: vec![
@@ -518,6 +1358,7 @@ mod tests {
                     created_at: DateTime::UNIX_EPOCH,
                 },
             ],
+            journal: Vec::new(),
             history: vec![ExportedChange {
                 actor: Some("MJ".into()),
                 action: ChangeAction::CampaignCreated,
@@ -616,6 +1457,252 @@ mod tests {
         assert!(
             matches!(bad_key.validated(), Err(ImportError::Invalid(m)) if m.contains("mal formée"))
         );
+    }
+
+    fn rank(name: &str) -> ExportedRank {
+        ExportedRank {
+            name: name.into(),
+            description: String::new(),
+            color: String::new(),
+            icon: String::new(),
+            progression: String::new(),
+            value: None,
+        }
+    }
+
+    /// Un export avec des règles : une échelle, deux statistiques, une
+    /// compétence avec maîtrise, deux emplacements, une épée qui s'équipe en
+    /// main et donne de la Force, et un journal.
+    fn with_rules() -> CampaignExport {
+        let mut export = sample();
+        export.rules = Some(ExportedRules {
+            internal_values: true,
+            scales: vec![ExportedScale {
+                name: " Rangs ".into(),
+                ranks: vec![rank("Faible"), rank("Moyen"), rank(" Fort ")],
+            }],
+            stats: vec![
+                ExportedStat {
+                    name: "Force".into(),
+                    description: String::new(),
+                    scale: 0,
+                },
+                ExportedStat {
+                    name: "Agilité".into(),
+                    description: String::new(),
+                    scale: 0,
+                },
+            ],
+            abilities: vec![ExportedAbility {
+                kind: AbilityKind::Skill,
+                name: " Escrime ".into(),
+                description: String::new(),
+                scale: Some(0),
+                open_to_players: false,
+            }],
+            slots: vec![
+                ExportedSlot {
+                    name: "Tête".into(),
+                    capacity: 1,
+                },
+                ExportedSlot {
+                    name: "Main".into(),
+                    capacity: 1,
+                },
+            ],
+            items: vec![ExportedItem {
+                category: ItemCategory::Weapon,
+                name: "Épée".into(),
+                description: String::new(),
+                image: Some(KEY.into()),
+                rarity: Rarity::Rare,
+                weight: None,
+                value: None,
+                properties: vec!["Tranchant".into(), "tranchant".into()],
+                effects: String::new(),
+                conditions: String::new(),
+                slots: vec![1, 1],
+                modifiers: vec![ExportedModifier {
+                    stat: 0,
+                    ranks: 1,
+                    value: 0,
+                }],
+                grants: vec![0],
+            }],
+            dice: DiceRules {
+                presets: vec![DicePreset {
+                    name: "Attaque".into(),
+                    expression: "1d20 + 5".into(),
+                    for_players: true,
+                }],
+                players_roll_privately: false,
+            },
+        });
+        let elara = &mut export.characters[0];
+        elara.stats = vec![
+            ExportedCharacterStat {
+                stat: 1,
+                rank: Some(2),
+                value: Some(12),
+            },
+            ExportedCharacterStat {
+                stat: 0,
+                rank: None,
+                value: None,
+            },
+        ];
+        elara.abilities = vec![ExportedCharacterAbility {
+            ability: 0,
+            rank: Some(1),
+            value: None,
+            note: " École du Nord ".into(),
+        }];
+        elara.inventory = vec![
+            ExportedInventoryEntry {
+                item: 0,
+                quantity: 1,
+                note: String::new(),
+                slot: Some(1),
+            },
+            ExportedInventoryEntry {
+                item: 0,
+                quantity: 2,
+                note: "De rechange".into(),
+                slot: None,
+            },
+        ];
+        export.journal = vec![
+            ExportedJournalEntry {
+                character: None,
+                author: "MJ".into(),
+                by_game_master: true,
+                category: JournalCategory::Quest,
+                title: " La tour ".into(),
+                body: String::new(),
+                visibility: JournalVisibility::Private,
+                status: JournalStatus::Succeeded,
+                created_at: DateTime::UNIX_EPOCH,
+                updated_at: DateTime::UNIX_EPOCH,
+            },
+            ExportedJournalEntry {
+                character: Some(0),
+                author: "Alice".into(),
+                by_game_master: false,
+                category: JournalCategory::Note,
+                title: "Une piste".into(),
+                body: "Le meunier ment.".into(),
+                visibility: JournalVisibility::Public,
+                status: JournalStatus::Succeeded,
+                created_at: DateTime::UNIX_EPOCH,
+                updated_at: DateTime::UNIX_EPOCH,
+            },
+        ];
+        export
+    }
+
+    #[test]
+    fn rules_and_sheets_are_normalized_like_an_entry_in_the_application() {
+        let export = with_rules().validated().unwrap();
+        let rules = export.rules.as_ref().unwrap();
+        assert_eq!(rules.scales[0].name, "Rangs");
+        assert_eq!(rules.scales[0].ranks[2].name, "Fort");
+        assert_eq!(rules.abilities[0].name, "Escrime");
+        let sword = &rules.items[0];
+        assert_eq!(sword.properties, ["Tranchant"]);
+        assert_eq!(sword.slots, [1]);
+        assert_eq!(sword.grants, [0]);
+        assert_eq!(rules.dice.presets[0].expression, "1d20+5");
+        assert!(!rules.dice.players_roll_privately);
+
+        // Une statistique vide est retirée, les autres gardent leur rang.
+        let elara = &export.characters[0];
+        assert_eq!(
+            elara.stats,
+            [ExportedCharacterStat {
+                stat: 1,
+                rank: Some(2),
+                value: Some(12),
+            }]
+        );
+        assert_eq!(elara.abilities[0].rank, Some(1));
+        assert_eq!(elara.abilities[0].note, "École du Nord");
+        assert_eq!(elara.inventory.len(), 2);
+
+        // Le journal de la table est public ; seuls objectifs et quêtes ont
+        // un état.
+        assert_eq!(export.journal[0].title, "La tour");
+        assert_eq!(export.journal[0].visibility, JournalVisibility::Public);
+        assert_eq!(export.journal[0].status, JournalStatus::Succeeded);
+        assert_eq!(export.journal[1].status, JournalStatus::Open);
+
+        // L'illustration de l'objet compte parmi les images utilisées.
+        assert!(export.used_images().contains(KEY));
+
+        // Ce que ce programme écrit, il le relit.
+        let text = serde_json::to_string(&export).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CampaignExport>(&text).unwrap(),
+            export
+        );
+    }
+
+    fn refusal(export: CampaignExport) -> String {
+        match export.validated() {
+            Err(ImportError::Invalid(message)) => message,
+            other => panic!("refus attendu, obtenu {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sheets_only_point_to_what_the_file_contains() {
+        let mut stat = with_rules();
+        stat.characters[0].stats[0].stat = 9;
+        assert!(refusal(stat).contains("statistique introuvable"));
+
+        let mut rank = with_rules();
+        rank.characters[0].stats[0].rank = Some(3);
+        assert!(refusal(rank).contains("rang absent"));
+
+        let mut mastery = with_rules();
+        mastery.rules.as_mut().unwrap().abilities[0].scale = None;
+        assert!(refusal(mastery).contains("Escrime"));
+
+        let mut scale = with_rules();
+        scale.rules.as_mut().unwrap().stats[0].scale = 4;
+        assert!(refusal(scale).contains("échelle introuvable"));
+
+        // Une épée ne s'équipe pas sur la tête, et la main ne tient qu'une
+        // épée.
+        let mut head = with_rules();
+        head.characters[0].inventory[0].slot = Some(0);
+        assert!(refusal(head).contains("ne s'équipe pas"));
+        let mut full = with_rules();
+        full.characters[0].inventory[1].slot = Some(1);
+        assert!(refusal(full).contains("déjà occupé"));
+
+        let mut image = with_rules();
+        image.rules.as_mut().unwrap().items[0].image = Some("0".repeat(64));
+        assert!(refusal(image).contains("Objet 1"));
+
+        // Sans règles (fichier antérieur), une fiche ne désigne rien.
+        let mut old = with_rules();
+        old.rules = None;
+        assert!(refusal(old).contains("introuvable dans le fichier"));
+    }
+
+    #[test]
+    fn private_notes_of_players_never_enter_a_campaign() {
+        let mut private = with_rules();
+        private.journal[1].visibility = JournalVisibility::Private;
+        assert!(refusal(private).contains("notes privées"));
+
+        let mut table = with_rules();
+        table.journal[1].character = None;
+        assert!(refusal(table).contains("seul le MJ"));
+
+        let mut nowhere = with_rules();
+        nowhere.journal[1].character = Some(5);
+        assert!(refusal(nowhere).contains("personnage introuvable"));
     }
 
     #[test]

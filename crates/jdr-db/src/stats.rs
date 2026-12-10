@@ -79,11 +79,13 @@ async fn insert_rank(
     Ok(())
 }
 
-async fn insert_scale(
+/// Ajoute une échelle en fin de liste ; renvoie son identifiant et ceux de ses
+/// rangs, du plus bas au plus haut.
+pub(crate) async fn insert_scale(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
     draft: &RankScaleDraft,
-) -> DbResult<RankScaleId> {
+) -> DbResult<(RankScaleId, Vec<RankId>)> {
     let id = RankScaleId::new();
     let now = now();
     sqlx::query(
@@ -99,10 +101,13 @@ async fn insert_scale(
     .bind(&now)
     .execute(&mut *conn)
     .await?;
+    let mut ranks = Vec::with_capacity(draft.ranks.len());
     for (position, rank) in draft.ranks.iter().enumerate() {
-        insert_rank(conn, id, position, RankId::new(), rank).await?;
+        let rank_id = RankId::new();
+        insert_rank(conn, id, position, rank_id, rank).await?;
+        ranks.push(rank_id);
     }
-    Ok(id)
+    Ok((id, ranks))
 }
 
 /// Donne à une campagne neuve l'échelle et les statistiques par défaut.
@@ -110,7 +115,7 @@ pub(crate) async fn seed_default_sheet(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
 ) -> DbResult<()> {
-    let scale = insert_scale(
+    let (scale, _) = insert_scale(
         conn,
         campaign,
         &RankScaleDraft {
@@ -212,82 +217,122 @@ where
     rows.iter().map(|id| parse_id(context, id)).collect()
 }
 
+/// Les statistiques d'une campagne, lues sur `conn` (dans une transaction,
+/// par exemple).
+pub(crate) async fn stat_sheet_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+) -> DbResult<StatSheet> {
+    let internal_values: Option<bool> =
+        sqlx::query_scalar("SELECT internal_values FROM campaigns WHERE id = ?")
+            .bind(campaign.to_string())
+            .fetch_optional(&mut *conn)
+            .await?;
+    let internal_values = internal_values.ok_or(DbError::NotFound)?;
+
+    let scales: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, name FROM rank_scales WHERE campaign_id = ? ORDER BY position, id",
+    )
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut scales: Vec<RankScale> = scales
+        .into_iter()
+        .map(|(id, name)| {
+            Ok(RankScale {
+                id: parse_id("rank_scales.id", &id)?,
+                name,
+                ranks: Vec::new(),
+            })
+        })
+        .collect::<DbResult<_>>()?;
+
+    let ranks: Vec<RankRow> = sqlx::query_as(
+        "SELECT r.id, r.scale_id, r.name, r.description, r.color, r.icon, r.progression, \
+                    r.value \
+             FROM ranks r JOIN rank_scales s ON s.id = r.scale_id \
+             WHERE s.campaign_id = ? ORDER BY r.position, r.id",
+    )
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in ranks {
+        let scale: RankScaleId = parse_id("ranks.scale_id", &row.scale_id)?;
+        if let Some(scale) = scales.iter_mut().find(|s| s.id == scale) {
+            scale.ranks.push(Rank {
+                id: parse_id("ranks.id", &row.id)?,
+                name: row.name,
+                description: row.description,
+                color: row.color,
+                icon: row.icon,
+                progression: row.progression,
+                value: row.value,
+            });
+        }
+    }
+
+    let stats: Vec<StatRow> = sqlx::query_as(
+        "SELECT id, name, description, scale_id FROM stat_definitions \
+             WHERE campaign_id = ? ORDER BY position, id",
+    )
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    let stats = stats
+        .into_iter()
+        .map(|row| {
+            Ok(StatDefinition {
+                id: parse_id("stat_definitions.id", &row.id)?,
+                name: row.name,
+                description: row.description,
+                scale: parse_id("stat_definitions.scale_id", &row.scale_id)?,
+            })
+        })
+        .collect::<DbResult<_>>()?;
+
+    Ok(StatSheet {
+        internal_values,
+        scales,
+        stats,
+    })
+}
+
+/// Rangs et valeurs internes d'un personnage, lus sur `conn`.
+pub(crate) async fn character_stats_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    character: CharacterId,
+) -> DbResult<Vec<CharacterStat>> {
+    let rows: Vec<CharacterStatRow> = sqlx::query_as(
+        "SELECT cs.stat_id, cs.rank_id, cs.value \
+         FROM character_stats cs JOIN stat_definitions sd ON sd.id = cs.stat_id \
+         WHERE cs.character_id = ? AND sd.campaign_id = ? ORDER BY sd.position, sd.id",
+    )
+    .bind(character.to_string())
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(CharacterStat {
+                stat: parse_id("character_stats.stat_id", &row.stat_id)?,
+                rank: row
+                    .rank_id
+                    .as_deref()
+                    .map(|id| parse_id("character_stats.rank_id", id))
+                    .transpose()?,
+                value: row.value,
+            })
+        })
+        .collect()
+}
+
 impl Database {
     /// Les statistiques d'une campagne : échelles (rangs du plus bas au plus
     /// haut), statistiques dans l'ordre d'affichage, système hybride.
     pub async fn stat_sheet(&self, campaign: CampaignId) -> DbResult<StatSheet> {
-        let internal_values: Option<bool> =
-            sqlx::query_scalar("SELECT internal_values FROM campaigns WHERE id = ?")
-                .bind(campaign.to_string())
-                .fetch_optional(&self.pool)
-                .await?;
-        let internal_values = internal_values.ok_or(DbError::NotFound)?;
-
-        let scales: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, name FROM rank_scales WHERE campaign_id = ? ORDER BY position, id",
-        )
-        .bind(campaign.to_string())
-        .fetch_all(&self.pool)
-        .await?;
-        let mut scales: Vec<RankScale> = scales
-            .into_iter()
-            .map(|(id, name)| {
-                Ok(RankScale {
-                    id: parse_id("rank_scales.id", &id)?,
-                    name,
-                    ranks: Vec::new(),
-                })
-            })
-            .collect::<DbResult<_>>()?;
-
-        let ranks: Vec<RankRow> = sqlx::query_as(
-            "SELECT r.id, r.scale_id, r.name, r.description, r.color, r.icon, r.progression, \
-                    r.value \
-             FROM ranks r JOIN rank_scales s ON s.id = r.scale_id \
-             WHERE s.campaign_id = ? ORDER BY r.position, r.id",
-        )
-        .bind(campaign.to_string())
-        .fetch_all(&self.pool)
-        .await?;
-        for row in ranks {
-            let scale: RankScaleId = parse_id("ranks.scale_id", &row.scale_id)?;
-            if let Some(scale) = scales.iter_mut().find(|s| s.id == scale) {
-                scale.ranks.push(Rank {
-                    id: parse_id("ranks.id", &row.id)?,
-                    name: row.name,
-                    description: row.description,
-                    color: row.color,
-                    icon: row.icon,
-                    progression: row.progression,
-                    value: row.value,
-                });
-            }
-        }
-
-        let stats: Vec<StatRow> = sqlx::query_as(
-            "SELECT id, name, description, scale_id FROM stat_definitions \
-             WHERE campaign_id = ? ORDER BY position, id",
-        )
-        .bind(campaign.to_string())
-        .fetch_all(&self.pool)
-        .await?;
-        let stats = stats
-            .into_iter()
-            .map(|row| {
-                Ok(StatDefinition {
-                    id: parse_id("stat_definitions.id", &row.id)?,
-                    name: row.name,
-                    description: row.description,
-                    scale: parse_id("stat_definitions.scale_id", &row.scale_id)?,
-                })
-            })
-            .collect::<DbResult<_>>()?;
-
-        Ok(StatSheet {
-            internal_values,
-            scales,
-            stats,
-        })
+        let mut conn = self.pool.acquire().await?;
+        stat_sheet_of(&mut conn, campaign).await
     }
 
     /// Nombre de personnages par rang et par statistique.
@@ -354,7 +399,7 @@ impl Database {
         if count >= RANK_SCALES_MAX as i64 {
             return Err(DbError::Conflict);
         }
-        let id = insert_scale(&mut tx, campaign, draft).await?;
+        let (id, _) = insert_scale(&mut tx, campaign, draft).await?;
         tx.commit().await?;
         Ok(id)
     }
@@ -541,28 +586,7 @@ impl Database {
     ) -> DbResult<Vec<CharacterStat>> {
         let mut conn = self.pool.acquire().await?;
         character_of_campaign(&mut conn, campaign, character).await?;
-        let rows: Vec<CharacterStatRow> = sqlx::query_as(
-            "SELECT cs.stat_id, cs.rank_id, cs.value \
-             FROM character_stats cs JOIN stat_definitions sd ON sd.id = cs.stat_id \
-             WHERE cs.character_id = ? AND sd.campaign_id = ? ORDER BY sd.position, sd.id",
-        )
-        .bind(character.to_string())
-        .bind(campaign.to_string())
-        .fetch_all(&mut *conn)
-        .await?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(CharacterStat {
-                    stat: parse_id("character_stats.stat_id", &row.stat_id)?,
-                    rank: row
-                        .rank_id
-                        .as_deref()
-                        .map(|id| parse_id("character_stats.rank_id", id))
-                        .transpose()?,
-                    value: row.value,
-                })
-            })
-            .collect()
+        character_stats_of(&mut conn, campaign, character).await
     }
 
     /// Remplace toutes les statistiques d'un personnage par une saisie **déjà

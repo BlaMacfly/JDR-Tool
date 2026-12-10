@@ -366,9 +366,10 @@ Une statistique se lit dans une **échelle de rangs** définie par le MJ
 - **Transfert** vers une autre campagne : statistiques et rangs sont retrouvés
   par leur nom (sans tenir compte de la casse) ; ce qui n'a pas d'équivalent est
   laissé de côté.
-- **Export** : le format d'export ne transporte pas encore les statistiques ;
-  une campagne importée reçoit les valeurs par défaut (prévu à la fin de la
-  phase 3).
+- **Export** : échelles, rangs, statistiques et système hybride sont exportés
+  (`rules`), ainsi que les rangs et valeurs de chaque personnage ; les éléments
+  s'y désignent par leur place dans leur liste. Un fichier sans `rules`
+  (antérieur) donne les valeurs par défaut à la campagne importée.
 
 ### Compétences et capacités : `ability_definitions`, `character_abilities`
 
@@ -411,8 +412,8 @@ Une statistique se lit dans une **échelle de rangs** définie par le MJ
 - **Transfert** : une capacité est retrouvée dans la campagne d'arrivée par sa
   nature et son nom (sans tenir compte de la casse), sa maîtrise par le nom du
   rang ; le reste est laissé de côté.
-- **Export** : pas encore transporté (prévu à la fin de la phase 3, avec les
-  statistiques).
+- **Export** : catalogue (`rules.abilities`) et capacités de chaque personnage,
+  maîtrise comprise (place du rang dans l'échelle de la capacité).
 
 ### Inventaire et équipement : `equipment_slots`, `item_definitions`, `item_slots`, `item_modifiers`, `item_grants`, `inventory_entries`
 
@@ -497,8 +498,9 @@ Liens d'un objet, supprimés avec lui :
   son illustration, ses emplacements, effets et capacités retrouvés par leur
   nom ; l'entrée reste équipée si l'emplacement du même nom l'accepte. Les
   objets qui ne trouvent pas de place dans un catalogue plein sont laissés.
-- **Export** : pas encore transporté (prévu à la fin de la phase 3, avec les
-  statistiques et les compétences).
+- **Export** : emplacements, catalogue (illustrations comprises, dans
+  `images`) et inventaire de chaque personnage, dans son ordre et avec ses
+  emplacements d'équipement.
 
 ### Journal : `journal_entries`
 
@@ -543,7 +545,11 @@ Une entrée sans personnage est forcément une publication publique du MJ
   (les deux sont au même MJ).
 - **Historique** : les publications du MJ et ses retraits y sont notés ; les
   notes des joueurs, jamais.
-- **Export** : pas encore transporté (prévu à la fin de la phase 3).
+- **Export** : ce que lit le MJ (ses publications et les notes publiques des
+  joueurs), du plus ancien au plus récent ; jamais les notes privées des
+  joueurs. À l'import, `author_id` reste vide (les comptes ne suivent pas) et
+  `author_name` garde le nom ; `by_game_master` laisse au MJ qui importe la
+  main sur les publications du MJ.
 
 ### Musique d'ambiance : `campaign_ambiance`
 

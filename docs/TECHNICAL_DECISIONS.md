@@ -424,8 +424,24 @@ une **nouvelle** campagne. Format : [EXPORT_FORMAT.md](EXPORT_FORMAT.md).
 - *Exporter les joueurs* : leurs comptes appartiennent au serveur d'origine ;
   la copie a son propre code et les joueurs la rejoignent.
 
+**Règles, fiches et journal (fin de la phase 3).** Les règles de la campagne
+(échelles, statistiques, compétences, emplacements, objets, dés) forment un
+bloc `rules` facultatif ; les fiches et le journal désignent leurs éléments par
+leur **place** dans leur liste plutôt que par un identifiant. Ainsi le fichier
+ne contient aucun identifiant interne, un autre outil peut l'écrire sans en
+inventer, et l'import vérifie chaque référence avec les règles de la saisie
+(rang pris dans la bonne échelle, emplacement prévu pour l'objet, capacité
+respectée), sur des identifiants provisoires, avant d'écrire quoi que ce soit.
+Ces ajouts sont facultatifs : la version reste 1, et un fichier antérieur
+(sans `rules`) donne les règles par défaut. Le journal exporté est celui que
+lit le MJ : les notes privées des joueurs restent à leur auteur, et un fichier
+qui en contient est refusé.
+
 **Ce que ça coûte.** Le base64 grossit les images d'un tiers ; l'import est
-limité à 200 Mo.
+limité à 200 Mo. Une référence par place se casse si quelqu'un réordonne une
+liste à la main sans suivre les places : l'import le refuse alors, ou, si la
+place désigne encore un élément valide, rattache au mauvais (c'est le prix d'un
+fichier sans identifiants).
 
 ## 14. Partage sur le réseau par une seconde écoute
 
@@ -547,8 +563,7 @@ Les joueurs ne reçoivent jamais ces valeurs.
 
 **Ce que ça coûte.** Quatre tables et une migration qui donne les valeurs par
 défaut aux campagnes existantes (identifiants UUID v4, SQLite ne sachant pas
-produire de v7). Le format d'export doit être étendu pour les transporter (fin
-de la phase 3).
+produire de v7). Le format d'export les transporte dans `rules` (voir §13).
 
 ## 17. Fiche du personnage en JSON, champs ouverts un à un
 
@@ -627,7 +642,7 @@ capacités ouvertes, garde les autres et ne touche jamais à la maîtrise.
   celles qu'il peut prendre ; le reste du catalogue peut rester une surprise.
 
 **Ce que ça coûte.** Deux tables, une migration sans données à convertir.
-L'export devra transporter catalogue et maîtrises (fin de la phase 3).
+L'export transporte catalogue et maîtrises (voir §13).
 
 ## 19. Objets : un catalogue, des inventaires ordonnés, des effets calculés
 
@@ -683,8 +698,8 @@ sont des entiers en centièmes (`Measure`).
 **Ce que ça coûte.** Six tables, et une migration qui crée aussi les
 emplacements par défaut des campagnes existantes. Le transfert d'un personnage
 recopie les objets que la campagne d'arrivée ne connaît pas, illustration
-comprise. L'export devra transporter catalogue, emplacements et inventaires
-(fin de la phase 3).
+comprise. L'export transporte catalogue, emplacements et inventaires (voir
+§13).
 
 ## 20. Journal : qui lit quoi, décidé par la requête
 

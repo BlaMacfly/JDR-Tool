@@ -1,28 +1,38 @@
 //! Export et import d'une campagne (format décrit dans `jdr_core::export`).
 
 use std::collections::HashMap;
+use std::fmt::Display;
+use std::hash::Hash;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use jdr_core::export::{
-    EXPORT_FORMAT, EXPORT_VERSION, ExportedCampaign, ExportedChange, ExportedCharacter,
-    ExportedImage, ExportedSession,
+    EXPORT_FORMAT, EXPORT_VERSION, ExportedAbility, ExportedCampaign, ExportedChange,
+    ExportedCharacter, ExportedCharacterAbility, ExportedCharacterStat, ExportedImage,
+    ExportedInventoryEntry, ExportedItem, ExportedJournalEntry, ExportedModifier, ExportedRank,
+    ExportedRules, ExportedScale, ExportedSession, ExportedSlot, ExportedStat,
 };
 use jdr_core::{
-    Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId, GameSessionId,
-    GameSessionStatus, User,
+    AbilityId, Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId, EquipmentSlotId,
+    GameSessionId, GameSessionStatus, InventoryEntryId, ItemDraft, ItemId, JournalEntryId,
+    RankDraft, RankId, RankScaleDraft, RankScaleId, StatId, StatModifier, StatSheet, User,
 };
 use sqlx::SqliteConnection;
 
+use crate::abilities::{abilities_of, character_abilities_of};
 use crate::assets::{NewImage, insert_image, parse_format};
 use crate::campaigns::{
     CampaignRow, campaign_columns, fields_json, is_unique_violation_on, random_access_code,
 };
 use crate::characters::sheet_json;
 use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
+use crate::dice::dice_rules_of;
 use crate::history::{NewChange, insert_change, known_actions};
-use crate::inventory::seed_default_slots;
-use crate::stats::seed_default_sheet;
+use crate::inventory::{
+    insert_item, insert_slot, inventory_of, items_of, seed_default_slots, slots_of,
+};
+use crate::journal::{JournalReader, journal_of};
+use crate::stats::{character_stats_of, insert_scale, seed_default_sheet, stat_sheet_of};
 use crate::{Database, DbError, DbResult};
 
 /// Tentatives de tirage d'un code d'accès libre.
@@ -30,6 +40,7 @@ const ACCESS_CODE_ATTEMPTS: usize = 8;
 
 #[derive(sqlx::FromRow)]
 struct CharacterExportRow {
+    id: String,
     name: String,
     concept: String,
     description: String,
@@ -93,6 +104,283 @@ impl CampaignImages {
     }
 }
 
+/// Place de chaque élément dans sa liste exportée.
+fn places<K: Hash + Eq>(keys: impl IntoIterator<Item = K>) -> HashMap<K, usize> {
+    keys.into_iter()
+        .enumerate()
+        .map(|(place, key)| (key, place))
+        .collect()
+}
+
+/// Place d'un élément désigné par la base : il doit exister.
+fn place_of<K: Hash + Eq + Display>(
+    places: &HashMap<K, usize>,
+    key: &K,
+    context: &'static str,
+) -> DbResult<usize> {
+    places
+        .get(key)
+        .copied()
+        .ok_or_else(|| corrupt(context, key.to_string()))
+}
+
+/// Place d'un rang dans son échelle.
+fn rank_place(
+    sheet: &StatSheet,
+    scale: Option<RankScaleId>,
+    rank: Option<RankId>,
+) -> Option<usize> {
+    let scale = sheet.scale(scale?)?;
+    scale.rank(rank?).map(|(place, _)| place)
+}
+
+/// Identifiants donnés à l'import aux règles du fichier, par place.
+#[derive(Default)]
+struct ImportedRules {
+    /// Chaque échelle et ses rangs, du plus bas au plus haut.
+    scales: Vec<(RankScaleId, Vec<RankId>)>,
+    stats: Vec<StatId>,
+    abilities: Vec<AbilityId>,
+    slots: Vec<EquipmentSlotId>,
+    items: Vec<ItemId>,
+}
+
+/// Élément désigné par le fichier, déjà validé ([`CampaignExport::validated`]).
+fn imported<T: Copy>(list: &[T], place: usize, context: &'static str) -> DbResult<T> {
+    list.get(place)
+        .copied()
+        .ok_or_else(|| corrupt(context, place.to_string()))
+}
+
+/// Écrit les règles d'un export dans la campagne `campaign`.
+async fn import_rules(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    rules: &ExportedRules,
+    images: &HashMap<String, NewImage>,
+) -> DbResult<ImportedRules> {
+    let dice = serde_json::to_string(&rules.dice)
+        .map_err(|e| corrupt("campaigns.dice_rules", e.to_string()))?;
+    sqlx::query("UPDATE campaigns SET internal_values = ?, dice_rules = ? WHERE id = ?")
+        .bind(rules.internal_values)
+        .bind(dice)
+        .bind(campaign.to_string())
+        .execute(&mut *conn)
+        .await?;
+
+    let mut done = ImportedRules::default();
+    for scale in &rules.scales {
+        let draft = RankScaleDraft {
+            name: scale.name.clone(),
+            ranks: scale
+                .ranks
+                .iter()
+                .map(|rank| RankDraft {
+                    id: None,
+                    name: rank.name.clone(),
+                    description: rank.description.clone(),
+                    color: rank.color.clone(),
+                    icon: rank.icon.clone(),
+                    progression: rank.progression.clone(),
+                    value: rank.value,
+                })
+                .collect(),
+        };
+        done.scales
+            .push(insert_scale(conn, campaign, &draft).await?);
+    }
+    let scale_id = |place: usize| -> DbResult<RankScaleId> {
+        done.scales
+            .get(place)
+            .map(|(id, _)| *id)
+            .ok_or_else(|| corrupt("export.rules.scales", place.to_string()))
+    };
+
+    for (position, stat) in rules.stats.iter().enumerate() {
+        let id = StatId::new();
+        sqlx::query(
+            "INSERT INTO stat_definitions \
+             (id, campaign_id, scale_id, position, name, description) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id.to_string())
+        .bind(campaign.to_string())
+        .bind(scale_id(stat.scale)?.to_string())
+        .bind(position as i64)
+        .bind(&stat.name)
+        .bind(&stat.description)
+        .execute(&mut *conn)
+        .await?;
+        done.stats.push(id);
+    }
+
+    let now = now();
+    for ability in &rules.abilities {
+        let id = AbilityId::new();
+        let scale = ability.scale.map(scale_id).transpose()?;
+        sqlx::query(
+            "INSERT INTO ability_definitions \
+                 (id, campaign_id, kind, name, description, scale_id, open_to_players, \
+                  created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id.to_string())
+        .bind(campaign.to_string())
+        .bind(ability.kind.code())
+        .bind(&ability.name)
+        .bind(&ability.description)
+        .bind(scale.map(|scale| scale.to_string()))
+        .bind(ability.open_to_players)
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+        done.abilities.push(id);
+    }
+
+    for (position, slot) in rules.slots.iter().enumerate() {
+        done.slots
+            .push(insert_slot(conn, campaign, position, &slot.name, slot.capacity).await?);
+    }
+
+    for item in &rules.items {
+        let id = ItemId::new();
+        let draft = ItemDraft {
+            category: item.category,
+            name: item.name.clone(),
+            description: item.description.clone(),
+            rarity: item.rarity,
+            weight: item.weight,
+            value: item.value,
+            properties: item.properties.clone(),
+            effects: item.effects.clone(),
+            conditions: item.conditions.clone(),
+            slots: item
+                .slots
+                .iter()
+                .map(|&place| imported(&done.slots, place, "export.rules.slots"))
+                .collect::<DbResult<_>>()?,
+            modifiers: item
+                .modifiers
+                .iter()
+                .map(|modifier| {
+                    Ok(StatModifier {
+                        stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
+                        ranks: modifier.ranks,
+                        value: modifier.value,
+                    })
+                })
+                .collect::<DbResult<_>>()?,
+            grants: item
+                .grants
+                .iter()
+                .map(|&place| imported(&done.abilities, place, "export.rules.abilities"))
+                .collect::<DbResult<_>>()?,
+        };
+        insert_item(conn, campaign, id, &draft).await?;
+        if let Some(key) = &item.image {
+            let asset = insert_image(conn, campaign, image_for(images, key)?).await?;
+            sqlx::query("UPDATE item_definitions SET image_id = ? WHERE id = ?")
+                .bind(asset.to_string())
+                .bind(id.to_string())
+                .execute(&mut *conn)
+                .await?;
+        }
+        done.items.push(id);
+    }
+    Ok(done)
+}
+
+/// Écrit la fiche (statistiques, capacités, inventaire) d'un personnage
+/// importé.
+async fn import_sheet(
+    conn: &mut SqliteConnection,
+    character: CharacterId,
+    source: &ExportedCharacter,
+    rules: Option<&ExportedRules>,
+    done: &ImportedRules,
+) -> DbResult<()> {
+    let now = now();
+    let rank_of = |scale: Option<usize>, place: Option<usize>| -> DbResult<Option<RankId>> {
+        match (scale, place) {
+            (Some(scale), Some(place)) => done
+                .scales
+                .get(scale)
+                .and_then(|(_, ranks)| ranks.get(place))
+                .copied()
+                .map(Some)
+                .ok_or_else(|| corrupt("export.characters.rank", place.to_string())),
+            _ => Ok(None),
+        }
+    };
+
+    for entry in &source.stats {
+        let scale = rules
+            .and_then(|rules| rules.stats.get(entry.stat))
+            .map(|stat| stat.scale);
+        sqlx::query(
+            "INSERT INTO character_stats (character_id, stat_id, rank_id, value, updated_at) \
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(character.to_string())
+        .bind(imported(&done.stats, entry.stat, "export.characters.stats")?.to_string())
+        .bind(rank_of(scale, entry.rank)?.map(|rank| rank.to_string()))
+        .bind(entry.value)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+    }
+
+    for entry in &source.abilities {
+        let scale = rules
+            .and_then(|rules| rules.abilities.get(entry.ability))
+            .and_then(|ability| ability.scale);
+        sqlx::query(
+            "INSERT INTO character_abilities \
+                 (character_id, ability_id, rank_id, value, note, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(character.to_string())
+        .bind(
+            imported(
+                &done.abilities,
+                entry.ability,
+                "export.characters.abilities",
+            )?
+            .to_string(),
+        )
+        .bind(rank_of(scale, entry.rank)?.map(|rank| rank.to_string()))
+        .bind(entry.value)
+        .bind(&entry.note)
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+    }
+
+    for (position, entry) in source.inventory.iter().enumerate() {
+        let slot = entry
+            .slot
+            .map(|place| imported(&done.slots, place, "export.characters.inventory.slot"))
+            .transpose()?;
+        sqlx::query(
+            "INSERT INTO inventory_entries \
+                 (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(InventoryEntryId::new().to_string())
+        .bind(character.to_string())
+        .bind(imported(&done.items, entry.item, "export.characters.inventory")?.to_string())
+        .bind(position as i64)
+        .bind(i64::from(entry.quantity))
+        .bind(&entry.note)
+        .bind(slot.map(|slot| slot.to_string()))
+        .bind(&now)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
 impl Database {
     /// Export complet d'une campagne, lu dans une même transaction (donc
     /// cohérent même si la campagne change pendant la lecture).
@@ -131,8 +419,116 @@ impl Database {
         let illustration =
             images.reference(campaign.illustration.map(|id| id.to_string()).as_deref())?;
 
+        // Règles : chaque élément est désigné par sa place dans sa liste.
+        let sheet = stat_sheet_of(&mut tx, id).await?;
+        let abilities = abilities_of(&mut tx, id).await?;
+        let slots = slots_of(&mut tx, id).await?;
+        let items = items_of(&mut tx, id).await?;
+        let dice = dice_rules_of(&mut tx, id).await?;
+        let scale_at = places(sheet.scales.iter().map(|scale| scale.id));
+        let stat_at = places(sheet.stats.iter().map(|stat| stat.id));
+        let ability_at = places(abilities.iter().map(|ability| ability.id));
+        let slot_at = places(slots.iter().map(|slot| slot.id));
+        let item_at = places(items.iter().map(|item| item.id));
+
+        let mut exported_items = Vec::with_capacity(items.len());
+        for item in &items {
+            exported_items.push(ExportedItem {
+                category: item.category,
+                name: item.name.clone(),
+                description: item.description.clone(),
+                image: images.reference(item.image.map(|id| id.to_string()).as_deref())?,
+                rarity: item.rarity,
+                weight: item.weight,
+                value: item.value,
+                properties: item.properties.clone(),
+                effects: item.effects.clone(),
+                conditions: item.conditions.clone(),
+                slots: item
+                    .slots
+                    .iter()
+                    .map(|slot| place_of(&slot_at, slot, "item_slots.slot_id"))
+                    .collect::<DbResult<_>>()?,
+                modifiers: item
+                    .modifiers
+                    .iter()
+                    .map(|modifier| {
+                        Ok(ExportedModifier {
+                            stat: place_of(&stat_at, &modifier.stat, "item_modifiers.stat_id")?,
+                            ranks: modifier.ranks,
+                            value: modifier.value,
+                        })
+                    })
+                    .collect::<DbResult<_>>()?,
+                grants: item
+                    .grants
+                    .iter()
+                    .map(|ability| place_of(&ability_at, ability, "item_grants.ability_id"))
+                    .collect::<DbResult<_>>()?,
+            });
+        }
+        let rules = ExportedRules {
+            internal_values: sheet.internal_values,
+            scales: sheet
+                .scales
+                .iter()
+                .map(|scale| ExportedScale {
+                    name: scale.name.clone(),
+                    ranks: scale
+                        .ranks
+                        .iter()
+                        .map(|rank| ExportedRank {
+                            name: rank.name.clone(),
+                            description: rank.description.clone(),
+                            color: rank.color.clone(),
+                            icon: rank.icon.clone(),
+                            progression: rank.progression.clone(),
+                            value: rank.value,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            stats: sheet
+                .stats
+                .iter()
+                .map(|stat| {
+                    Ok(ExportedStat {
+                        name: stat.name.clone(),
+                        description: stat.description.clone(),
+                        scale: place_of(&scale_at, &stat.scale, "stat_definitions.scale_id")?,
+                    })
+                })
+                .collect::<DbResult<_>>()?,
+            abilities: abilities
+                .iter()
+                .map(|ability| {
+                    Ok(ExportedAbility {
+                        kind: ability.kind,
+                        name: ability.name.clone(),
+                        description: ability.description.clone(),
+                        scale: ability
+                            .scale
+                            .map(|scale| {
+                                place_of(&scale_at, &scale, "ability_definitions.scale_id")
+                            })
+                            .transpose()?,
+                        open_to_players: ability.open_to_players,
+                    })
+                })
+                .collect::<DbResult<_>>()?,
+            slots: slots
+                .iter()
+                .map(|slot| ExportedSlot {
+                    name: slot.name.clone(),
+                    capacity: slot.capacity,
+                })
+                .collect(),
+            items: exported_items,
+            dice,
+        };
+
         let character_rows: Vec<CharacterExportRow> = sqlx::query_as(
-            "SELECT c.name, c.concept, c.description, c.gm_notes, c.portrait_id, \
+            "SELECT c.id, c.name, c.concept, c.description, c.gm_notes, c.portrait_id, \
              u.display_name AS owner_name, c.sheet, c.created_at \
              FROM characters c LEFT JOIN users u ON u.id = c.owner_id \
              WHERE c.campaign_id = ? ORDER BY c.created_at, c.id",
@@ -141,7 +537,50 @@ impl Database {
         .fetch_all(&mut *tx)
         .await?;
         let mut characters = Vec::with_capacity(character_rows.len());
+        let mut character_ids: Vec<CharacterId> = Vec::with_capacity(character_rows.len());
         for row in character_rows {
+            let character: CharacterId = crate::convert::parse_id("characters.id", &row.id)?;
+            let stats = character_stats_of(&mut tx, id, character)
+                .await?
+                .into_iter()
+                .map(|value| {
+                    let scale = sheet.stat(value.stat).map(|stat| stat.scale);
+                    Ok(ExportedCharacterStat {
+                        stat: place_of(&stat_at, &value.stat, "character_stats.stat_id")?,
+                        rank: rank_place(&sheet, scale, value.rank),
+                        value: value.value,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
+            let owned_abilities = character_abilities_of(&mut tx, id, character)
+                .await?
+                .into_iter()
+                .map(|value| {
+                    let at = place_of(
+                        &ability_at,
+                        &value.ability,
+                        "character_abilities.ability_id",
+                    )?;
+                    Ok(ExportedCharacterAbility {
+                        ability: at,
+                        rank: rank_place(&sheet, abilities[at].scale, value.rank),
+                        value: value.value,
+                        note: value.note,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
+            let inventory = inventory_of(&mut tx, id, character)
+                .await?
+                .into_iter()
+                .map(|entry| {
+                    Ok(ExportedInventoryEntry {
+                        item: place_of(&item_at, &entry.item, "inventory_entries.item_id")?,
+                        quantity: entry.quantity,
+                        note: entry.note,
+                        slot: entry.slot.and_then(|slot| slot_at.get(&slot).copied()),
+                    })
+                })
+                .collect::<DbResult<_>>()?;
             characters.push(ExportedCharacter {
                 portrait: images.reference(row.portrait_id.as_deref())?,
                 name: row.name,
@@ -151,9 +590,14 @@ impl Database {
                 player: row.owner_name,
                 sheet: serde_json::from_str(&row.sheet)
                     .map_err(|e| corrupt("characters.sheet", e.to_string()))?,
+                stats,
+                abilities: owned_abilities,
+                inventory,
                 created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             });
+            character_ids.push(character);
         }
+        let character_at = places(character_ids);
 
         let session_rows: Vec<SessionExportRow> = sqlx::query_as(
             "SELECT number, title, status, scheduled_for, opened_at, closed_at, created_at \
@@ -187,6 +631,36 @@ impl Database {
                 })
             })
             .collect::<DbResult<Vec<_>>>()?;
+
+        // Journal : ce que lit le MJ (jamais les notes privées des joueurs),
+        // du plus ancien au plus récent.
+        let mut journal: Vec<ExportedJournalEntry> = Vec::new();
+        for entry in journal_of(&mut tx, id, JournalReader::GameMaster)
+            .await?
+            .into_iter()
+            .rev()
+        {
+            let character = match entry.character {
+                Some(character) => Some(place_of(
+                    &character_at,
+                    &character,
+                    "journal_entries.character_id",
+                )?),
+                None => None,
+            };
+            journal.push(ExportedJournalEntry {
+                character,
+                author: entry.author_name,
+                by_game_master: entry.by_game_master,
+                category: entry.category,
+                title: entry.title,
+                body: entry.body,
+                visibility: entry.visibility,
+                status: entry.status,
+                created_at: entry.created_at,
+                updated_at: entry.updated_at,
+            });
+        }
 
         let change_rows: Vec<ChangeExportRow> = sqlx::query_as(
             "SELECT actor_name, action, subject, detail, created_at \
@@ -227,8 +701,10 @@ impl Database {
                 illustration,
                 created_at: campaign.created_at,
             },
+            rules: Some(rules),
             characters,
             sessions,
+            journal,
             history,
             images: images.exported,
         })
@@ -240,7 +716,8 @@ impl Database {
     ///
     /// Tout est écrit dans une seule transaction : un import qui échoue ne
     /// laisse rien derrière lui. Les personnages arrivent libres ; un nouveau
-    /// code d'accès est tiré.
+    /// code d'accès est tiré. Sans règles dans le fichier (fichier antérieur),
+    /// la campagne reçoit celles par défaut.
     pub async fn import_campaign(
         &self,
         export: &CampaignExport,
@@ -311,18 +788,29 @@ impl Database {
                 .await?;
         }
 
+        let rules = match &export.rules {
+            Some(rules) => import_rules(&mut tx, id, rules, images).await?,
+            None => {
+                seed_default_sheet(&mut tx, id).await?;
+                seed_default_slots(&mut tx, id).await?;
+                ImportedRules::default()
+            }
+        };
+
+        let mut character_ids = Vec::with_capacity(export.characters.len());
         for character in &export.characters {
             let portrait = match &character.portrait {
                 Some(key) => Some(insert_image(&mut tx, id, image_for(images, key)?).await?),
                 None => None,
             };
+            let character_id = CharacterId::new();
             sqlx::query(
                 "INSERT INTO characters \
                  (id, campaign_id, name, concept, description, gm_notes, portrait_id, \
                   sheet, created_at, updated_at) \
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
-            .bind(CharacterId::new().to_string())
+            .bind(character_id.to_string())
             .bind(id.to_string())
             .bind(&character.name)
             .bind(&character.concept)
@@ -334,6 +822,15 @@ impl Database {
             .bind(&now)
             .execute(&mut *tx)
             .await?;
+            import_sheet(
+                &mut tx,
+                character_id,
+                character,
+                export.rules.as_ref(),
+                &rules,
+            )
+            .await?;
+            character_ids.push(character_id);
         }
 
         for session in &export.sessions {
@@ -356,6 +853,36 @@ impl Database {
             .await?;
         }
 
+        // Journal, du plus ancien au plus récent : les identifiants suivent
+        // l'ordre d'écriture. Les auteurs ne sont pas sur ce serveur : seul
+        // leur nom reste.
+        for entry in &export.journal {
+            let character = entry
+                .character
+                .map(|place| imported(&character_ids, place, "export.journal.character"))
+                .transpose()?;
+            sqlx::query(
+                "INSERT INTO journal_entries \
+                     (id, campaign_id, character_id, author_id, author_name, by_game_master, \
+                      category, title, body, visibility, status, created_at, updated_at) \
+                 VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(JournalEntryId::new().to_string())
+            .bind(id.to_string())
+            .bind(character.map(|character| character.to_string()))
+            .bind(&entry.author)
+            .bind(entry.by_game_master)
+            .bind(entry.category.code())
+            .bind(&entry.title)
+            .bind(&entry.body)
+            .bind(entry.visibility.code())
+            .bind(entry.status.code())
+            .bind(format_timestamp(entry.created_at))
+            .bind(format_timestamp(entry.updated_at))
+            .execute(&mut *tx)
+            .await?;
+        }
+
         for change in &export.history {
             let entry = NewChange {
                 campaign: Some(id),
@@ -372,10 +899,6 @@ impl Database {
             )
             .await?;
         }
-        // Le format d'export ne porte pas encore les statistiques : la
-        // campagne importée reçoit celles par défaut.
-        seed_default_sheet(&mut tx, id).await?;
-        seed_default_slots(&mut tx, id).await?;
         record_import(&mut tx, id, gm, &source.name, &now).await?;
 
         tx.commit().await?;

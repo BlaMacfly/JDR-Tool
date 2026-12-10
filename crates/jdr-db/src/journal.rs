@@ -161,6 +161,43 @@ pub(crate) async fn carry_journal_over(
     Ok(())
 }
 
+/// Ce que `reader` lit du journal de la campagne, du plus récent au plus
+/// ancien, lu sur `conn`.
+pub(crate) async fn journal_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    reader: JournalReader,
+) -> DbResult<Vec<JournalEntry>> {
+    let rows: Vec<JournalRow> = match reader {
+        JournalReader::GameMaster => {
+            sqlx::query_as(concat!(
+                journal_select!(),
+                "WHERE j.campaign_id = ? \
+                       AND (j.by_game_master = 1 OR j.visibility = 'public') \
+                     ORDER BY j.id DESC"
+            ))
+            .bind(campaign.to_string())
+            .fetch_all(&mut *conn)
+            .await?
+        }
+        JournalReader::Player(player) => {
+            sqlx::query_as(concat!(
+                journal_select!(),
+                "WHERE j.campaign_id = ?1 \
+                       AND (j.visibility = 'public' \
+                            OR (ch.campaign_id = ?1 AND ch.owner_id = ?2 \
+                                AND (j.by_game_master = 1 OR j.author_id = ?2))) \
+                     ORDER BY j.id DESC"
+            ))
+            .bind(campaign.to_string())
+            .bind(player.to_string())
+            .fetch_all(&mut *conn)
+            .await?
+        }
+    };
+    rows.into_iter().map(JournalEntry::try_from).collect()
+}
+
 impl Database {
     /// Ce que `reader` lit du journal de la campagne, du plus récent au plus
     /// ancien.
@@ -169,34 +206,8 @@ impl Database {
         campaign: CampaignId,
         reader: JournalReader,
     ) -> DbResult<Vec<JournalEntry>> {
-        let rows: Vec<JournalRow> = match reader {
-            JournalReader::GameMaster => {
-                sqlx::query_as(concat!(
-                    journal_select!(),
-                    "WHERE j.campaign_id = ? \
-                       AND (j.by_game_master = 1 OR j.visibility = 'public') \
-                     ORDER BY j.id DESC"
-                ))
-                .bind(campaign.to_string())
-                .fetch_all(&self.pool)
-                .await?
-            }
-            JournalReader::Player(player) => {
-                sqlx::query_as(concat!(
-                    journal_select!(),
-                    "WHERE j.campaign_id = ?1 \
-                       AND (j.visibility = 'public' \
-                            OR (ch.campaign_id = ?1 AND ch.owner_id = ?2 \
-                                AND (j.by_game_master = 1 OR j.author_id = ?2))) \
-                     ORDER BY j.id DESC"
-                ))
-                .bind(campaign.to_string())
-                .bind(player.to_string())
-                .fetch_all(&self.pool)
-                .await?
-            }
-        };
-        rows.into_iter().map(JournalEntry::try_from).collect()
+        let mut conn = self.pool.acquire().await?;
+        journal_of(&mut conn, campaign, reader).await
     }
 
     /// Une entrée du journal de la campagne, sans filtre : à l'appelant de

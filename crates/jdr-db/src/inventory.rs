@@ -120,7 +120,7 @@ impl TryFrom<EntryRow> for InventoryEntry {
     }
 }
 
-async fn slots_of(
+pub(crate) async fn slots_of(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<EquipmentSlot>> {
@@ -135,7 +135,7 @@ async fn slots_of(
 
 /// Le catalogue de la campagne, par catégorie puis par nom, avec les
 /// emplacements, effets et capacités de chaque objet.
-async fn items_of(
+pub(crate) async fn items_of(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<ItemDefinition>> {
@@ -212,20 +212,40 @@ async fn items_of(
     Ok(items)
 }
 
-async fn insert_slot(
+/// L'inventaire d'un personnage, dans son ordre, lu sur `conn`.
+pub(crate) async fn inventory_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    character: CharacterId,
+) -> DbResult<Vec<InventoryEntry>> {
+    let rows: Vec<EntryRow> = sqlx::query_as(
+        "SELECT e.id, e.item_id, e.quantity, e.note, e.slot_id FROM inventory_entries e \
+         JOIN item_definitions d ON d.id = e.item_id \
+         WHERE e.character_id = ? AND d.campaign_id = ? \
+         ORDER BY e.position, e.id",
+    )
+    .bind(character.to_string())
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter().map(InventoryEntry::try_from).collect()
+}
+
+pub(crate) async fn insert_slot(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
     position: usize,
     name: &str,
     capacity: u8,
-) -> DbResult<()> {
+) -> DbResult<EquipmentSlotId> {
+    let id = EquipmentSlotId::new();
     let now = now();
     sqlx::query(
         "INSERT INTO equipment_slots \
              (id, campaign_id, position, name, capacity, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .bind(EquipmentSlotId::new().to_string())
+    .bind(id.to_string())
     .bind(campaign.to_string())
     .bind(position as i64)
     .bind(name)
@@ -234,7 +254,7 @@ async fn insert_slot(
     .bind(&now)
     .execute(&mut *conn)
     .await?;
-    Ok(())
+    Ok(id)
 }
 
 /// Donne à une campagne neuve les emplacements par défaut.
@@ -335,7 +355,7 @@ async fn write_item_links(
     Ok(())
 }
 
-async fn insert_item(
+pub(crate) async fn insert_item(
     conn: &mut SqliteConnection,
     campaign: CampaignId,
     id: ItemId,
@@ -642,7 +662,9 @@ impl Database {
                     .execute(&mut *tx)
                     .await?;
                 }
-                None => insert_slot(&mut tx, campaign, position, &slot.name, slot.capacity).await?,
+                None => {
+                    insert_slot(&mut tx, campaign, position, &slot.name, slot.capacity).await?;
+                }
             }
         }
         release_misplaced(&mut tx, campaign).await?;
@@ -805,17 +827,7 @@ impl Database {
     ) -> DbResult<Vec<InventoryEntry>> {
         let mut conn = self.pool.acquire().await?;
         character_of_campaign(&mut conn, campaign, character).await?;
-        let rows: Vec<EntryRow> = sqlx::query_as(
-            "SELECT e.id, e.item_id, e.quantity, e.note, e.slot_id FROM inventory_entries e \
-             JOIN item_definitions d ON d.id = e.item_id \
-             WHERE e.character_id = ? AND d.campaign_id = ? \
-             ORDER BY e.position, e.id",
-        )
-        .bind(character.to_string())
-        .bind(campaign.to_string())
-        .fetch_all(&mut *conn)
-        .await?;
-        rows.into_iter().map(InventoryEntry::try_from).collect()
+        inventory_of(&mut conn, campaign, character).await
     }
 
     /// Remplace l'inventaire d'un personnage par une saisie **déjà validée**

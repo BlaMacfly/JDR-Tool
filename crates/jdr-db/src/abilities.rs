@@ -120,23 +120,65 @@ pub(crate) async fn carry_abilities_over(
     Ok(())
 }
 
+/// Le catalogue de la campagne, par nature puis par nom, lu sur `conn`.
+pub(crate) async fn abilities_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+) -> DbResult<Vec<AbilityDefinition>> {
+    let rows: Vec<AbilityRow> = sqlx::query_as(concat!(
+        "SELECT ",
+        ability_columns!(),
+        " FROM ability_definitions WHERE campaign_id = ?"
+    ))
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut catalog = rows
+        .into_iter()
+        .map(AbilityDefinition::try_from)
+        .collect::<DbResult<Vec<_>>>()?;
+    sort_catalog(&mut catalog);
+    Ok(catalog)
+}
+
+/// Les capacités d'un personnage, lues sur `conn`.
+pub(crate) async fn character_abilities_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    character: CharacterId,
+) -> DbResult<Vec<CharacterAbility>> {
+    let rows: Vec<CharacterAbilityRow> = sqlx::query_as(
+        "SELECT ca.ability_id, ca.rank_id, ca.value, ca.note \
+         FROM character_abilities ca \
+         JOIN ability_definitions ad ON ad.id = ca.ability_id \
+         WHERE ca.character_id = ? AND ad.campaign_id = ? \
+         ORDER BY ad.kind, lower(ad.name), ad.id",
+    )
+    .bind(character.to_string())
+    .bind(campaign.to_string())
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(CharacterAbility {
+                ability: parse_id("character_abilities.ability_id", &row.ability_id)?,
+                rank: row
+                    .rank_id
+                    .as_deref()
+                    .map(|id| parse_id("character_abilities.rank_id", id))
+                    .transpose()?,
+                value: row.value,
+                note: row.note,
+            })
+        })
+        .collect()
+}
+
 impl Database {
     /// Le catalogue de la campagne, par nature puis par nom.
     pub async fn abilities(&self, campaign: CampaignId) -> DbResult<Vec<AbilityDefinition>> {
-        let rows: Vec<AbilityRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            ability_columns!(),
-            " FROM ability_definitions WHERE campaign_id = ?"
-        ))
-        .bind(campaign.to_string())
-        .fetch_all(&self.pool)
-        .await?;
-        let mut catalog = rows
-            .into_iter()
-            .map(AbilityDefinition::try_from)
-            .collect::<DbResult<Vec<_>>>()?;
-        sort_catalog(&mut catalog);
-        Ok(catalog)
+        let mut conn = self.pool.acquire().await?;
+        abilities_of(&mut conn, campaign).await
     }
 
     /// Nombre de personnages qui possèdent chaque capacité.
@@ -286,31 +328,7 @@ impl Database {
     ) -> DbResult<Vec<CharacterAbility>> {
         let mut conn = self.pool.acquire().await?;
         character_of_campaign(&mut conn, campaign, character).await?;
-        let rows: Vec<CharacterAbilityRow> = sqlx::query_as(
-            "SELECT ca.ability_id, ca.rank_id, ca.value, ca.note \
-             FROM character_abilities ca \
-             JOIN ability_definitions ad ON ad.id = ca.ability_id \
-             WHERE ca.character_id = ? AND ad.campaign_id = ? \
-             ORDER BY ad.kind, lower(ad.name), ad.id",
-        )
-        .bind(character.to_string())
-        .bind(campaign.to_string())
-        .fetch_all(&mut *conn)
-        .await?;
-        rows.into_iter()
-            .map(|row| {
-                Ok(CharacterAbility {
-                    ability: parse_id("character_abilities.ability_id", &row.ability_id)?,
-                    rank: row
-                        .rank_id
-                        .as_deref()
-                        .map(|id| parse_id("character_abilities.rank_id", id))
-                        .transpose()?,
-                    value: row.value,
-                    note: row.note,
-                })
-            })
-            .collect()
+        character_abilities_of(&mut conn, campaign, character).await
     }
 
     /// Remplace les capacités d'un personnage par une saisie **déjà validée**

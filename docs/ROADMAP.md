@@ -183,6 +183,12 @@ l'application complète).
   programme. Vérifié dans le navigateur côté MJ et côté joueur ; la reprise
   après un blocage de la lecture automatique n'a pas pu être provoquée dans
   le navigateur d'essai
+- ✅ Export et import des ajouts de la phase 3 : règles (échelles,
+  statistiques, système hybride, compétences, emplacements, objets illustrés,
+  lancers prédéfinis), fiche de jeu de chaque personnage (rangs, maîtrises,
+  inventaire équipé) et journal (publications du MJ, notes publiques) ; les
+  notes privées des joueurs ne quittent jamais le serveur ; un fichier
+  antérieur s'importe toujours, avec les règles par défaut
 
 ## Phase 4 — Univers et cartes ⬜
 

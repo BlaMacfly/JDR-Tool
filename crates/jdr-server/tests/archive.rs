@@ -9,7 +9,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use common::{Browser, TestServer};
 use jdr_core::{Campaign, ChangeAction, Character, GameSession};
-use jdr_shared::{ApiError, BackupInfo, BackupKind, BackupOverview, GmCharacter, HistoryPage};
+use jdr_shared::{
+    ApiError, BackupInfo, BackupKind, BackupOverview, GmCharacter, HistoryPage, ItemCatalogView,
+    JournalView, routes,
+};
 use serde_json::{Value, json};
 
 /// PNG de 1 × 1 pixel.
@@ -619,4 +622,167 @@ async fn unsuitable_import_files_are_explained() {
         before,
         "aucun import refusé ne laisse de trace"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_export_file_carries_rules_sheets_and_journal() {
+    let server = TestServer::new().await;
+    let gm = server.gm().await;
+    let campaign = active_campaign(&gm, "La Marche grise").await;
+    gm.put(
+        &routes::campaign_access(campaign.id),
+        json!({ "join_policy": "open", "players_see_party": false }),
+    )
+    .await
+    .expect(StatusCode::OK);
+    let alice = server.player("Alice").await;
+    alice
+        .post(
+            "/api/join",
+            json!({ "code": campaign.access_code.to_string() }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let elara = create_character(&gm, &campaign, "Elara").await;
+    gm.put(
+        &routes::campaign_character_owner(campaign.id, elara.id),
+        json!({ "owner": alice.me().await.player.unwrap().id }),
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    // Un objet illustré dans l'inventaire d'Elara.
+    let catalog: ItemCatalogView = gm
+        .post(
+            &routes::campaign_items(campaign.id),
+            json!({ "category": "magic", "name": "Anneau du Héron" }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    let ring = catalog.items[0].id;
+    gm.upload(
+        &routes::campaign_item_image(campaign.id, ring),
+        "image/png",
+        png("anneau"),
+    )
+    .await
+    .expect(StatusCode::OK);
+    gm.put(
+        &routes::campaign_character_inventory(campaign.id, elara.id),
+        json!([{ "item": ring, "quantity": 1, "note": "Hérité" }]),
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    // Journal : une publication du MJ, une note publique et une note privée
+    // d'Alice.
+    gm.post(
+        &routes::campaign_journal(campaign.id),
+        json!({ "category": "note", "title": "Le bal approche", "visibility": "public" }),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    for (title, visibility) in [("Le meunier ment", "public"), ("Mon secret", "private")] {
+        alice
+            .post(
+                &routes::player_journal(campaign.id),
+                json!({
+                    "character": elara.id, "category": "note", "title": title,
+                    "visibility": visibility
+                }),
+            )
+            .await
+            .expect(StatusCode::CREATED);
+    }
+
+    let file = export(&gm, &campaign).await;
+    let text = serde_json::to_string(&file).unwrap();
+    assert!(!text.contains("Mon secret"), "jamais les notes privées");
+    let titles: Vec<&str> = file["journal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Le bal approche", "Le meunier ment"]);
+    assert_eq!(file["rules"]["items"][0]["name"], "Anneau du Héron");
+    let picture = file["rules"]["items"][0]["image"].clone();
+    assert!(
+        file["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|image| image["sha256"] == picture)
+    );
+    assert_eq!(file["characters"][0]["inventory"][0]["item"], 0);
+    assert_eq!(file["rules"]["slots"].as_array().unwrap().len(), 8);
+    assert_eq!(file["rules"]["stats"].as_array().unwrap().len(), 13);
+
+    let imported: Campaign = import(&gm, &file).await.expect(StatusCode::CREATED).json();
+    let catalog: ItemCatalogView = gm
+        .get(&routes::campaign_items(imported.id))
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(catalog.slots.len(), 8);
+    assert_eq!(catalog.items.len(), 1);
+    let image = catalog.items[0].image.unwrap();
+    let served = gm.get(&format!("/api/assets/{image}")).await;
+    served.expect(StatusCode::OK);
+    assert_eq!(served.body, png("anneau"));
+    let characters: Vec<GmCharacter> = gm
+        .get(&format!("/api/campaigns/{}/characters", imported.id))
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    let inventory: Value = gm
+        .get(&routes::campaign_character_inventory(
+            imported.id,
+            characters[0].character.id,
+        ))
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(inventory[0]["note"], "Hérité");
+    let journal: JournalView = gm
+        .get(&routes::campaign_journal(imported.id))
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    let titles: Vec<&str> = journal
+        .entries
+        .iter()
+        .map(|entry| entry.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Le meunier ment", "Le bal approche"]);
+
+    // Fichiers truqués : refusés, sans trace.
+    let count = || async {
+        gm.get("/api/campaigns")
+            .await
+            .expect(StatusCode::OK)
+            .json::<Vec<Value>>()
+            .len()
+    };
+    let before = count().await;
+    let mut smuggled = file.clone();
+    smuggled["journal"].as_array_mut().unwrap().push(json!({
+        "character": 0, "author": "Alice", "by_game_master": false, "category": "note",
+        "title": "Glissée", "body": "", "visibility": "private", "status": "open",
+        "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
+    }));
+    let message = refusal(&import(&gm, &smuggled).await);
+    assert!(message.contains("notes privées"), "{message}");
+
+    let mut dangling = file.clone();
+    dangling["characters"][0]["inventory"][0]["item"] = json!(5);
+    let message = refusal(&import(&gm, &dangling).await);
+    assert!(message.starts_with("Personnage 1"), "{message}");
+
+    let mut missing = file.clone();
+    missing["images"] = json!([]);
+    let message = refusal(&import(&gm, &missing).await);
+    assert!(message.contains("image"), "{message}");
+    assert_eq!(count().await, before);
 }
