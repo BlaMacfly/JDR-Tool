@@ -8,6 +8,7 @@
 //! en charge est prévue avec le mode serveur distant (voir `docs/DATABASE.md`).
 
 mod abilities;
+mod ambiance;
 mod assets;
 mod backup;
 mod campaigns;

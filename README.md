@@ -9,7 +9,7 @@
 [![CI](https://github.com/BlaMacfly/JDR-Tool/actions/workflows/ci.yml/badge.svg)](https://github.com/BlaMacfly/JDR-Tool/actions/workflows/ci.yml)
 ![Plateformes](https://img.shields.io/badge/plateformes-Windows%20%C2%B7%20Linux%20%C2%B7%20Android%20%C2%B7%20Web-8f84ff)
 ![Rust](https://img.shields.io/badge/Rust-2024-e0b35a?logo=rust)
-[![Licence MIT](https://img.shields.io/badge/licence-MIT-6aa36f)](LICENSE)
+[![Licence : consultation et utilisation](https://img.shields.io/badge/licence-consultation%20et%20utilisation-6aa36f)](LICENSE)
 
 </div>
 
@@ -40,7 +40,7 @@ d'abonnement, pas de serveur central.
 | Compte du MJ, identités de joueurs sans mot de passe | Factions, politique, monde vivant |
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Magie et moteur de règles personnalisables |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | Jeu en temps réel, connexion sans redirection de port |
-| Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) | PostgreSQL pour les serveurs à nombreux joueurs |
+| Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores et musiques d'ambiance par genre, choisies par le MJ, réglages du son sur chaque appareil | PostgreSQL pour les serveurs à nombreux joueurs |
 | Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | |
 | Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) | |
 
@@ -204,9 +204,16 @@ Rust · [Leptos](https://leptos.dev) · [Axum](https://github.com/tokio-rs/axum)
 
 Développé par **BlaMacfly**.
 
-JDR Tool est distribué sous [licence MIT](LICENSE) : vous pouvez l'utiliser, le
-modifier et le redistribuer librement, à condition de conserver la mention de
-copyright et le texte de la licence.
+JDR Tool est publié sous une [licence de consultation et d'utilisation](LICENSE) :
+le code source est visible pour être étudié, et les versions officielles
+peuvent être téléchargées et utilisées gratuitement pour jouer. Sa
+reproduction, sa modification et sa redistribution ne sont pas permises sans
+l'autorisation de l'auteur. Les révisions publiées jusqu'au 9 décembre 2026
+(révision `bcdba17` incluse) restent sous licence MIT.
+
+Les effets sonores et les musiques d'ambiance ont été générés avec
+[ElevenLabs](https://elevenlabs.io) ; ils ne sont fournis que pour être
+utilisés dans JDR Tool.
 
 La police des titres, [Cinzel](https://github.com/NDISCOVER/Cinzel), est
 distribuée sous licence SIL Open Font License 1.1.

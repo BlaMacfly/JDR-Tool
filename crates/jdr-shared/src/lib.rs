@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use jdr_core::{
-    AbilityDefinition, AbilityId, AbilityLine, AssetId, Campaign, CampaignId, CampaignStatus,
-    ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, EquipmentSlot,
+    AbilityDefinition, AbilityId, AbilityLine, Ambiance, AssetId, Campaign, CampaignId,
+    CampaignStatus, ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, EquipmentSlot,
     EquipmentSlotId, FieldError, GameSession, GameSessionStatus, InventoryLine, ItemDefinition,
     ItemId, JoinPolicy, JournalCategory, JournalEntry, JournalEntryId, JournalStatus,
     JournalVisibility, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId, Role,
@@ -122,6 +122,13 @@ pub mod routes {
 
     pub fn player_campaign_leave(id: impl std::fmt::Display) -> String {
         format!("{PLAYER_CAMPAIGNS}/{id}/leave")
+    }
+
+    /// Musique d'ambiance diffusée par la campagne, côté MJ : lecture et
+    /// choix (`GET`, `PUT`). Les joueurs la reçoivent dans la vue de la
+    /// campagne.
+    pub fn campaign_ambiance(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/ambiance")
     }
 
     /// Journal de la campagne, côté MJ : lecture et publication (`GET`,
@@ -438,6 +445,9 @@ pub struct PlayerCampaignView {
     /// Les emplacements d'équipement de la campagne.
     #[serde(default)]
     pub equipment_slots: Vec<EquipmentSlot>,
+    /// La musique d'ambiance que diffuse le MJ.
+    #[serde(default)]
+    pub ambiance: Option<Ambiance>,
 }
 
 impl PlayerCampaignView {
@@ -812,6 +822,13 @@ impl JournalEntryView {
 pub struct JournalRecipient {
     pub id: CharacterId,
     pub name: String,
+}
+
+/// Choix du MJ : la piste de la banque à diffuser, ou `None` pour couper la
+/// musique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmbianceChange {
+    pub track: Option<String>,
 }
 
 /// Le journal d'une campagne, tel que le lit le MJ ou un joueur.

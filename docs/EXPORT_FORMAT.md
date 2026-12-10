@@ -26,7 +26,7 @@ décrit pour qui voudrait lire ou produire ces fichiers avec un autre outil.
 | règles d'accès (adhésion, permissions des joueurs) | le code d'accès (un nouveau est tiré à l'import) |
 | personnages (fiche complète), notes du MJ comprises, et portraits | à qui les personnages sont confiés (seul le nom du joueur est indiqué, à titre d'information) |
 | séances (numéro, titre, état, dates) | les identifiants internes (de nouveaux sont créés) |
-| illustration | |
+| illustration | la musique d'ambiance en cours (un état du moment, pas une donnée de la campagne) |
 | historique de la campagne | statistiques, règles de dés, compétences et capacités, objets, emplacements et inventaires, journal : pas encore (prévu à la fin de la phase 3) ; une campagne importée reçoit les valeurs par défaut (dont les emplacements d'équipement) |
 
 Le fichier contient les **notes privées du MJ** : il se garde et se transmet

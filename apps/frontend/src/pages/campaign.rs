@@ -1,8 +1,10 @@
 //! Fiche d'une campagne côté MJ, en onglets : informations, illustration et
 //! export, joueurs et invitation, personnages, statistiques, compétences,
-//! objets, séances, dés, historique.
+//! objets, journal, séances, dés, musique d'ambiance, historique.
 
-use jdr_core::{AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError};
+use jdr_core::{
+    Ambiance, AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError,
+};
 use jdr_shared::{Empty, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -10,10 +12,12 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 
 use crate::api::{self, ClientError, Load};
+use crate::audio::{AmbianceNotice, use_audio};
 use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, ImagePicker, Loading, StatusBadge, TextArea, TextField};
 use crate::js;
 use crate::pages::abilities::AbilitiesPanel;
+use crate::pages::ambiance::AmbiancePanel;
 use crate::pages::characters::CharactersPanel;
 use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
@@ -35,11 +39,12 @@ enum Tab {
     Journal,
     Sessions,
     Dice,
+    Ambiance,
     History,
 }
 
 impl Tab {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
@@ -49,6 +54,7 @@ impl Tab {
         Self::Journal,
         Self::Sessions,
         Self::Dice,
+        Self::Ambiance,
         Self::History,
     ];
 
@@ -63,6 +69,7 @@ impl Tab {
             Self::Journal => "journal",
             Self::Sessions => "seances",
             Self::Dice => "des",
+            Self::Ambiance => "ambiance",
             Self::History => "historique",
         }
     }
@@ -78,6 +85,7 @@ impl Tab {
             Self::Journal => "Journal",
             Self::Sessions => "Séances",
             Self::Dice => "Dés",
+            Self::Ambiance => "Ambiance",
             Self::History => "Historique",
         }
     }
@@ -157,6 +165,21 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
     let tab = Memo::new(move |_| Tab::from_code(query.read().get("onglet").as_deref()));
     let feed = MembersFeed::start(initial.id);
     let campaign_status = Signal::derive(move || saved.with(|c| c.status));
+
+    // La musique d'ambiance joue sur tous les onglets, tant que la page est
+    // affichée.
+    let audio = use_audio();
+    let ambiance = RwSignal::new(None::<Ambiance>);
+    {
+        let path = routes::campaign_ambiance(initial.id);
+        spawn_local(async move {
+            if let Ok(now) = api::get::<Option<Ambiance>>(&path).await {
+                ambiance.try_set(now);
+            }
+        });
+    }
+    Effect::new(move |_| audio.follow(ambiance.get()));
+    on_cleanup(move || audio.follow(None));
 
     // Vrai quand le formulaire diffère de ce qui est enregistré.
     let dirty = Memo::new(move |_| {
@@ -246,6 +269,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 })
                 .collect_view()}
         </nav>
+        <AmbianceNotice />
 
         // Tous les onglets restent montés : une saisie en cours survit au
         // passage d'un onglet à l'autre.
@@ -395,6 +419,10 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Dice)
             />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Ambiance>
+            <AmbiancePanel campaign=initial.id ambiance=ambiance />
         </div>
 
         <div hidden=move || tab.get() != Tab::History>

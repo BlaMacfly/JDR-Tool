@@ -7,6 +7,7 @@ use leptos_router::components::{A, Route, Router, Routes};
 use leptos_router::path;
 
 use crate::api::{self, Load};
+use crate::audio::Audio;
 use crate::auth::Auth;
 use crate::pages::backups::BackupsPage;
 use crate::pages::campaign::CampaignPage;
@@ -14,11 +15,13 @@ use crate::pages::gm::GmSpace;
 use crate::pages::home::Home;
 use crate::pages::player::PlayerSpace;
 use crate::pages::player_campaign::PlayerCampaignPage;
+use crate::pages::preferences::PreferencesPage;
 use crate::pages::settings::GmSettingsPage;
 
 #[component]
 pub fn App() -> impl IntoView {
     Auth::provide();
+    Audio::provide();
 
     view! {
         <Router>
@@ -33,6 +36,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/mj/campagnes/:id") view=CampaignPage />
                         <Route path=path!("/joueur") view=PlayerSpace />
                         <Route path=path!("/joueur/campagnes/:id") view=PlayerCampaignPage />
+                        <Route path=path!("/reglages") view=PreferencesPage />
                     </Routes>
                 </main>
                 <Footer />
@@ -52,6 +56,7 @@ fn Header() -> impl IntoView {
             <nav class="app-nav" aria-label="Navigation principale">
                 <A href="/mj">"Maître du jeu"</A>
                 <A href="/joueur">"Joueur"</A>
+                <A href="/reglages" attr:title="Son et réglages de cet appareil">"Réglages"</A>
             </nav>
         </header>
     }

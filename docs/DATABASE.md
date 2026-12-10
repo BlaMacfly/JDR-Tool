@@ -545,6 +545,29 @@ Une entrée sans personnage est forcément une publication publique du MJ
   notes des joueurs, jamais.
 - **Export** : pas encore transporté (prévu à la fin de la phase 3).
 
+### Musique d'ambiance : `campaign_ambiance`
+
+La musique que le MJ fait entendre à sa table, une à la fois :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `campaign_id` | TEXT | clé primaire, → `campaigns`, cascade | campagne |
+| `track` | TEXT | non vide | code d'une piste de la banque intégrée (`tavern`, `haunted-manor`…) |
+| `started_at` | TEXT | | moment où le MJ l'a lancée |
+
+- **Pas de ligne** : aucune musique. Le MJ en choisit une autre : la ligne est
+  remplacée ; il relance la même : elle repart du début (`started_at` change).
+- **Les fichiers ne sont pas dans la base** : la banque est livrée avec
+  l'interface (`apps/frontend/assets/sounds/ambiance/`), la liste des pistes
+  est dans `jdr-core` (`ambiance.rs`) ; le serveur refuse un code qui n'y
+  figure pas.
+- **Synchronisation** : chaque appareil joue la piste en boucle à la position
+  `(maintenant − started_at) modulo durée` ; tous entendent à peu près le même
+  passage sans échanger de flux audio.
+- **Lecture** : le MJ, et les joueurs acceptés avec la vue de la campagne.
+- **Historique et export** : ni l'un ni l'autre ; c'est un état du moment, pas
+  une donnée de la campagne.
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.

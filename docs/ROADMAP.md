@@ -172,6 +172,17 @@ l'application complète).
   lancers prédéfinis du MJ, lancers privés ou publics (privés des joueurs au
   choix du MJ), historique de la table, animation (sobre si le système demande
   moins d'animations) ; dés tirés par le serveur
+- ✅ Son (ajout au cahier des charges) : effets sonores pour les lancers de
+  dés, les nouvelles entrées du journal, les demandes des joueurs (MJ) et le
+  début d'une séance (joueurs) ; banque de huit musiques d'ambiance d'environ
+  une minute, en boucle, rangées par genre (médiéval fantastique, horreur,
+  science-fiction, cyberpunk, post-apocalyptique), choisies par le MJ et
+  entendues en même temps par les joueurs acceptés ; page « Réglages » propre
+  à chaque appareil (volume général, effets et musique, chaque bruitage).
+  Sons générés avec ElevenLabs, fournis dans le dépôt sous la licence du
+  programme. Vérifié dans le navigateur côté MJ et côté joueur ; la reprise
+  après un blocage de la lecture automatique n'a pas pu être provoquée dans
+  le navigateur d'essai
 
 ## Phase 4 — Univers et cartes ⬜
 

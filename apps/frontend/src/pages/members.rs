@@ -10,6 +10,7 @@ use leptos::task::spawn_local;
 use leptos_router::components::A;
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
+use crate::audio::{Audio, SoundEffect, use_audio};
 use crate::auth::{Auth, use_auth};
 use crate::components::{ErrorNotice, Loading, MembershipBadge};
 use crate::js;
@@ -38,6 +39,7 @@ impl Action {
 pub struct MembersFeed {
     campaign: CampaignId,
     auth: Auth,
+    audio: Audio,
     pub list: RwSignal<Load<Vec<Member>>>,
 }
 
@@ -47,6 +49,7 @@ impl MembersFeed {
         let feed = Self {
             campaign,
             auth: use_auth(),
+            audio: use_audio(),
             list: RwSignal::new(Load::Loading),
         };
         feed.reload();
@@ -60,6 +63,22 @@ impl MembersFeed {
         spawn_local(async move {
             match api::get::<Vec<Member>>(&routes::campaign_members(self.campaign)).await {
                 Ok(list) => {
+                    // Une nouvelle demande est arrivée depuis la dernière
+                    // lecture : on frappe à la porte.
+                    let waiting = |list: &[Member]| {
+                        list.iter()
+                            .filter(|member| member.status == MembershipStatus::Pending)
+                            .count()
+                    };
+                    let before = self.list.try_with_untracked(|current| match current {
+                        Load::Ready(current) => Some(waiting(current)),
+                        _ => None,
+                    });
+                    if let Some(Some(before)) = before
+                        && waiting(&list) > before
+                    {
+                        self.audio.play(SoundEffect::JoinRequest);
+                    }
                     // La page a pu être quittée pendant la requête.
                     let changed = self
                         .list

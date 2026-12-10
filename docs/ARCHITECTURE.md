@@ -186,19 +186,24 @@ Le détail des identités et de la connexion est dans
 apps/frontend/
 ├── index.html            point d'entrée Trunk
 ├── styles/main.css       thème « grimoire nocturne » (variables CSS)
-├── assets/               logo, police Cinzel (licence OFL)
+├── assets/               logo, police Cinzel (licence OFL), sons : effets et
+│                         musiques d'ambiance (`sounds/`, générés avec ElevenLabs)
 └── src/
     ├── main.rs           montage de l'application
     ├── app.rs            routes, en-tête, pied de page (état du serveur)
     ├── api.rs            client HTTP typé
     ├── auth.rs           identité courante, connexion du MJ (`RequireGm`)
     ├── components.rs     champs de formulaire, pastilles, encarts
-    ├── js.rs             les rares appels directs au navigateur
+    ├── js.rs             les rares appels directs au navigateur (dont la
+    │                     lecture du son)
+    ├── audio.rs          réglages du son de l'appareil, bruitages, musique
+    │                     d'ambiance suivie par la page affichée
     └── pages/            accueil, espace MJ (création, import), réglages du MJ,
                           sauvegardes et journal du serveur, fiche campagne en
                           onglets (campagne et export, joueurs, personnages,
-                          séances, historique), espace joueur, campagne vue du
-                          joueur
+                          statistiques, compétences, objets, journal, séances,
+                          dés, ambiance, historique), espace joueur, campagne
+                          vue du joueur, réglages du son
 ```
 
 Deux espaces distincts — MJ (`/mj…`) et Joueur (`/joueur…`) — partagent les

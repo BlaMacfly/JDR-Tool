@@ -8,6 +8,7 @@
 //! quelle que soit l'interface qui l'émet.
 
 mod abilities;
+mod ambiance;
 mod auth;
 mod backups;
 mod campaigns;
@@ -58,6 +59,7 @@ pub fn router() -> Router<AppState> {
         .merge(abilities::routes())
         .merge(items::routes())
         .merge(journal::routes())
+        .merge(ambiance::routes())
         .merge(auth::routes())
         .merge(backups::routes())
         .merge(campaigns::routes())

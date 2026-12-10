@@ -26,8 +26,9 @@ Sommaire :
 18. [Compétences : un catalogue, des maîtrises en tables](#18-compétences--un-catalogue-des-maîtrises-en-tables)
 19. [Objets : un catalogue, des inventaires ordonnés, des effets calculés](#19-objets--un-catalogue-des-inventaires-ordonnés-des-effets-calculés)
 20. [Journal : qui lit quoi, décidé par la requête](#20-journal--qui-lit-quoi-décidé-par-la-requête)
-21. [Décisions ouvertes](#21-décisions-ouvertes)
-22. [Risques techniques identifiés](#22-risques-techniques-identifiés)
+21. [Son : une banque intégrée, des réglages par appareil](#21-son--une-banque-intégrée-des-réglages-par-appareil)
+22. [Décisions ouvertes](#22-décisions-ouvertes)
+23. [Risques techniques identifiés](#23-risques-techniques-identifiés)
 
 ---
 
@@ -730,7 +731,58 @@ notes privées des joueurs.
 en temps réel : chaque journal se relit toutes les cinq secondes, comme la
 table de dés, en attendant la phase 7.
 
-## 21. Décisions ouvertes
+## 21. Son : une banque intégrée, des réglages par appareil
+
+**Décision.** Les effets sonores (lancer de dés, entrée de journal, demande
+d'un joueur, début de séance) et huit musiques d'ambiance d'environ une minute,
+rangées par genre, sont des fichiers MP3 livrés avec l'interface
+(`apps/frontend/assets/sounds/`). Ils ont été générés avec ElevenLabs, puis
+normalisés (≈ −26 LUFS pour les effets, −20 LUFS pour les musiques) et bouclés
+sans clic avec ffmpeg. Le MJ choisit la musique de sa table ; le serveur ne
+garde que le code de la piste et l'heure où elle a été lancée
+(`campaign_ambiance`). Les réglages (volume général, effets, musique, chaque
+bruitage) sont **propres à chaque appareil**, dans le stockage local du
+navigateur ; la page « Réglages » est accessible à tous, sans compte.
+
+**Pourquoi.**
+
+- *Une banque fournie* : un MJ n'a ni le temps ni les droits pour composer
+  une ambiance ; huit pistes couvrent les genres du cahier des charges
+  (médiéval fantastique, horreur, science-fiction, cyberpunk,
+  post-apocalyptique). Fournies dans le dépôt, elles marchent hors ligne.
+- *L'heure de départ plutôt qu'un flux* : chaque appareil calcule la position
+  à partir de `started_at` ; personne ne diffuse d'audio, le serveur ne fait
+  que répondre à la relecture habituelle (cinq secondes). Le calcul est fait en
+  JavaScript (`Date.now()`), le WebAssembly n'ayant pas d'horloge.
+- *Les réglages sur l'appareil* : un joueur écoute au casque, un autre sur
+  l'enceinte du salon ; ce n'est ni l'affaire du MJ ni celle du serveur.
+- *Les sons des autres, pas l'écho des siens* : le joueur entend les lancers
+  de la table et les nouvelles entrées du journal quand la relecture les
+  apporte ; rien ne sonne au premier chargement d'une page.
+- *La lecture automatique refusée* : un navigateur peut bloquer le son tant
+  qu'on n'a pas touché la page ; la bannière « Ambiance » propose alors
+  « Écouter ». La musique coupée dans les réglages n'est même pas téléchargée.
+- *Une nouvelle licence* : pour livrer ces fichiers dans un dépôt public sans
+  permettre de les extraire, le programme passe, à partir de cette version,
+  sous la « Licence de JDR Tool : consultation et utilisation » (lire,
+  étudier, compiler pour soi, utiliser les versions officielles ; ni
+  reproduction, ni modification, ni extraction des sons). Les révisions
+  jusqu'à `bcdba17` restent sous licence MIT.
+
+**Écarté.**
+
+- *Des fichiers fournis par le MJ* : prévu plus tard avec la bibliothèque de
+  ressources (phase 4) ; la banque intégrée sert de base.
+- *Un flux audio diffusé par le serveur* : coûteux en bande passante sur le
+  réseau du MJ, pour un gain de synchronisation inaudible en ambiance.
+- *La Web Audio API* : un élément `<audio>` en boucle suffit pour une piste et
+  quatre bruitages.
+
+**Ce que ça coûte.** Environ 6,3 Mo de sons dans l'interface (et donc dans
+chaque binaire, voir §8). Deux appareils dont l'horloge diffère entendent
+la musique décalée d'autant ; en ambiance, c'est sans conséquence.
+
+## 22. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -783,7 +835,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 22. Risques techniques identifiés
+## 23. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|
@@ -796,3 +848,5 @@ le MJ et ses joueurs.
 | Hébergement par le MJ : réseau domestique, pare-feu | moyenne | relais intégré (voir ci-dessus), diagnostics de connexion dans l'application |
 | Migrations : perte de données utilisateur | élevée si elle survient | migrations additives, jamais modifiées après publication, sauvegarde automatique avant migration (phase 2) |
 | Taille du fichier WebAssembly | faible | `wasm-opt`, mesure à chaque version |
+| Conditions d'utilisation des sons générés (ElevenLabs) : fichiers isolés, redistribution | moyenne | sons livrés seulement dans JDR Tool, extraction interdite par la licence (art. 2 et 4) ; à revérifier avant chaque version publiée |
+| Lecture automatique du son bloquée par le navigateur | faible | bannière « Ambiance » avec un bouton « Écouter » ; les bruitages manqués sont sans conséquence |

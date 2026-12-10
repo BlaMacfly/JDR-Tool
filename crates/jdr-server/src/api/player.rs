@@ -96,6 +96,7 @@ pub(crate) async fn player_view(
         editable_fields: SheetFields::empty(),
         ability_choices: Vec::new(),
         equipment_slots: Vec::new(),
+        ambiance: None,
     };
     if !detail || membership != MembershipStatus::Approved {
         return Ok(view);
@@ -105,6 +106,7 @@ pub(crate) async fn player_view(
     let access = campaign.access;
     view.live_session = state.db.live_session(id).await?.map(Into::into);
     view.next_session = state.db.next_session(id).await?.map(Into::into);
+    view.ambiance = state.db.ambiance(id).await?;
     let mine = state.db.characters_of_player(id, player.id).await?;
     if access.players_choose_characters && mine.is_empty() {
         let free = state.db.unassigned_characters(id).await?;

@@ -13,6 +13,7 @@ jdr-core.workspace = true
 jdr-dice.workspace = true
 jdr-shared.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 chrono.workspace = true
 leptos = { version = "0.8", features = ["csr"] }
 leptos_router = "0.8"

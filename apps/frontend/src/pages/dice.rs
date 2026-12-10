@@ -12,6 +12,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::{self, ClientError, REFRESH_EVERY};
+use crate::audio::{SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading, TextField};
 use crate::js;
@@ -102,6 +103,7 @@ pub fn DiceTable(
     active: Signal<bool>,
 ) -> impl IntoView {
     let auth = use_auth();
+    let audio = use_audio();
     let rules = RwSignal::new(None::<DiceRules>);
     // Première page, rafraîchie régulièrement, et pages plus anciennes
     // chargées à la demande.
@@ -121,6 +123,18 @@ pub fn DiceTable(
             match api::get::<DiceRollPage>(&side.rolls(campaign)).await {
                 Ok(page) => {
                     failure.set(None);
+                    // Un lancer de la table est arrivé depuis la dernière
+                    // lecture (les siens sont déjà affichés) : on l'entend.
+                    let newest = page.rolls.first().map(|roll| roll.id);
+                    let fresh = loaded.try_get_untracked() == Some(true)
+                        && recent
+                            .try_with_untracked(|current| {
+                                newest > current.first().map(|roll| roll.id)
+                            })
+                            .unwrap_or(false);
+                    if fresh {
+                        audio.play(SoundEffect::Dice);
+                    }
                     // La page a pu être quittée pendant la requête.
                     if recent
                         .try_with_untracked(|current| current != &page.rolls)
@@ -200,6 +214,7 @@ pub fn DiceTable(
     };
 
     let on_rolled = move |roll: DiceRollView| {
+        audio.play(SoundEffect::Dice);
         last.set(Some(roll.clone()));
         recent.update(|list| list.insert(0, roll));
     };

@@ -1,21 +1,108 @@
-MIT License
+Licence de JDR Tool : consultation et utilisation
+Version 1.0 du 10 décembre 2026
 
-Copyright (c) 2026 BlaMacfly
+Copyright (c) 2026 BlaMacfly. Tous droits réservés.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Le « Logiciel » désigne JDR Tool : son code source, sa documentation, ses
+fichiers de construction, ses images, ses sons et ses musiques, ainsi que les
+versions compilées publiées par l'auteur.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+1. Ce qui est permis
+
+   a. Consulter et étudier le code source et la documentation.
+
+   b. Compiler le code source sans le modifier, sur sa propre machine, pour
+      l'étudier ou pour son usage personnel, sans diffuser le résultat.
+
+   c. Télécharger les versions officielles publiées par l'auteur (page
+      « Releases » du dépôt GitHub), les installer et les utiliser
+      gratuitement, pour préparer et mener des parties, seul ou avec d'autres
+      personnes. Les joueurs qui se connectent au serveur d'un maître du jeu
+      utilisent le Logiciel au titre de cette autorisation.
+
+   d. Les données que vous créez avec le Logiciel (campagnes, personnages,
+      textes, images et fichiers que vous y ajoutez, exports) vous
+      appartiennent : la présente licence ne s'applique pas à elles.
+
+
+2. Ce qui est interdit sans l'autorisation écrite de l'auteur
+
+   a. Reproduire tout ou partie du Logiciel en dehors de ce que permet
+      l'article 1, notamment copier son code dans un autre projet.
+
+   b. Redistribuer le Logiciel, modifié ou non, sous forme de code source ou
+      compilée, par quelque moyen que ce soit.
+
+   c. Modifier le Logiciel, le traduire, l'adapter ou en créer une œuvre
+      dérivée.
+
+   d. Extraire les sons, les musiques, les images ou le logo pour les utiliser
+      hors du Logiciel, ou les diffuser séparément.
+
+   e. Vendre, louer ou sous-licencier le Logiciel, ou un accès à celui-ci.
+
+
+3. Dépôt GitHub
+
+   Les conditions d'utilisation de GitHub permettent à ses utilisateurs de
+   consulter un dépôt public et d'en faire une copie (« fork ») sur GitHub.
+   La présente licence ne restreint pas ces facultés, mais un fork ne confère
+   aucun autre droit : ni celui de modifier le Logiciel, ni celui de le
+   redistribuer.
+
+
+4. Sons et musiques
+
+   Les effets sonores et les musiques d'ambiance du Logiciel ont été générés
+   avec ElevenLabs. Ils ne sont fournis que pour être utilisés dans le
+   Logiciel, restent soumis aux conditions d'utilisation d'ElevenLabs, et ne
+   peuvent être ni extraits, ni réutilisés, ni redistribués séparément.
+
+
+5. Composants de tiers
+
+   Le Logiciel utilise des bibliothèques et une police de tiers, chacune sous
+   sa propre licence (la police Cinzel sous SIL Open Font License 1.1, dont le
+   texte accompagne la police ; la plupart des bibliothèques sous licence MIT
+   ou Apache 2.0). La présente licence ne modifie pas leurs conditions.
+
+
+6. Révisions antérieures
+
+   Les révisions du dépôt publiées jusqu'à la révision bcdba17 incluse
+   (9 décembre 2026) ont été diffusées sous licence MIT, et le restent pour
+   qui les a obtenues. La présente licence s'applique aux révisions suivantes.
+
+
+7. Absence de garantie
+
+   Le Logiciel est fourni « tel quel », sans garantie d'aucune sorte, expresse
+   ou implicite. Dans les limites permises par la loi, l'auteur ne peut être
+   tenu responsable d'aucun dommage résultant de son utilisation.
+
+
+8. Fin des droits
+
+   Toute violation de la présente licence met fin, automatiquement et sans
+   préavis, aux droits qu'elle accorde.
+
+
+Pour toute autre utilisation, ouvrez une demande (« issue ») sur le dépôt :
+https://github.com/BlaMacfly/JDR-Tool
+
+
+--------------------------------------------------------------------------------
+English summary (informative only; the French text above prevails)
+
+Copyright (c) 2026 BlaMacfly. All rights reserved. You may read and study the
+source code, build it unmodified on your own machine for study or personal
+use, and download, install and use the official releases free of charge to
+run tabletop role-playing games. Without written permission you may not copy
+the code into other projects, redistribute the software (modified or not),
+modify it or create derivative works, extract its sounds, music, images or
+logo, or sell, rent or sublicense it. The sound effects and music were
+generated with ElevenLabs and remain subject to ElevenLabs' terms. Third-party
+components keep their own licenses. Revisions up to and including bcdba17
+were published under the MIT license. The software is provided "as is",
+without warranty of any kind.

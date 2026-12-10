@@ -10,6 +10,7 @@ mod macros;
 
 pub mod abilities;
 pub mod access_code;
+pub mod ambiance;
 pub mod campaign;
 pub mod character;
 pub mod dice;
@@ -30,6 +31,7 @@ pub use abilities::{
     AbilityDefinition, AbilityDraft, AbilityKind, AbilityLine, CharacterAbility, PlayerAbility,
 };
 pub use access_code::{AccessCode, AccessCodeError};
+pub use ambiance::{AMBIANCE_TRACKS, Ambiance, AmbianceStyle, AmbianceTrack};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
 pub use character::{Character, CharacterDraft, CharacterProfile};
 pub use dice::{DicePreset, DiceRoll, DiceRules, RollDraft, RollVisibility};

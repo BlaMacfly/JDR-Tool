@@ -17,7 +17,7 @@
     "targets": "all",
     "publisher": "BlaMacfly",
     "copyright": "© 2026 BlaMacfly",
-    "license": "MIT",
+    "license": "LicenseRef-JDR-Tool",
     "category": "RolePlayingGame",
     "shortDescription": "Création d'univers et gestion de jeux de rôle",
     "longDescription": "JDR Tool est une plateforme de création d'univers et de gestion de jeux de rôle : campagnes, personnages, cartes, factions et règles entièrement personnalisables, pour le maître du jeu et ses joueurs.",

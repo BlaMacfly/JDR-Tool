@@ -15,6 +15,7 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
+use crate::audio::{AmbianceNotice, SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{
     ErrorNotice, ImagePicker, Loading, MembershipBadge, Portrait, StatusBadge, TextArea, TextField,
@@ -66,6 +67,7 @@ fn PlayerCampaign() -> impl IntoView {
     let data = RwSignal::new(None::<PlayerCampaignView>);
     let failure = RwSignal::new(None::<ClientError>);
     let loaded = RwSignal::new(false);
+    let audio = use_audio();
 
     // `quiet` : rafraîchissement de fond, qui n'efface pas la page pour une
     // simple coupure passagère du réseau.
@@ -79,6 +81,20 @@ fn PlayerCampaign() -> impl IntoView {
             match api::get::<PlayerCampaignView>(&routes::player_campaign(&id)).await {
                 Ok(view) => {
                     failure.set(None);
+                    // Une séance vient de s'ouvrir pendant que la page était
+                    // affichée : on l'annonce.
+                    let before = data.try_with_untracked(|current| {
+                        current
+                            .as_ref()
+                            .map(|current| current.live_session.as_ref().map(|s| s.number))
+                    });
+                    let live = view.live_session.as_ref().map(|s| s.number);
+                    if let Some(Some(before)) = before
+                        && live.is_some()
+                        && live != before
+                    {
+                        audio.play(SoundEffect::SessionStart);
+                    }
                     // La page a pu être quittée pendant la requête.
                     if data
                         .try_with_untracked(|current| current.as_ref() != Some(&view))
@@ -111,6 +127,10 @@ fn PlayerCampaign() -> impl IntoView {
     }
 
     let membership = Memo::new(move |_| data.with(|d| d.as_ref().map(|d| d.membership)));
+    // La musique que diffuse le MJ joue tant que la page est affichée.
+    let ambiance = Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.ambiance.clone())));
+    Effect::new(move |_| audio.follow(ambiance.get()));
+    on_cleanup(move || audio.follow(None));
     let approved = move || membership.get() == Some(MembershipStatus::Approved);
     let party = Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.party.clone())));
     let illustration = Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.illustration)));
@@ -186,6 +206,7 @@ fn PlayerCampaign() -> impl IntoView {
                     <StatusBadge status=status />
                 })}
             </header>
+            <AmbianceNotice />
             <div class="panel">
                 <div class="found-meta">
                     {move || membership.get().map(|status| view! { <MembershipBadge status=status /> })}

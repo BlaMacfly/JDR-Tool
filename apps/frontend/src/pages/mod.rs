@@ -1,4 +1,5 @@
 pub mod abilities;
+pub mod ambiance;
 pub mod backups;
 pub mod campaign;
 pub mod characters;
@@ -12,6 +13,7 @@ pub mod journal;
 pub mod members;
 pub mod player;
 pub mod player_campaign;
+pub mod preferences;
 pub mod sessions;
 pub mod settings;
 pub mod sheet;

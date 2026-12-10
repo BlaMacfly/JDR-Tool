@@ -14,6 +14,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::{self, ClientError, REFRESH_EVERY};
+use crate::audio::{SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading};
 use crate::js;
@@ -103,7 +104,23 @@ pub fn JournalPanel(
     active: Signal<bool>,
 ) -> impl IntoView {
     let auth = use_auth();
+    let audio = use_audio();
     let journal = RwSignal::new(None::<JournalView>);
+    // Une entrée plus récente que toutes celles déjà lues vient d'être
+    // écrite : on l'entend (pas au premier chargement).
+    let announce = move |view: &JournalView| {
+        let newest = view.entries.iter().map(|entry| entry.id).max();
+        let fresh = journal
+            .try_with_untracked(|current| {
+                current.as_ref().is_some_and(|current| {
+                    newest > current.entries.iter().map(|entry| entry.id).max()
+                })
+            })
+            .unwrap_or(false);
+        if fresh {
+            audio.play(SoundEffect::Journal);
+        }
+    };
     let failure = RwSignal::new(None::<ClientError>);
     let creating = RwSignal::new(false);
     let editing = RwSignal::new(None::<JournalEntryId>);
@@ -119,6 +136,7 @@ pub fn JournalPanel(
             match api::get::<JournalView>(&side.journal(campaign)).await {
                 Ok(view) => {
                     failure.set(None);
+                    announce(&view);
                     // La page a pu être quittée pendant la requête.
                     if journal
                         .try_with_untracked(|current| current.as_ref() != Some(&view))
@@ -145,7 +163,10 @@ pub fn JournalPanel(
     if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
         on_cleanup(move || handle.clear());
     }
-    let on_saved = move |view: JournalView| journal.set(Some(view));
+    let on_saved = move |view: JournalView| {
+        announce(&view);
+        journal.set(Some(view));
+    };
 
     let recipients = Memo::new(move |_| {
         journal.with(|j| {
