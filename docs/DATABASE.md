@@ -287,6 +287,7 @@ jamais de résultat.
 | `expression` | TEXT | non vide | lancer sous forme canonique (`2d20kh1+5`) |
 | `total` | INTEGER | | résultat |
 | `detail` | TEXT | JSON | résultat complet (`jdr_dice::Roll`) : chaque dé, gardé ou écarté, ajouté par une explosion, réussite ou échec |
+| `shown_expression` | TEXT | facultatif, non vide | ce que voient les joueurs à la place du lancer résolu et de ses dés, avec le total ; migration `0017` |
 | `created_at` | TEXT | | date du lancer |
 
 Index : `(campaign_id, id)` pour lire les lancers page par page (30 par page, du
@@ -294,6 +295,10 @@ plus récent au plus ancien).
 
 - **Qui voit quoi** : le MJ voit tous les lancers ; un joueur voit les lancers
   publics et les siens. Le filtre est appliqué par la requête SQL elle-même.
+- **Lancers masqués** : avec le système hybride, le jet d'un sort résolu pour
+  un personnage (`2d6+57`) trahirait des valeurs internes. `shown_expression`
+  garde alors la formule écrite (`2d6 + [Intelligence]`) : les joueurs ne
+  voient qu'elle et le total, jamais les dés ; le MJ voit tout.
 - **Lancers privés** : le MJ peut toujours lancer en secret ; un joueur ne le
   peut que si les règles de la campagne le permettent (oui par défaut).
 - **Personnage** : le MJ lance pour n'importe quel personnage de la campagne,
@@ -330,8 +335,9 @@ Une statistique se lit dans une **échelle de rangs** définie par le MJ
 | `description` | TEXT | défaut `''` | description (500 caractères max.) |
 | `color` | TEXT | `''` ou `#rrggbb` | couleur |
 | `icon` | TEXT | défaut `''` | symbole affiché devant le nom (4 caractères max.) |
-| `progression` | TEXT | défaut `''` | conditions pour atteindre ce rang (500 caractères max.) |
+| `progression` | TEXT | défaut `''` | conditions pour atteindre ce rang, en texte (500 caractères max.) |
 | `value` | INTEGER | facultatif, ±1 000 000 | valeur interne du rang (système hybride) |
+| `condition` | TEXT | facultatif | condition vérifiée pour l'atteindre (règle JSON, voir « Magie et états ») ; migration `0016` |
 
 `stat_definitions` — statistiques d'une campagne :
 
@@ -788,6 +794,50 @@ réglée ; sans ligne, les réglages par défaut (hors service).
   tour joué (avec le nombre d'événements proposés).
 - **Export** : tout (voir [EXPORT_FORMAT.md](EXPORT_FORMAT.md#society)).
 
+### Magie et états : `magic_schools`, `spells`, `character_schools`, `character_spells`, `state_definitions`, `state_modifiers`, `character_states`
+
+Écoles de magie, sorts, états personnalisés (migration `0016_magic.sql`, qui
+ajoute aussi `ranks.condition`).
+
+**Règles en JSON.** Les conditions (accès à une école, conditions d'un sort,
+d'un rang) et les formules de jet sont gardées en texte JSON dans l'enveloppe
+versionnée du moteur `jdr-rules` : `{"version": 1, "rule": {…}}`. Elles
+désignent statistiques, rangs, compétences, écoles, objets et états par leur
+identifiant ; une chose supprimée depuis rend le test qui la désigne
+impossible à remplir. Une règle d'une version plus récente que le programme
+fait refuser la lecture (message clair) plutôt que d'être mal comprise.
+
+| Table | Colonnes | Description |
+|---|---|---|
+| `magic_schools` | `id`, `campaign_id` (cascade), `name` (non vide), `family`, `description`, `origin`, `rules`, `image_id` (→ `assets`, mise à `NULL`), `scale_id` (→ `rank_scales`, indexée), `stat_id` (→ `stat_definitions`, mise à `NULL`), `access` (condition JSON ou `NULL`), `access_note`, dates | école ; `scale_id` : échelle de maîtrise (`NULL` : sans maîtrise) ; `stat_id` : statistique dont dépend la magie (`NULL` : aucune) |
+| `spells` | `id`, `campaign_id` (cascade), `school_id` (→ `magic_schools`, cascade), `name` (non vide), `icon`, `description`, `rank_id` (→ `ranks`, mise à `NULL`), `cost`, `range_text`, `duration`, `casting_time`, `effect`, `roll` (formule JSON ou `NULL`), `conditions` (condition JSON ou `NULL`), `restrictions`, dates | sort ; `rank_id` : maîtrise requise dans l'échelle de l'école |
+| `character_schools` | `character_id`, `school_id` (cascade, clé primaire), `rank_id` (mise à `NULL`), `value`, `updated_at` | école pratiquée et maîtrise |
+| `character_spells` | `character_id`, `spell_id` (cascade, clé primaire), `position`, `note`, `updated_at` | sort connu |
+| `state_definitions` | `id`, `campaign_id` (cascade), `kind` (`ailment`, `blessing`, `curse`, `other`), `name` (non vide), `icon`, `color`, `description`, `duration`, dates | état |
+| `state_modifiers` | `state_id`, `stat_id` (cascade, clé primaire), `position`, `ranks` (±10), `value` (±1 000 000) | effet d'un état sur une statistique |
+| `character_states` | `character_id`, `state_id` (cascade, clé primaire), `position`, `note`, `updated_at` | état posé sur un personnage |
+
+- **Limites** (vérifiées par `jdr-core`) : 100 écoles et 2 000 sorts par
+  campagne, 200 états ; 50 écoles, 300 sorts et 30 états par personnage.
+- **Départ** : une campagne créée reçoit les 17 écoles du cahier des charges
+  (Feu, Eau, Glace, Foudre, Terre, Vent, Lumière, Ténèbres, Magie sacrée,
+  Nécromancie, Magie temporelle, Magie spatiale, Magie spirituelle,
+  Invocation, Illusion, Transmutation, Alchimie), chacune liée à la
+  statistique proposée pour elle (l'Intelligence pour le Feu…) si la campagne
+  en a une de ce nom, avec la première échelle de rangs pour maîtrise, et 6
+  états (Empoisonné, Épuisé, Effrayé, Blessé, Béni, Invisible), sans effet
+  chiffré.
+- **Échelle** : une échelle utilisée par une école ne se supprime pas ;
+  changer l'échelle d'une école efface la maîtrise des personnages et le rang
+  requis de ses sorts.
+- **Transfert** d'un personnage vers une autre campagne : écoles, sorts et
+  états sont reportés vers ceux **de même nom** de la campagne d'arrivée
+  (sans tenir compte de la casse pour les lettres non accentuées : `lower()`
+  de SQLite ignore les accents), le reste est abandonné.
+- **Historique** : écoles, sorts et états (création, modification,
+  suppression, ajout de ceux de départ), magie et états d'un personnage.
+- **Export** : tout (voir [EXPORT_FORMAT.md](EXPORT_FORMAT.md#rules)).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -849,18 +899,6 @@ fichier, pour ne relire que ce qui change).
   mais n'est plus proposé aux joueurs tant qu'il n'est pas revenu.
 - Les packs ne font pas partie de l'export d'une campagne (ni leurs noms) : ce
   sont des fichiers, à copier avec le dossier `packs`.
-
-## Modèle prévu
-
-Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
-créée par la phase indiquée, et ce document mis à jour à ce moment-là.
-
-### Phase 6 — règles et magie
-
-| Table | Contenu |
-|---|---|
-| `rule_sets` | système de règles d'une campagne : document déclaratif versionné |
-| `magic_schools`, `spells`, `character_spells` | écoles, sorts, sorts connus |
 
 ## Sauvegardes
 

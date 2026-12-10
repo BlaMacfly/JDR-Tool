@@ -15,6 +15,7 @@ generate = ["uuid/v7", "uuid/std"]
 
 [dependencies]
 jdr-dice.workspace = true
+jdr-rules.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

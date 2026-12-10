@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/jdr-core",
     "crates/jdr-dice",
+    "crates/jdr-rules",
     "crates/jdr-simulation",
     "crates/jdr-shared",
     "crates/jdr-db",
@@ -17,6 +18,7 @@ members = [
 default-members = [
     "crates/jdr-core",
     "crates/jdr-dice",
+    "crates/jdr-rules",
     "crates/jdr-simulation",
     "crates/jdr-shared",
     "crates/jdr-db",
@@ -35,6 +37,7 @@ publish = false
 [workspace.dependencies]
 jdr-core = { path = "crates/jdr-core" }
 jdr-dice = { path = "crates/jdr-dice" }
+jdr-rules = { path = "crates/jdr-rules" }
 jdr-simulation = { path = "crates/jdr-simulation" }
 jdr-shared = { path = "crates/jdr-shared" }
 jdr-db = { path = "crates/jdr-db" }

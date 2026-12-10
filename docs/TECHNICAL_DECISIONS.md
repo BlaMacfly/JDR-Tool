@@ -31,8 +31,9 @@ Sommaire :
 23. [Rendu des cartes : Canvas 2D, mesuré](#23-rendu-des-cartes--canvas-2d-mesuré)
 24. [Connexion à distance : iroh, HTTP sur QUIC, packs vérifiés](#24-connexion-à-distance--iroh-http-sur-quic-packs-vérifiés)
 25. [Monde vivant : des personnages d'un autre genre, des effets réversibles, une simulation pure](#25-monde-vivant--des-personnages-dun-autre-genre-des-effets-réversibles-une-simulation-pure)
-26. [Décisions ouvertes](#26-décisions-ouvertes)
-27. [Risques techniques identifiés](#27-risques-techniques-identifiés)
+26. [Moteur de règles : des conditions et des formules en données](#26-moteur-de-règles--des-conditions-et-des-formules-en-données)
+27. [Décisions ouvertes](#27-décisions-ouvertes)
+28. [Risques techniques identifiés](#28-risques-techniques-identifiés)
 
 ---
 
@@ -1082,7 +1083,79 @@ s'annule.
 - Pas encore de temps réel : la vue « Le monde » d'un joueur se relit toutes
   les quinze secondes, en attendant la phase 7.
 
-## 26. Décisions ouvertes
+## 26. Moteur de règles : des conditions et des formules en données
+
+**Contexte.** La phase 6 apporte la magie (écoles, sorts), les conditions de
+progression des rangs et les états personnalisés. Le cahier des charges veut
+un moteur de règles **déclaratif, versionné, validé, sans code arbitraire**,
+et une interface simple pour un MJ qui n'est pas développeur.
+
+**Décision.**
+
+- **Une crate pure, `crates/jdr-rules`**, sans entrée/sortie ni hasard, qui
+  connaît deux formes de règle, génériques en `R` (ce que la règle désigne) :
+  - une **condition** : un arbre de tests (rang d'une statistique au moins
+    tel rang, valeur interne, compétence ou école pratiquée et sa maîtrise,
+    niveau, expérience, objet possédé ou équipé, état présent ou absent),
+    combinés par « toutes », « au moins une » et « non » ; au plus 30 tests
+    et 5 niveaux de groupes ;
+  - une **formule** de jet : des dés et des valeurs du personnage
+    (`2d6 + [Force] / 10 + 2 * [niveau]`, `[maîtrise]`, `[magie]` pour la
+    statistique de l'école du sort), sans boucle, sans variable, sans appel :
+    son évaluation est toujours finie. Elle se résout en un lancer ordinaire
+    (`2d6+9`) que le moteur de dés tire, et dont l'historique garde le détail.
+- **Pas de langage à apprendre.** Une condition n'est jamais tapée : l'éditeur
+  la compose ligne par ligne avec des listes (quoi, laquelle, quel rang au
+  moins, « inverser »), « toutes » ou « au moins une », et la redit en
+  français (« Intelligence : Expert ou mieux et n'est pas Empoisonné »). Une
+  condition plus élaborée (groupes imbriqués, venue d'un import) est montrée
+  en français et se remplace. Seule la formule se tape, vérifiée à chaque
+  frappe par le même code que le serveur, qui dit ce qu'il a compris.
+- **Des identifiants, pas des noms.** Une règle désigne les choses par leur
+  identifiant : renommer une statistique ne casse rien. Une chose supprimée
+  depuis rend le test qui la désigne impossible à remplir, et la description
+  le signale (« (supprimé) »). Le serveur vérifie à l'enregistrement que tout
+  ce qu'une règle désigne existe, chaque rang dans la bonne échelle.
+- **Versionné.** Une règle est gardée en JSON dans une enveloppe
+  `{"version": 1, "rule": …}` ; une version plus récente que le programme est
+  refusée avec un message clair au lieu d'être mal lue.
+- **Qui peut quoi.** Un joueur ne lance que les sorts qu'il connaît, dont il
+  remplit les conditions d'accès de l'école, la maîtrise demandée et les
+  conditions du sort ; le serveur le vérifie (sinon 409 avec les raisons). Le
+  MJ peut tout lancer. Avec le système hybride, le joueur ne voit pas le
+  lancer résolu (il contient des valeurs internes) : ni sur sa fiche, ni dans
+  les lancers de la table, où il ne lit que la formule écrite et le total
+  (colonne `dice_rolls.shown_expression`).
+- **Valeur interne et rangs.** Un effet qui ne donne que des rangs (« −2
+  rangs ») déplace aussi la valeur interne, de l'écart entre la valeur du rang
+  d'origine et celle du rang atteint ; un effet qui donne une valeur l'impose.
+  Sans cela, un poison « −2 rangs » ne changerait rien aux formules du système
+  hybride.
+- **Les états** (empoisonné, béni…) ajoutent leurs effets aux statistiques,
+  comme un objet équipé, et les conditions peuvent en tenir compte.
+- **Export** : conditions et formules voyagent avec des places au lieu
+  d'identifiants (§ « Références par place » du format) ; un test qui
+  désigne une chose supprimée depuis est retiré à l'export.
+
+**Écarté.**
+
+- *Un langage de script (Lua, Rhai, WebAssembly)* : exécuter le code d'un
+  fichier importé ou d'un MJ, c'est ouvrir le serveur ; et un MJ non
+  développeur ne l'écrirait pas.
+- *Des conditions en texte libre analysées* : fragiles au renommage, et une
+  faute de frappe passerait pour une règle.
+- *Évaluer les règles dans l'interface seule* : le serveur fait foi ; le même
+  code, compilé des deux côtés, sert aux deux.
+
+**Ce que ça coûte.**
+
+- Le moteur ne fait que ce qu'il sait : pas d'effet calculé automatiquement
+  (dégâts appliqués, durée décomptée) ; le MJ arbitre, le moteur dit qui peut
+  et lance les dés.
+- Retirer à l'export un test qui désigne une chose supprimée peut rendre la
+  condition plus facile dans la campagne importée.
+
+## 27. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1093,11 +1166,7 @@ Tranché : voir §23.
 
 ### Moteur de règles (phase 6)
 
-Contraintes du cahier des charges : déclaratif, versionné, validé, sans
-exécution de code fourni par l'utilisateur. Piste : documents de règles en
-données structurées (statistiques, rangs, formules) et un petit langage
-d'expressions arithmétiques et conditionnelles, interprété par `jdr-rules`,
-sans boucle ni accès au système — donc toujours fini et sans effet de bord.
+Tranché : voir §26.
 
 ### Synchronisation temps réel (phase 7)
 
@@ -1133,7 +1202,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 27. Risques techniques identifiés
+## 28. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

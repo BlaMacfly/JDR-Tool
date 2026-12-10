@@ -92,6 +92,7 @@ fn draft_of(sheet: &StatSheet, index: usize) -> RankScaleDraft {
                 color: rank.color.clone(),
                 icon: rank.icon.clone(),
                 progression: rank.progression.clone(),
+                condition: rank.condition.clone(),
                 value: rank.value,
             })
             .collect(),

@@ -25,6 +25,7 @@ use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::journal::{JournalPanel, JournalSide};
+use crate::pages::magic::PlayerMagic;
 use crate::pages::player_society::PlayerSocietyPanel;
 use crate::pages::player_world::{PlayerMapSlot, PlayerWorldPanel, map_open};
 use crate::pages::remote::TunnelBanner;
@@ -662,6 +663,12 @@ fn MyCharacter(
                     </Show>
                 </section>
             </Show>
+            <PlayerMagic
+                campaign=campaign
+                character=id
+                magic=Signal::derive(move || character.with(|c| c.as_ref().map(|c| c.magic.clone()).unwrap_or_default()))
+                states=Signal::derive(move || character.with(|c| c.as_ref().map(|c| c.states.clone()).unwrap_or_default()))
+            />
             <Show when=move || !inventory.with(Vec::is_empty)>
                 <section class="character-inventory" aria-label="Inventaire et équipement">
                     <h3>"Inventaire et équipement"</h3>

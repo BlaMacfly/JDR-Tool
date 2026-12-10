@@ -9,6 +9,8 @@ use rand::RngExt;
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id, release_unused_blobs};
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::inventory::seed_default_slots;
+use crate::magic::seed_default_schools;
+use crate::states::seed_default_states;
 use crate::stats::seed_default_sheet;
 use crate::world::seed_default_location_types;
 use crate::{Database, DbError, DbResult};
@@ -149,6 +151,8 @@ impl Database {
         seed_default_sheet(&mut tx, id).await?;
         seed_default_slots(&mut tx, id).await?;
         seed_default_location_types(&mut tx, id).await?;
+        seed_default_schools(&mut tx, id).await?;
+        seed_default_states(&mut tx, id).await?;
 
         tx.commit().await?;
         self.campaign(id).await

@@ -299,6 +299,71 @@ pub struct StatModifier {
     pub value: i32,
 }
 
+/// Valide des effets sur les statistiques (objet, état) : une statistique
+/// une fois (le dernier effet l'emporte). Les erreurs portent sur
+/// `modifiers`, `modifiers.<n>.ranks` ou `modifiers.<n>.value`.
+pub(crate) fn normalize_modifiers(
+    errors: &mut Collector,
+    input: Vec<StatModifier>,
+) -> Vec<StatModifier> {
+    let mut modifiers: Vec<StatModifier> = Vec::with_capacity(input.len());
+    for (index, modifier) in input.into_iter().enumerate() {
+        if modifier.ranks.unsigned_abs() > RANK_SHIFT_MAX.unsigned_abs() {
+            errors.push(
+                &format!("modifiers.{index}.ranks"),
+                format!("De −{RANK_SHIFT_MAX} à +{RANK_SHIFT_MAX} rangs."),
+            );
+        }
+        check_value(
+            errors,
+            &format!("modifiers.{index}.value"),
+            Some(modifier.value),
+        );
+        if modifier.ranks == 0 && modifier.value == 0 {
+            errors.push(
+                &format!("modifiers.{index}.ranks"),
+                "Cet effet ne change rien : donnez-lui des rangs ou une valeur.",
+            );
+        }
+        modifiers.retain(|other| other.stat != modifier.stat);
+        modifiers.push(modifier);
+    }
+    if modifiers.len() > ITEM_EFFECTS_MAX {
+        errors.push(
+            "modifiers",
+            format!("{ITEM_EFFECTS_MAX} effets sur les statistiques au plus."),
+        );
+    }
+    modifiers
+}
+
+/// Ajoute des effets aux bonus : `source` (le nom d'un objet, d'un état) est
+/// noté comme leur origine.
+pub(crate) fn add_modifiers(stats: &mut Vec<StatBonus>, modifiers: &[StatModifier], source: &str) {
+    for modifier in modifiers {
+        let bonus = match stats.iter_mut().position(|b| b.stat == modifier.stat) {
+            Some(index) => &mut stats[index],
+            None => {
+                stats.push(StatBonus {
+                    stat: modifier.stat,
+                    ranks: 0,
+                    value: 0,
+                    sources: Vec::new(),
+                });
+                stats.last_mut().expect("ajouté juste avant")
+            }
+        };
+        bonus.ranks = bonus.ranks.saturating_add(modifier.ranks);
+        bonus.value = bonus
+            .value
+            .saturating_add(modifier.value)
+            .clamp(-INTERNAL_VALUE_MAX, INTERNAL_VALUE_MAX);
+        if !bonus.sources.iter().any(|s| s == source) {
+            bonus.sources.push(source.to_owned());
+        }
+    }
+}
+
 /// Objet du catalogue de la campagne.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemDefinition {
@@ -459,34 +524,7 @@ impl ItemDraft {
         errors.max_chars("effects", &effects, ITEM_TEXT_MAX_CHARS);
         let conditions = self.conditions.trim().to_owned();
         errors.max_chars("conditions", &conditions, ITEM_TEXT_MAX_CHARS);
-        let mut modifiers: Vec<StatModifier> = Vec::with_capacity(self.modifiers.len());
-        for (index, modifier) in self.modifiers.into_iter().enumerate() {
-            if modifier.ranks.unsigned_abs() > RANK_SHIFT_MAX.unsigned_abs() {
-                errors.push(
-                    &format!("modifiers.{index}.ranks"),
-                    format!("De −{RANK_SHIFT_MAX} à +{RANK_SHIFT_MAX} rangs."),
-                );
-            }
-            check_value(
-                &mut errors,
-                &format!("modifiers.{index}.value"),
-                Some(modifier.value),
-            );
-            if modifier.ranks == 0 && modifier.value == 0 {
-                errors.push(
-                    &format!("modifiers.{index}.ranks"),
-                    "Cet effet ne change rien : donnez-lui des rangs ou une valeur.",
-                );
-            }
-            modifiers.retain(|other| other.stat != modifier.stat);
-            modifiers.push(modifier);
-        }
-        if modifiers.len() > ITEM_EFFECTS_MAX {
-            errors.push(
-                "modifiers",
-                format!("{ITEM_EFFECTS_MAX} effets sur les statistiques au plus."),
-            );
-        }
+        let modifiers = normalize_modifiers(&mut errors, self.modifiers);
         let mut seen = HashSet::new();
         let grants: Vec<AbilityId> = self
             .grants
@@ -967,28 +1005,7 @@ pub fn equipment_effects(
         let Some(item) = catalog.iter().find(|item| item.id == id) else {
             continue;
         };
-        for modifier in &item.modifiers {
-            let bonus = match effects.stats.iter_mut().find(|b| b.stat == modifier.stat) {
-                Some(bonus) => bonus,
-                None => {
-                    effects.stats.push(StatBonus {
-                        stat: modifier.stat,
-                        ranks: 0,
-                        value: 0,
-                        sources: Vec::new(),
-                    });
-                    effects.stats.last_mut().expect("ajouté juste avant")
-                }
-            };
-            bonus.ranks = bonus.ranks.saturating_add(modifier.ranks);
-            bonus.value = bonus
-                .value
-                .saturating_add(modifier.value)
-                .clamp(-INTERNAL_VALUE_MAX, INTERNAL_VALUE_MAX);
-            if !bonus.sources.contains(&item.name) {
-                bonus.sources.push(item.name.clone());
-            }
-        }
+        add_modifiers(&mut effects.stats, &item.modifiers, &item.name);
         for ability in &item.grants {
             match effects.grants.iter_mut().find(|g| g.ability == *ability) {
                 Some(granted) if !granted.sources.contains(&item.name) => {
@@ -1473,6 +1490,7 @@ mod tests {
                     color: String::new(),
                     icon: String::new(),
                     progression: String::new(),
+                    condition: None,
                     value: None,
                 })
                 .collect(),

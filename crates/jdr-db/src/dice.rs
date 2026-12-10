@@ -12,7 +12,7 @@ use crate::{Database, DbError, DbResult};
 macro_rules! roll_columns {
     () => {
         "id, campaign_id, roller_id, roller_name, by_gm, character_id, character_name, \
-         label, visibility, detail, created_at"
+         label, visibility, detail, shown_expression, created_at"
     };
 }
 
@@ -28,6 +28,7 @@ struct RollRow {
     label: String,
     visibility: String,
     detail: String,
+    shown_expression: Option<String>,
     created_at: String,
 }
 
@@ -56,6 +57,7 @@ impl TryFrom<RollRow> for DiceRoll {
                 .ok_or_else(|| corrupt("dice_rolls.visibility", row.visibility.clone()))?,
             roll: serde_json::from_str(&row.detail)
                 .map_err(|e| corrupt("dice_rolls.detail", e.to_string()))?,
+            shown_expression: row.shown_expression,
             created_at: parse_timestamp("dice_rolls.created_at", &row.created_at)?,
         })
     }
@@ -71,6 +73,9 @@ pub struct NewRoll<'a> {
     pub label: &'a str,
     pub visibility: RollVisibility,
     pub roll: &'a Roll,
+    /// Ce que verront les joueurs à la place du lancer résolu (voir
+    /// [`DiceRoll::shown_expression`]).
+    pub shown_expression: Option<&'a str>,
 }
 
 /// Qui consulte les lancers d'une campagne.
@@ -131,7 +136,7 @@ impl Database {
         sqlx::query(
             "INSERT INTO dice_rolls (id, campaign_id, roller_id, roller_name, by_gm, \
              character_id, character_name, label, visibility, expression, total, detail, \
-             created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             shown_expression, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id.to_string())
         .bind(new.campaign.to_string())
@@ -145,6 +150,7 @@ impl Database {
         .bind(&new.roll.expression)
         .bind(new.roll.total)
         .bind(detail)
+        .bind(new.shown_expression)
         .bind(now())
         .execute(&mut *tx)
         .await?;

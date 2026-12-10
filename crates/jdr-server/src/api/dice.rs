@@ -10,11 +10,11 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use jdr_core::{
-    CampaignId, ChangeAction, Character, CharacterId, DiceRoll, DiceRules, RollDraft,
+    CampaignId, ChangeAction, Character, CharacterId, DiceRoll, DiceRules, Role, RollDraft,
     RollVisibility, User, UserId,
 };
 use jdr_db::{NewChange, NewRoll, RollViewer};
-use jdr_dice::Expression;
+use jdr_dice::{Expression, Roll};
 use jdr_shared::{DICE_ROLLS_PAGE_SIZE, DiceRollPage, DiceRollQuery, DiceRollView};
 use rand::RngExt;
 
@@ -44,7 +44,17 @@ fn page_query(query: Result<Query<DiceRollQuery>, QueryRejection>) -> ApiResult<
         .map_err(|rejection| AppError::BadRequest(format!("Requête illisible : {rejection}")))
 }
 
-fn view(roll: DiceRoll, viewer: UserId) -> DiceRollView {
+/// Un lancer tel que `viewer` le voit. Un joueur ne voit d'un lancer masqué
+/// (système hybride) que la formule écrite et le total.
+fn view(roll: DiceRoll, viewer: UserId, gm: bool) -> DiceRollView {
+    let shown = match roll.shown_expression {
+        Some(expression) if !gm => Roll {
+            expression,
+            terms: Vec::new(),
+            total: roll.roll.total,
+        },
+        _ => roll.roll,
+    };
     DiceRollView {
         id: roll.id,
         roller_name: roll.roller_name,
@@ -53,18 +63,21 @@ fn view(roll: DiceRoll, viewer: UserId) -> DiceRollView {
         character_name: roll.character_name,
         label: roll.label,
         visibility: roll.visibility,
-        roll: roll.roll,
+        roll: shown,
         created_at: roll.created_at,
     }
 }
 
 /// Une page : on lit un lancer de plus pour savoir s'il en reste.
-fn page(mut rolls: Vec<DiceRoll>, viewer: UserId) -> DiceRollPage {
+fn page(mut rolls: Vec<DiceRoll>, viewer: UserId, gm: bool) -> DiceRollPage {
     let size = DICE_ROLLS_PAGE_SIZE as usize;
     let more = rolls.len() > size;
     rolls.truncate(size);
     DiceRollPage {
-        rolls: rolls.into_iter().map(|roll| view(roll, viewer)).collect(),
+        rolls: rolls
+            .into_iter()
+            .map(|roll| view(roll, viewer, gm))
+            .collect(),
         more,
     }
 }
@@ -82,13 +95,14 @@ async fn campaign_character(
 }
 
 /// Tire les dés et enregistre le lancer.
-async fn roll_and_record(
+pub(crate) async fn roll_and_record(
     state: &AppState,
     campaign: CampaignId,
     roller: &User,
     character: Option<&Character>,
     draft: &RollDraft,
     expression: &Expression,
+    shown_expression: Option<&str>,
 ) -> ApiResult<DiceRollView> {
     let roll = expression.roll(&mut |sides| rand::rng().random_range(1..=sides));
     let stored = state
@@ -100,11 +114,12 @@ async fn roll_and_record(
             label: &draft.label,
             visibility: draft.visibility,
             roll: &roll,
+            shown_expression,
         })
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     tracing::debug!(%campaign, expression = %roll.expression, total = roll.total, "lancer de dés");
-    Ok(view(stored, roller.id))
+    Ok(view(stored, roller.id, roller.role == Role::Gm))
 }
 
 async fn gm_rolls(
@@ -119,7 +134,7 @@ async fn gm_rolls(
         .db
         .dice_rolls(id, RollViewer::Gm, query.before, DICE_ROLLS_PAGE_SIZE + 1)
         .await?;
-    Ok(ApiJson(page(rolls, gm.id)))
+    Ok(ApiJson(page(rolls, gm.id, true)))
 }
 
 async fn gm_roll(
@@ -134,7 +149,16 @@ async fn gm_roll(
         Some(character) => Some(campaign_character(&state, id, character).await?),
         None => None,
     };
-    let view = roll_and_record(&state, id, &gm, character.as_ref(), &draft, &expression).await?;
+    let view = roll_and_record(
+        &state,
+        id,
+        &gm,
+        character.as_ref(),
+        &draft,
+        &expression,
+        None,
+    )
+    .await?;
     Ok((StatusCode::CREATED, ApiJson(view)))
 }
 
@@ -198,7 +222,7 @@ async fn player_rolls(
             DICE_ROLLS_PAGE_SIZE + 1,
         )
         .await?;
-    Ok(ApiJson(page(rolls, player.id)))
+    Ok(ApiJson(page(rolls, player.id, false)))
 }
 
 async fn player_roll(
@@ -238,6 +262,7 @@ async fn player_roll(
         character.as_ref(),
         &draft,
         &expression,
+        None,
     )
     .await?;
     Ok((StatusCode::CREATED, ApiJson(view)))

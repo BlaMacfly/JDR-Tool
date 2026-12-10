@@ -276,12 +276,46 @@ simulation et tour joué, vue « Le monde » d'une joueuse, liens sur la fiche
 d'un lieu. *Pas encore* : des parties longues avec la simulation automatique
 en marche sur plusieurs jours.
 
-## Phase 6 — Magie et règles ⬜
+## Phase 6 — Magie et règles ✅
 
-- ⬜ Écoles de magie et sorts
-- ⬜ Moteur de règles déclaratif, versionné, validé, sans code arbitraire
-- ⬜ Éditeur de règles utilisable sans savoir programmer
-- ⬜ Progression, conditions et états personnalisés
+- ✅ Moteur de règles déclaratif (crate pure `jdr-rules`) : conditions
+  (rang d'une statistique, valeur interne, compétence ou école et sa
+  maîtrise, niveau, expérience, objet possédé ou équipé, état présent ou
+  absent ; « toutes », « au moins une », « non ») et formules de jet
+  (`2d6 + [Intelligence] / 10 + 2 * [niveau]`, `[maîtrise]`, `[magie]`),
+  versionnées, vérifiées, sans exécution de code (voir
+  [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#26-moteur-de-règles--des-conditions-et-des-formules-en-données))
+- ✅ Éditeur de règles sans langage à apprendre : une condition se compose
+  ligne par ligne avec des listes et se relit en français ; la formule se
+  vérifie à chaque frappe
+- ✅ Écoles de magie : nom, famille, illustration, description, origine,
+  règles, conditions d'accès (vérifiées ou laissées au MJ), échelle de
+  maîtrise, statistique dont dépend la magie (ou aucune) ; les 17 écoles du
+  cahier des charges proposées à la création d'une campagne
+- ✅ Sorts : icône, description, école, rang requis, coût, portée, durée,
+  temps d'incantation, effet, jet, conditions, restrictions
+- ✅ Le joueur ne lance que les sorts auxquels il a accès (connu, accès à
+  l'école, maîtrise, conditions), vérifié par le serveur ; il voit pourquoi
+  un sort lui est fermé ; le lancer s'inscrit dans l'historique des dés
+- ✅ Conditions de progression des rangs : la fiche dit au MJ qui « peut
+  progresser » et ce qui manque
+- ✅ États personnalisés (altération, bénédiction, malédiction…) : icône,
+  couleur, durée, effets sur les statistiques ; posés sur les personnages,
+  montrés aux joueurs
+- ✅ Export et import de la magie, des états et des conditions
+
+*Vérifié* : tests automatisés (moteur de règles, base, export et import, API
+de bout en bout, dont le lancer masqué du système hybride) et essai dans le
+navigateur sur la campagne de démonstration : écoles de départ, accès à
+l'école Feu (« Intelligence : Confirmé ou mieux ou niveau 3 ou plus »),
+sort avec formule vérifiée à la frappe, état « Empoisonné » (−2 rangs
+d'Intelligence), magie et états d'une fiche, lancer côté MJ (2d6+31 puis
+2d6+21 une fois empoisonnée) et côté joueur, condition d'un rang. L'essai a
+corrigé quatre défauts : un plantage à l'enregistrement quand le menu d'ajout
+disparaissait, l'enregistrement de la magie qui effaçait des états pas encore
+enregistrés, un effet en rangs sans effet sur la valeur interne, et le lancer
+d'un sort qui montrait au joueur le lancer résolu (donc ses valeurs
+internes).
 
 ## Phase 7 — Multijoueur ⬜
 

@@ -8,12 +8,18 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use jdr_core::export::{
     EXPORT_FORMAT, EXPORT_VERSION, ExportedAbility, ExportedCampaign, ExportedChange,
-    ExportedCharacter, ExportedCharacterAbility, ExportedCharacterStat, ExportedElement,
-    ExportedImage, ExportedInventoryEntry, ExportedItem, ExportedJournalEntry, ExportedLayer,
-    ExportedLocation, ExportedLocationType, ExportedMap, ExportedModifier, ExportedNeighbor,
-    ExportedRank, ExportedRules, ExportedScale, ExportedSession, ExportedSlot, ExportedStat,
-    ExportedTile, ExportedWorld,
+    ExportedCharacter, ExportedCharacterAbility, ExportedCharacterSchool, ExportedCharacterSpell,
+    ExportedCharacterStat, ExportedCharacterState, ExportedElement, ExportedImage,
+    ExportedInventoryEntry, ExportedItem, ExportedJournalEntry, ExportedLayer, ExportedLocation,
+    ExportedLocationType, ExportedMap, ExportedModifier, ExportedNeighbor, ExportedRank,
+    ExportedRules, ExportedScale, ExportedSchool, ExportedSession, ExportedSlot, ExportedSpell,
+    ExportedStat, ExportedState, ExportedTile, ExportedWorld,
 };
+use jdr_core::magic::{
+    CharacterMagic, CharacterSchool, CharacterSpell, MagicSchool, SchoolDraft, Spell,
+};
+use jdr_core::rules::{PlacedCondition, RuleCatalog};
+use jdr_core::states::{CharacterState, StateDefinition};
 use jdr_core::{
     AbilityId, BackgroundState, Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId,
     ElementDraft, EquipmentSlotId, GameSessionId, GameSessionStatus, InventoryEntryId, ItemDraft,
@@ -21,6 +27,7 @@ use jdr_core::{
     MapElementId, MapId, RankDraft, RankId, RankScaleDraft, RankScaleId, StatId, StatModifier,
     StatSheet, User,
 };
+use jdr_core::{SchoolId, SpellId, StateId};
 use sqlx::SqliteConnection;
 
 use crate::abilities::{abilities_of, character_abilities_of};
@@ -29,7 +36,9 @@ use crate::campaigns::{
     CampaignRow, campaign_columns, fields_json, is_unique_violation_on, random_access_code,
 };
 use crate::characters::sheet_json;
-use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
+use crate::convert::{
+    corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp, store_rule,
+};
 use crate::dice::dice_rules_of;
 use crate::export_society::{exported_role, import_roles, import_society, society_of};
 use crate::history::{NewChange, insert_change, known_actions};
@@ -37,8 +46,15 @@ use crate::inventory::{
     insert_item, insert_slot, inventory_of, items_of, seed_default_slots, slots_of,
 };
 use crate::journal::{JournalReader, journal_of};
+use crate::magic::{
+    character_magic_of, insert_school, insert_spell, schools_of, seed_default_schools, spells_of,
+    write_character_magic,
+};
 use crate::maps::{
     elements_of, fog_of, insert_element, insert_map, insert_tile, layers_of, maps_of, tiles_of,
+};
+use crate::states::{
+    character_states_of, insert_state, seed_default_states, states_of, write_character_states,
 };
 use crate::stats::{character_stats_of, insert_scale, seed_default_sheet, stat_sheet_of};
 use crate::world::{
@@ -160,6 +176,9 @@ struct ImportedRules {
     abilities: Vec<AbilityId>,
     slots: Vec<EquipmentSlotId>,
     items: Vec<ItemId>,
+    schools: Vec<SchoolId>,
+    spells: Vec<SpellId>,
+    states: Vec<StateId>,
 }
 
 /// Élément désigné par le fichier, déjà validé ([`CampaignExport::validated`]).
@@ -167,6 +186,24 @@ pub(crate) fn imported<T: Copy>(list: &[T], place: usize, context: &'static str)
     list.get(place)
         .copied()
         .ok_or_else(|| corrupt(context, place.to_string()))
+}
+
+/// Les éléments `all` lus en base, remis dans l'ordre du fichier (`ids`).
+fn in_file_order<K: PartialEq, T>(
+    ids: &[K],
+    all: Vec<(K, T)>,
+    context: &'static str,
+) -> DbResult<Vec<T>> {
+    let mut all: Vec<_> = all.into_iter().map(Some).collect();
+    ids.iter()
+        .map(|id| {
+            all.iter_mut()
+                .find(|entry| entry.as_ref().is_some_and(|(found, _)| found == id))
+                .and_then(Option::take)
+                .map(|(_, value)| value)
+                .ok_or_else(|| corrupt(context, "élément importé introuvable"))
+        })
+        .collect()
 }
 
 /// Écrit les règles d'un export dans la campagne `campaign`.
@@ -199,6 +236,9 @@ async fn import_rules(
                     color: rank.color.clone(),
                     icon: rank.icon.clone(),
                     progression: rank.progression.clone(),
+                    // Écrite à la fin de l'import, une fois tout le catalogue
+                    // en place.
+                    condition: None,
                     value: rank.value,
                 })
                 .collect(),
@@ -305,6 +345,185 @@ async fn import_rules(
         }
         done.items.push(id);
     }
+
+    // États.
+    let mut states = Vec::new();
+    for state in rules.states.iter().flatten() {
+        let definition = StateDefinition {
+            id: StateId::new(),
+            kind: state.kind,
+            name: state.name.clone(),
+            icon: state.icon.clone(),
+            color: state.color.clone(),
+            description: state.description.clone(),
+            duration: state.duration.clone(),
+            modifiers: state
+                .modifiers
+                .iter()
+                .map(|modifier| {
+                    Ok(StatModifier {
+                        stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
+                        ranks: modifier.ranks,
+                        value: modifier.value,
+                    })
+                })
+                .collect::<DbResult<_>>()?,
+        };
+        insert_state(conn, campaign, &definition).await?;
+        done.states.push(definition.id);
+        states.push(definition);
+    }
+
+    // Écoles, leurs conditions d'accès ensuite (elles peuvent désigner une
+    // école plus loin dans la liste).
+    let mut schools = Vec::new();
+    for school in rules.schools.iter().flatten() {
+        let draft = SchoolDraft {
+            name: school.name.clone(),
+            family: school.family.clone(),
+            description: school.description.clone(),
+            origin: school.origin.clone(),
+            rules: school.rules.clone(),
+            scale: school.scale.map(scale_id).transpose()?,
+            stat: school
+                .stat
+                .map(|place| imported(&done.stats, place, "export.rules.stats"))
+                .transpose()?,
+            access: None,
+            access_note: school.access_note.clone(),
+        };
+        let image = match &school.image {
+            Some(key) => Some(insert_image(conn, campaign, image_for(images, key)?).await?),
+            None => None,
+        };
+        let id = insert_school(conn, campaign, &draft, image).await?;
+        done.schools.push(id);
+        schools.push(MagicSchool {
+            id,
+            name: draft.name,
+            family: draft.family,
+            description: draft.description,
+            origin: draft.origin,
+            rules: draft.rules,
+            image,
+            scale: draft.scale,
+            stat: draft.stat,
+            access: None,
+            access_note: draft.access_note,
+        });
+    }
+
+    // Le catalogue, dans l'ordre du fichier, pour traduire les conditions.
+    let sheet = stat_sheet_of(conn, campaign).await?;
+    let abilities = in_file_order(
+        &done.abilities,
+        abilities_of(conn, campaign)
+            .await?
+            .into_iter()
+            .map(|a| (a.id, a))
+            .collect(),
+        "ability_definitions.id",
+    )?;
+    let items = in_file_order(
+        &done.items,
+        items_of(conn, campaign)
+            .await?
+            .into_iter()
+            .map(|i| (i.id, i))
+            .collect(),
+        "item_definitions.id",
+    )?;
+    let catalog = RuleCatalog {
+        sheet: &sheet,
+        abilities: &abilities,
+        schools: &schools,
+        items: &items,
+        states: &states,
+    };
+    let condition = |placed: &PlacedCondition, context: &'static str| {
+        catalog
+            .unplace_condition(placed)
+            .map_err(|message| corrupt(context, message))
+    };
+
+    for (school, id) in rules.schools.iter().flatten().zip(&done.schools) {
+        if let Some(access) = &school.access {
+            let access = condition(access, "export.rules.schools.access")?;
+            sqlx::query("UPDATE magic_schools SET access = ? WHERE id = ?")
+                .bind(store_rule(Some(&access)))
+                .bind(id.to_string())
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+
+    // Sorts.
+    for spell in &rules.spells {
+        let school = imported(&done.schools, spell.school, "export.rules.schools")?;
+        let scale = schools[spell.school].scale;
+        let rank = spell
+            .rank
+            .map(|place| {
+                scale
+                    .and_then(|scale| sheet.scale(scale))
+                    .and_then(|scale| scale.ranks.get(place))
+                    .map(|rank| rank.id)
+                    .ok_or_else(|| corrupt("export.rules.spells.rank", place.to_string()))
+            })
+            .transpose()?;
+        let value = Spell {
+            id: SpellId::new(),
+            school,
+            name: spell.name.clone(),
+            icon: spell.icon.clone(),
+            description: spell.description.clone(),
+            rank,
+            cost: spell.cost.clone(),
+            range: spell.range.clone(),
+            duration: spell.duration.clone(),
+            casting_time: spell.casting_time.clone(),
+            effect: spell.effect.clone(),
+            roll: spell
+                .roll
+                .as_ref()
+                .map(|formula| {
+                    catalog
+                        .unplace_formula(formula)
+                        .map_err(|message| corrupt("export.rules.spells.roll", message))
+                })
+                .transpose()?,
+            conditions: spell
+                .conditions
+                .as_ref()
+                .map(|c| condition(c, "export.rules.spells.conditions"))
+                .transpose()?,
+            restrictions: spell.restrictions.clone(),
+        };
+        insert_spell(conn, campaign, &value).await?;
+        done.spells.push(value.id);
+    }
+
+    // Conditions des rangs, qui peuvent tout désigner.
+    for (scale, (_, ranks)) in rules.scales.iter().zip(&done.scales) {
+        for (rank, id) in scale.ranks.iter().zip(ranks) {
+            if let Some(placed) = &rank.condition {
+                let rule = condition(placed, "export.rules.scales.ranks.condition")?;
+                sqlx::query("UPDATE ranks SET condition = ? WHERE id = ?")
+                    .bind(store_rule(Some(&rule)))
+                    .bind(id.to_string())
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
+    }
+
+    // Fichier antérieur à la magie : écoles et états de départ.
+    if rules.schools.is_none() {
+        seed_default_schools(conn, campaign).await?;
+    }
+    if rules.states.is_none() {
+        seed_default_states(conn, campaign).await?;
+    }
     Ok(done)
 }
 
@@ -312,6 +531,7 @@ async fn import_rules(
 /// importé.
 async fn import_sheet(
     conn: &mut SqliteConnection,
+    campaign: CampaignId,
     character: CharacterId,
     source: &ExportedCharacter,
     rules: Option<&ExportedRules>,
@@ -395,7 +615,37 @@ async fn import_sheet(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(())
+
+    let mut magic = CharacterMagic::default();
+    for entry in &source.schools {
+        let scale = rules
+            .and_then(|rules| rules.schools.as_ref())
+            .and_then(|schools| schools.get(entry.school))
+            .and_then(|school| school.scale);
+        magic.schools.push(CharacterSchool {
+            school: imported(&done.schools, entry.school, "export.characters.schools")?,
+            rank: rank_of(scale, entry.rank)?,
+            value: entry.value,
+        });
+    }
+    for entry in &source.spells {
+        magic.spells.push(CharacterSpell {
+            spell: imported(&done.spells, entry.spell, "export.characters.spells")?,
+            note: entry.note.clone(),
+        });
+    }
+    write_character_magic(conn, campaign, character, &magic).await?;
+    let states = source
+        .states
+        .iter()
+        .map(|entry| {
+            Ok(CharacterState {
+                state: imported(&done.states, entry.state, "export.characters.states")?,
+                note: entry.note.clone(),
+            })
+        })
+        .collect::<DbResult<Vec<_>>>()?;
+    write_character_states(conn, campaign, character, &states).await
 }
 
 impl Database {
@@ -447,6 +697,91 @@ impl Database {
         let ability_at = places(abilities.iter().map(|ability| ability.id));
         let slot_at = places(slots.iter().map(|slot| slot.id));
         let item_at = places(items.iter().map(|item| item.id));
+        let schools = schools_of(&mut tx, id).await?;
+        let spells = spells_of(&mut tx, id).await?;
+        let states = states_of(&mut tx, id).await?;
+        let school_at = places(schools.iter().map(|school| school.id));
+        let spell_at = places(spells.iter().map(|spell| spell.id));
+        let state_at = places(states.iter().map(|state| state.id));
+        // Les règles désignent les choses par identifiant ; le fichier, par
+        // place. Un test qui désigne une chose supprimée depuis est retiré.
+        let catalog = RuleCatalog {
+            sheet: &sheet,
+            abilities: &abilities,
+            schools: &schools,
+            items: &items,
+            states: &states,
+        };
+        let mut exported_schools = Vec::with_capacity(schools.len());
+        for school in &schools {
+            exported_schools.push(ExportedSchool {
+                name: school.name.clone(),
+                family: school.family.clone(),
+                description: school.description.clone(),
+                origin: school.origin.clone(),
+                rules: school.rules.clone(),
+                image: images.reference(school.image.map(|id| id.to_string()).as_deref())?,
+                scale: school.scale.and_then(|scale| scale_at.get(&scale).copied()),
+                stat: school.stat.and_then(|stat| stat_at.get(&stat).copied()),
+                access: school
+                    .access
+                    .as_ref()
+                    .and_then(|c| catalog.place_condition(c)),
+                access_note: school.access_note.clone(),
+            });
+        }
+        let exported_spells = spells
+            .iter()
+            .map(|spell| {
+                let at = place_of(&school_at, &spell.school, "spells.school_id")?;
+                Ok(ExportedSpell {
+                    school: at,
+                    name: spell.name.clone(),
+                    icon: spell.icon.clone(),
+                    description: spell.description.clone(),
+                    rank: rank_place(&sheet, schools[at].scale, spell.rank),
+                    cost: spell.cost.clone(),
+                    range: spell.range.clone(),
+                    duration: spell.duration.clone(),
+                    casting_time: spell.casting_time.clone(),
+                    effect: spell.effect.clone(),
+                    roll: spell.roll.as_ref().and_then(|f| catalog.place_formula(f)),
+                    conditions: spell
+                        .conditions
+                        .as_ref()
+                        .and_then(|c| catalog.place_condition(c)),
+                    restrictions: spell.restrictions.clone(),
+                })
+            })
+            .collect::<DbResult<Vec<_>>>()?;
+        let exported_states = states
+            .iter()
+            .map(|state| {
+                Ok(ExportedState {
+                    kind: state.kind,
+                    name: state.name.clone(),
+                    icon: state.icon.clone(),
+                    color: state.color.clone(),
+                    description: state.description.clone(),
+                    duration: state.duration.clone(),
+                    modifiers: state
+                        .modifiers
+                        .iter()
+                        .map(|modifier| {
+                            Ok(ExportedModifier {
+                                stat: place_of(
+                                    &stat_at,
+                                    &modifier.stat,
+                                    "state_modifiers.stat_id",
+                                )?,
+                                ranks: modifier.ranks,
+                                value: modifier.value,
+                            })
+                        })
+                        .collect::<DbResult<_>>()?,
+                })
+            })
+            .collect::<DbResult<Vec<_>>>()?;
 
         let mut exported_items = Vec::with_capacity(items.len());
         for item in &items {
@@ -501,6 +836,10 @@ impl Database {
                             icon: rank.icon.clone(),
                             progression: rank.progression.clone(),
                             value: rank.value,
+                            condition: rank
+                                .condition
+                                .as_ref()
+                                .and_then(|c| catalog.place_condition(c)),
                         })
                         .collect(),
                 })
@@ -542,6 +881,9 @@ impl Database {
                 .collect(),
             items: exported_items,
             dice,
+            schools: Some(exported_schools),
+            spells: exported_spells,
+            states: Some(exported_states),
         };
 
         let character_rows: Vec<CharacterExportRow> = sqlx::query_as(
@@ -602,6 +944,39 @@ impl Database {
                     })
                 })
                 .collect::<DbResult<_>>()?;
+            let magic = character_magic_of(&mut tx, id, character).await?;
+            let known_schools = magic
+                .schools
+                .into_iter()
+                .map(|entry| {
+                    let at = place_of(&school_at, &entry.school, "character_schools.school_id")?;
+                    Ok(ExportedCharacterSchool {
+                        school: at,
+                        rank: rank_place(&sheet, schools[at].scale, entry.rank),
+                        value: entry.value,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
+            let known_spells = magic
+                .spells
+                .into_iter()
+                .map(|entry| {
+                    Ok(ExportedCharacterSpell {
+                        spell: place_of(&spell_at, &entry.spell, "character_spells.spell_id")?,
+                        note: entry.note,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
+            let active_states = character_states_of(&mut tx, id, character)
+                .await?
+                .into_iter()
+                .map(|entry| {
+                    Ok(ExportedCharacterState {
+                        state: place_of(&state_at, &entry.state, "character_states.state_id")?,
+                        note: entry.note,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
             roles.push((
                 row.kind,
                 row.template,
@@ -621,6 +996,9 @@ impl Database {
                 stats,
                 abilities: owned_abilities,
                 inventory,
+                schools: known_schools,
+                spells: known_spells,
+                states: active_states,
                 role: None,
                 created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             });
@@ -854,6 +1232,8 @@ impl Database {
             None => {
                 seed_default_sheet(&mut tx, id).await?;
                 seed_default_slots(&mut tx, id).await?;
+                seed_default_schools(&mut tx, id).await?;
+                seed_default_states(&mut tx, id).await?;
                 ImportedRules::default()
             }
         };
@@ -884,6 +1264,7 @@ impl Database {
             .await?;
             import_sheet(
                 &mut tx,
+                id,
                 character_id,
                 character,
                 export.rules.as_ref(),

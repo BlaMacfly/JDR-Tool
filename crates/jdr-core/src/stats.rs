@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::inventory::StatBonus;
+use crate::rules::RuleCondition;
 use crate::validation::{Collector, collapse_spaces};
 use crate::{RankId, RankScaleId, StatId, ValidationErrors};
 
@@ -47,6 +48,10 @@ pub struct Rank {
     pub icon: String,
     /// Ce qu'il faut accomplir pour atteindre ce rang, en texte libre.
     pub progression: String,
+    /// La même chose en règle vérifiée : le MJ voit quels personnages la
+    /// remplissent (« peut progresser »).
+    #[serde(default)]
+    pub condition: Option<RuleCondition>,
     /// Valeur interne par défaut des personnages de ce rang.
     pub value: Option<i32>,
 }
@@ -240,6 +245,8 @@ pub struct RankDraft {
     #[serde(default)]
     pub progression: String,
     #[serde(default)]
+    pub condition: Option<RuleCondition>,
+    #[serde(default)]
     pub value: Option<i32>,
 }
 
@@ -302,6 +309,9 @@ impl RankScaleDraft {
                 errors.max_chars(&field("icon"), &icon, RANK_ICON_MAX_CHARS);
                 errors.no_control(&field("icon"), &icon);
                 check_value(&mut errors, &field("value"), rank.value);
+                if let Some(Err(error)) = rank.condition.as_ref().map(|c| c.check()) {
+                    errors.push(&field("condition"), error.to_string());
+                }
                 // Un identifiant en double : le second rang est un nouveau rang.
                 let id = rank.id.filter(|id| ids.insert(*id));
                 RankDraft {
@@ -311,12 +321,32 @@ impl RankScaleDraft {
                     color,
                     icon,
                     progression,
+                    condition: rank.condition,
                     value: rank.value,
                 }
             })
             .collect();
         errors.finish()?;
         Ok(Self { name, ranks })
+    }
+}
+
+impl RankScaleDraft {
+    /// Les conditions de progression désignent des choses de la campagne.
+    /// Les erreurs portent sur `ranks.<n>.condition`.
+    pub fn check_conditions(
+        &self,
+        catalog: &crate::rules::RuleCatalog<'_>,
+    ) -> Result<(), ValidationErrors> {
+        let mut errors = Collector::default();
+        for (index, rank) in self.ranks.iter().enumerate() {
+            if let Some(condition) = &rank.condition
+                && let Err(message) = catalog.check_condition(condition)
+            {
+                errors.push(&format!("ranks.{index}.condition"), message);
+            }
+        }
+        errors.finish()
     }
 }
 
@@ -567,6 +597,7 @@ pub fn default_ranks() -> Vec<RankDraft> {
                 color: color.to_owned(),
                 icon: icon.to_owned(),
                 progression: String::new(),
+                condition: None,
                 value: Some(value),
             },
         )
@@ -711,6 +742,7 @@ mod tests {
                         color: "#ffffff".into(),
                         icon: String::new(),
                         progression: String::new(),
+                        condition: None,
                         value: Some(10),
                     })
                     .collect(),

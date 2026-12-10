@@ -11,6 +11,8 @@ use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::inventory::carry_inventory_over;
 use crate::journal::carry_journal_over;
+use crate::magic::carry_magic_over;
+use crate::states::carry_states_over;
 use crate::stats::carry_stats_over;
 use crate::{Database, DbError, DbResult};
 
@@ -605,6 +607,8 @@ impl Database {
         .await?;
         carry_stats_over(&mut tx, id, from, to).await?;
         carry_abilities_over(&mut tx, id, from, to).await?;
+        carry_magic_over(&mut tx, id, from, to).await?;
+        carry_states_over(&mut tx, id, from, to).await?;
         carry_inventory_over(&mut tx, id, from, to).await?;
         carry_journal_over(&mut tx, id, to).await?;
         // Factions, liens, lieu et événements restent dans l'ancienne campagne.

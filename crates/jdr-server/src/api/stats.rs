@@ -22,6 +22,21 @@ use crate::error::AppError;
 
 const SCALE_NOT_FOUND: &str = "Cette échelle de rangs n'existe pas ou a été supprimée.";
 
+/// Les conditions de progression des rangs désignent des choses de la
+/// campagne.
+async fn check_conditions(
+    state: &AppState,
+    campaign: jdr_core::CampaignId,
+    draft: &RankScaleDraft,
+) -> ApiResult<()> {
+    if draft.ranks.iter().all(|rank| rank.condition.is_none()) {
+        return Ok(());
+    }
+    let book = state.db.rule_book(campaign).await?;
+    draft.check_conditions(&book.catalog())?;
+    Ok(())
+}
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/campaigns/{id}/stats", get(get_stats).put(set_stats))
@@ -113,6 +128,7 @@ async fn create_scale(
 ) -> ApiResult<(StatusCode, ApiJson<StatSheetView>)> {
     let id = owned_campaign(&state, &gm, &id).await?;
     let draft = draft.normalized()?;
+    check_conditions(&state, id, &draft).await?;
     state
         .db
         .create_rank_scale(id, &draft)
@@ -136,6 +152,7 @@ async fn update_scale(
     let id = owned_campaign(&state, &gm, &id).await?;
     let scale = scale_id(&scale)?;
     let draft = draft.normalized()?;
+    check_conditions(&state, id, &draft).await?;
     state
         .db
         .update_rank_scale(id, scale, &draft)

@@ -4557,3 +4557,286 @@ textarea.input.item-short-text {
 .chronicle-date {
     color: var(--gold-300);
 }
+
+/* --- Phase 6 : conditions, magie, états --- */
+
+.notice-success {
+    background: var(--verdant-soft);
+    border-color: rgba(111, 191, 142, 0.45);
+    color: #cdeedb;
+}
+
+.field-ok {
+    font-size: 0.85rem;
+    color: var(--verdant);
+}
+
+.condition-editor {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+}
+
+.condition-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.condition-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+    padding: 0.5rem 0.6rem;
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--arcane);
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+}
+
+.condition-row.incomplete {
+    border-left-color: var(--ember);
+}
+
+.condition-row .input {
+    width: auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.condition-number {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--ink-soft);
+    font-size: 0.9rem;
+}
+
+.condition-number .input {
+    width: 6rem;
+}
+
+.condition-flag {
+    font-size: 0.9rem;
+}
+
+.condition-mode {
+    max-width: 28rem;
+}
+
+.condition-summary,
+.condition-empty,
+.condition-complex p {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+}
+
+.condition-complex {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.4rem;
+}
+
+.empty-state {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem 1rem;
+}
+
+.school-family h3 {
+    text-transform: none;
+}
+
+.school-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.school-image {
+    width: 3.5rem;
+    height: 3.5rem;
+    flex: none;
+    object-fit: cover;
+    border: 1px solid var(--border-gold);
+    border-radius: var(--radius-small);
+}
+
+.school-image-large {
+    width: 8rem;
+    height: 8rem;
+}
+
+.spell-block {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding-left: 1rem;
+    border-left: 2px solid var(--arcane-soft);
+}
+
+.spell-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.spell-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.5rem 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-raised);
+}
+
+.spell-item.blocked {
+    opacity: 0.75;
+}
+
+.spell-item > form {
+    flex: 1 1 100%;
+}
+
+.spell-summary {
+    display: flex;
+    flex: 1 1 20rem;
+    flex-direction: column;
+    gap: 0.2rem;
+    min-width: 0;
+}
+
+.spell-name {
+    font-weight: 600;
+}
+
+.spell-icon {
+    margin-right: 0.4rem;
+}
+
+.spell-access {
+    font-size: 0.85rem;
+}
+
+.spell-access.usable {
+    color: var(--verdant);
+}
+
+.spell-access.blocked {
+    color: #f0a898;
+}
+
+.spell-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.8rem;
+}
+
+.spell-entry .input,
+.character-rules .ability-entry .input {
+    width: auto;
+    flex: 1 1 10rem;
+}
+
+.input-narrow {
+    max-width: 7rem;
+}
+
+.state-chip {
+    --state-color: #7a6a55;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.15rem 0.6rem;
+    border: 1px solid var(--state-color);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--state-color) 22%, transparent);
+    font-size: 0.9rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.state-badges,
+.school-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.8rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.school-badges {
+    flex-direction: column;
+}
+
+.school-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.7rem;
+}
+
+.school-card > div {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.character-magic,
+.character-states,
+.character-rules .magic-block,
+.character-rules .states-block,
+.progress-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.progress-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.progress-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.8rem;
+    padding: 0.4rem 0.6rem;
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+    font-size: 0.92rem;
+}
+
+.progress-line.ready {
+    border-left: 3px solid var(--verdant);
+}
+
+.progress-subject {
+    font-weight: 600;
+}
+
+.progress-status {
+    color: var(--verdant);
+}

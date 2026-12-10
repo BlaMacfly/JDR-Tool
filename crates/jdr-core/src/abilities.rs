@@ -389,6 +389,7 @@ mod tests {
                     color: String::new(),
                     icon: String::new(),
                     progression: String::new(),
+                    condition: None,
                     value: None,
                 })
                 .collect(),

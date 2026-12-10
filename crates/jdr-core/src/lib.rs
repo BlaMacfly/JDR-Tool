@@ -24,11 +24,14 @@ pub mod id;
 pub mod image;
 pub mod inventory;
 pub mod journal;
+pub mod magic;
 pub mod maps;
 pub mod membership;
+pub mod rules;
 pub mod session;
 pub mod sheet;
 pub mod society;
+pub mod states;
 pub mod stats;
 pub mod user;
 pub mod validation;
@@ -55,7 +58,7 @@ pub use id::{
     GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LocationId, LocationTypeId,
     LogEntryId, MapElementId, MapId, MapLayerId, RankId, RankScaleId, StatId, UserId,
 };
-pub use id::{BondId, FactionId, WorldEventId};
+pub use id::{BondId, FactionId, SchoolId, SpellId, StateId, WorldEventId};
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use inventory::{
     EquipmentSlot, InventoryEntry, InventoryEntryDraft, InventoryLine, ItemCategory,

@@ -68,6 +68,7 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
 |---|---|---|---|
 | `crates/jdr-core` | Types du domaine (campagne, code d'accès, identifiants typés) et règles de validation. | `jdr-dice`, `serde`, `uuid`, `chrono` | faire d'entrée/sortie, dépendre d'un runtime asynchrone, d'une base ou d'une interface |
 | `crates/jdr-dice` | Moteur de dés : lecture d'un lancer (`3d6!kh2+5`), bornes, tirage avec une source de hasard fournie par l'appelant. Le serveur tire, l'interface vérifie la saisie et calcule les bornes avec le même code. | `serde`, `thiserror` | faire d'entrée/sortie, choisir lui-même sa source de hasard |
+| `crates/jdr-rules` | Moteur de règles : conditions (tests combinés par « toutes », « au moins une », « non ») et formules de jet (dés et valeurs du personnage), lues, vérifiées, décrites et évaluées ; enveloppe versionnée pour les garder. Générique en ce qu'une règle désigne ; `jdr-core` l'applique aux statistiques, compétences, écoles, objets et états d'une campagne. | `jdr-dice`, `serde`, `thiserror` | faire d'entrée/sortie, exécuter du code fourni par l'utilisateur |
 | `crates/jdr-simulation` | Simulation du monde : à partir d'un instantané (factions, relations, territoires, événements en attente) et des réglages du MJ, propose des événements selon des règles fixes et des événements personnalisés. Le hasard est fourni par l'appelant. | `jdr-core` | écrire quoi que ce soit, choisir lui-même sa source de hasard |
 | `crates/jdr-shared` | Protocole : routes de l'API, corps des requêtes et réponses, format d'erreur. | `jdr-core`, `jdr-dice` | contenir de la logique métier |
 | `crates/jdr-db` | Schéma, migrations, requêtes SQL. Seule crate qui connaît SQL. | `jdr-core`, `sqlx` | exposer des types SQL à ses appelants, valider des règles métier |
@@ -271,7 +272,7 @@ coquilles vides ne documente rien.
 | 3 | personnages, rangs qualitatifs, inventaire, équipement, journal | fait : modules de `jdr-core` (`sheet`, `stats`, `abilities`, `inventory`, `journal`) |
 | 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | fait : modules de `jdr-core` (`world`, `maps`, `fog`, `export_world`) + moteur de rendu `apps/frontend/src/map_canvas.rs` |
 | 5 | PNJ, factions, relations, événements, simulation | fait : modules de `jdr-core` (`society`, `chronicle`, `export_society`) + moteur pur `crates/jdr-simulation` |
-| 6 | moteur de règles déclaratif, magie | `crates/jdr-rules` (pur) |
+| 6 | moteur de règles déclaratif, magie, états | fait : moteur pur `crates/jdr-rules` + modules de `jdr-core` (`rules`, `magic`, `states`) |
 | 7 | synchronisation temps réel ; connexion sans redirection de port ✅ | `jdr-shared` (messages), `jdr-server::realtime` ; `crates/jdr-net` ✅ |
 
 Chaque moteur (dés, règles, simulation) reste une crate pure : il se teste sans

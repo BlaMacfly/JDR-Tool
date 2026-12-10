@@ -19,6 +19,7 @@ use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading, Portrait, TextArea, TextField};
 use crate::pages::abilities::CharacterAbilitiesEditor;
 use crate::pages::inventory::CharacterInventoryEditor;
+use crate::pages::magic::CharacterRulesEditor;
 use crate::pages::members::MembersFeed;
 use crate::pages::npcs::{KindSelect, RoleEditor, TemplateCopier, load_places, role_summary};
 use crate::pages::sheet::{SheetEditor, SheetInputs, every_field};
@@ -722,6 +723,7 @@ fn CharacterEditor(
 
             <CharacterStatsEditor campaign=campaign character=id />
             <CharacterAbilitiesEditor campaign=campaign character=id />
+            <CharacterRulesEditor campaign=campaign character=id />
             <CharacterInventoryEditor campaign=campaign character=id />
 
             <div class="panel">

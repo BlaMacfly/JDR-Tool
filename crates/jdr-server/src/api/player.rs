@@ -11,10 +11,13 @@ use jdr_core::abilities::{ability_lines, merge_player_abilities};
 use jdr_core::inventory::{
     check_inventory, equipment_effects, granted_lines, inventory_lines, merge_player_inventory,
 };
+use jdr_core::magic::magic_view;
+use jdr_core::rules::RuleBook;
+use jdr_core::states::state_badges;
 use jdr_core::{
-    AbilityDefinition, AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterId,
-    CharacterProfile, EquipmentSlot, InventoryEntryDraft, ItemDefinition, MembershipStatus,
-    PlayerAbility, PlayerInventoryEntry, SheetField, SheetFields, StatSheet, User, UserId,
+    AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterId, CharacterProfile,
+    EquipmentSlot, InventoryEntryDraft, MembershipStatus, PlayerAbility, PlayerInventoryEntry,
+    SheetField, SheetFields, User, UserId,
 };
 use jdr_db::NewChange;
 use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
@@ -126,7 +129,8 @@ pub(crate) async fn player_view(
     view.can_edit_characters = !view.editable_fields.is_empty();
     if view.editable_fields.contains(SheetField::Abilities) {
         view.ability_choices = rules
-            .catalog
+            .book
+            .abilities
             .iter()
             .filter(|ability| ability.open_to_players)
             .map(AbilityLine::of)
@@ -136,59 +140,60 @@ pub(crate) async fn player_view(
     Ok(view)
 }
 
-/// Ce qu'il faut pour montrer un personnage à son joueur : les statistiques,
-/// le catalogue des compétences, celui des objets et les emplacements
-/// d'équipement de la campagne.
+/// Ce qu'il faut pour montrer un personnage à son joueur : les règles de la
+/// campagne (statistiques, compétences, magie, objets, états) et les
+/// emplacements d'équipement.
 struct CharacterRules {
-    sheet: StatSheet,
-    catalog: Vec<AbilityDefinition>,
-    items: Vec<ItemDefinition>,
+    book: RuleBook,
     slots: Vec<EquipmentSlot>,
 }
 
 impl CharacterRules {
     async fn of(state: &AppState, campaign: CampaignId) -> ApiResult<Self> {
         Ok(Self {
-            sheet: state.db.stat_sheet(campaign).await?,
-            catalog: state.db.abilities(campaign).await?,
-            items: state.db.items(campaign).await?,
+            book: state.db.rule_book(campaign).await?,
             slots: state.db.equipment_slots(campaign).await?,
         })
     }
 
     /// Un personnage tel que le voit son joueur : sa fiche, le rang de chacune
-    /// de ses statistiques (équipement compris), ses compétences et leur
-    /// maîtrise, son inventaire ; jamais les notes du MJ ni les valeurs
-    /// internes.
+    /// de ses statistiques (équipement et états compris), ses compétences et
+    /// leur maîtrise, son inventaire, sa magie et ses états ; jamais les notes
+    /// du MJ ni les valeurs internes.
     async fn own_character(
         &self,
         state: &AppState,
         character: Character,
     ) -> ApiResult<OwnCharacter> {
-        let values = state
-            .db
-            .character_stats(character.campaign_id, character.id)
-            .await?;
-        let abilities = state
-            .db
-            .character_abilities(character.campaign_id, character.id)
-            .await?;
+        let book = &self.book;
+        let record = state.db.character_record(book, &character).await?;
         let inventory = state
             .db
             .inventory(character.campaign_id, character.id)
             .await?;
         let effects = equipment_effects(
-            &self.items,
+            &book.items,
             inventory
                 .iter()
                 .filter(|entry| entry.slot.is_some())
                 .map(|entry| entry.item),
         );
+        let facts = record.facts(book);
+        let mut magic = magic_view(&book.spells, &record.magic.spells, &facts);
+        if book.sheet.internal_values {
+            // Le lancer résolu trahirait les valeurs internes.
+            for spell in &mut magic.spells {
+                spell.resolved = None;
+            }
+        }
         let mut own = OwnCharacter::from(character);
-        own.stats = self.sheet.lines_with(&values, &effects.stats);
-        own.abilities = ability_lines(&self.catalog, &self.sheet, &abilities);
-        own.granted_abilities = granted_lines(&self.catalog, &abilities, &effects);
-        own.inventory = inventory_lines(&self.items, &self.sheet.stats, &self.catalog, &inventory);
+        own.stats = book.sheet.lines_with(&record.stats, &record.bonuses);
+        own.abilities = ability_lines(&book.abilities, &book.sheet, &record.abilities);
+        own.granted_abilities = granted_lines(&book.abilities, &record.abilities, &effects);
+        own.inventory =
+            inventory_lines(&book.items, &book.sheet.stats, &book.abilities, &inventory);
+        own.magic = magic;
+        own.states = state_badges(&book.states, &record.states);
         Ok(own)
     }
 }

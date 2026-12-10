@@ -46,3 +46,28 @@ where
         .parse()
         .map_err(|e: T::Err| corrupt(context, format!("{e} ({value})")))
 }
+
+/// Une règle du moteur (condition, formule) au format de stockage : JSON
+/// dans l'enveloppe versionnée de `jdr-rules`.
+pub(crate) fn store_rule<T: serde::Serialize>(rule: Option<&T>) -> Option<String> {
+    rule.map(|rule| {
+        serde_json::to_string(&jdr_core::rules::Stored::new(rule))
+            .expect("une règle se convertit toujours en JSON")
+    })
+}
+
+/// Relit une règle stockée par [`store_rule`].
+pub(crate) fn load_rule<T: serde::de::DeserializeOwned>(
+    context: &'static str,
+    raw: Option<&str>,
+) -> DbResult<Option<T>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let stored: jdr_core::rules::Stored<T> =
+        serde_json::from_str(raw).map_err(|e| corrupt(context, e.to_string()))?;
+    stored
+        .into_current()
+        .map(Some)
+        .map_err(|e| corrupt(context, e.to_string()))
+}

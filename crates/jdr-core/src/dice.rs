@@ -195,6 +195,9 @@ pub struct DiceRoll {
     pub label: String,
     pub visibility: RollVisibility,
     pub roll: Roll,
+    /// Ce que voient les joueurs à la place du lancer résolu et de ses dés,
+    /// avec le total (système hybride : il trahirait des valeurs internes).
+    pub shown_expression: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 

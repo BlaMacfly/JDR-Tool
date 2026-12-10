@@ -57,6 +57,7 @@ impl Setup {
                 label,
                 visibility,
                 roll: &roll,
+                shown_expression: None,
             })
             .await
             .unwrap();
@@ -161,6 +162,7 @@ async fn rolls_keep_their_detail_and_names() {
             label: "Force",
             visibility: RollVisibility::Public,
             roll: &roll,
+            shown_expression: None,
         })
         .await
         .unwrap();

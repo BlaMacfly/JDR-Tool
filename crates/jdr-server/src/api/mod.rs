@@ -21,6 +21,7 @@ mod images;
 mod items;
 mod join;
 mod journal;
+mod magic;
 mod maps;
 mod members;
 mod network;
@@ -84,6 +85,7 @@ pub fn router() -> Router<AppState> {
         .merge(stats::routes())
         .merge(world::routes())
         .merge(maps::routes())
+        .merge(magic::routes())
         .merge(society::routes())
         .merge(chronicle::routes())
         .fallback(unknown_route)

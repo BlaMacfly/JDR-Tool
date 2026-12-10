@@ -120,12 +120,17 @@ ne désigne rien fait refuser le fichier.
 | `slots` | liste, facultative | emplacements d'équipement, dans l'ordre d'affichage (30 au plus) |
 | `items` | liste, facultative | catalogue d'objets (1 000 au plus) |
 | `dice` | objet, facultatif | règles de lancer |
+| `schools` | liste ou `null`, facultative | écoles de magie (100 au plus) ; absente ou `null` : la campagne importée reçoit les 17 écoles de départ |
+| `spells` | liste, facultative | sorts (2 000 au plus) |
+| `states` | liste ou `null`, facultative | états (200 au plus) ; absente ou `null` : la campagne importée reçoit les 6 états de départ |
 
 Sans `rules` (fichier écrit avant que le format ne les porte), la campagne
 importée reçoit les règles par défaut : l'échelle « Rangs » (13 rangs, de
 « Déficient » à « Divin »), les 13 statistiques usuelles et 8 emplacements
-d'équipement, sans compétences ni objets. Les fiches de jeu (`stats`, `abilities`, `inventory` des personnages)
-ne peuvent alors rien désigner : elles doivent être vides.
+d'équipement, sans compétences ni objets, et les écoles et états de départ.
+Les fiches de jeu (`stats`, `abilities`, `inventory`, `schools`, `spells`,
+`states` des personnages) ne peuvent alors rien désigner : elles doivent être
+vides.
 
 `scales[]` : `name` (texte, 60 caractères max.) et `ranks`, du plus bas au plus
 haut (1 à 30 rangs), chacun :
@@ -137,6 +142,7 @@ haut (1 à 30 rangs), chacun :
 | `color` | texte, facultatif | couleur `#rrggbb` |
 | `icon` | texte, facultatif | icône (4 caractères max.) |
 | `value` | entier ou `null`, facultatif | valeur interne (système hybride), de −1 000 000 à 1 000 000 |
+| `condition` | condition ou `null`, facultative | condition vérifiée pour atteindre ce rang (voir « Conditions et formules ») |
 
 `stats[]` :
 
@@ -182,6 +188,84 @@ haut (1 à 30 rangs), chacun :
 | `presets` | liste, facultative | lancers prédéfinis (30 au plus) : `name` (40 caractères max.), `expression` (notation de dés, `2d6+3`…) et `for_players` (booléen, facultatif, `true` : proposé aussi aux joueurs) |
 | `players_roll_privately` | booléen, facultatif (`true`) | les joueurs peuvent lancer en privé |
 
+`schools[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `name` | texte | nom (60 caractères max.) |
+| `family` | texte, facultatif | famille (« Magie élémentaire », 60 caractères max.) |
+| `description`, `origin`, `rules` | texte, facultatif | description, origine, règles propres (5 000 caractères max.) |
+| `image` | empreinte ou `null`, facultatif | illustration, parmi `images` |
+| `scale` | place ou `null`, facultatif | échelle de maîtrise, dans `scales` ; `null` : sans maîtrise |
+| `stat` | place ou `null`, facultatif | statistique dont dépend sa magie, dans `stats` ; `null` : aucune |
+| `access` | condition ou `null`, facultative | conditions d'accès vérifiées |
+| `access_note` | texte, facultatif | autres conditions d'accès, laissées au MJ (1 000 caractères max.) |
+
+`spells[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `school` | place | son école, dans `schools` |
+| `name` | texte | nom (80 caractères max.) |
+| `icon` | texte, facultatif | icône (4 caractères max.) |
+| `description`, `effect`, `restrictions` | texte, facultatif | description, effet, restrictions |
+| `rank` | place ou `null`, facultatif | maîtrise requise, dans l'échelle **de son école** |
+| `cost`, `range`, `duration`, `casting_time` | texte, facultatif | coût, portée, durée, temps d'incantation (120 caractères max.) |
+| `roll` | formule ou `null`, facultative | jet de l'effet |
+| `conditions` | condition ou `null`, facultative | conditions pour le lancer, en plus de la maîtrise |
+
+`states[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `kind` | code, facultatif (`ailment`) | `ailment` (altération), `blessing` (bénédiction), `curse` (malédiction) ou `other` |
+| `name` | texte | nom (60 caractères max.) |
+| `icon` | texte, facultatif | icône (4 caractères max.) |
+| `color` | texte, facultatif | couleur `#rrggbb` |
+| `description` | texte, facultatif | description (2 000 caractères max.) |
+| `duration` | texte, facultatif | durée habituelle (120 caractères max.) |
+| `modifiers` | liste, facultative | effets sur les statistiques, comme pour un objet : `stat` (place dans `stats`), `ranks`, `value` |
+
+#### Conditions et formules
+
+Une **condition** est un objet JSON dont `type` dit le test ; les choses y
+sont désignées par leur place, et chaque rang par sa place **dans l'échelle de
+ce qu'il mesure** :
+
+| `type` | Autres champs | Rempli si le personnage… |
+|---|---|---|
+| `stat` | `stat`, `rank` | a au moins ce rang dans la statistique |
+| `stat_value` | `stat`, `value` | a au moins cette valeur interne |
+| `ability` | `ability`, `rank` (ou `null`) | possède la capacité (et au moins cette maîtrise) |
+| `school` | `school`, `rank` (ou `null`) | pratique l'école (et au moins cette maîtrise) |
+| `level` | `level` (0 à 10 000) | a au moins ce niveau |
+| `experience` | `experience` | a au moins cette expérience |
+| `item` | `item`, `equipped` (booléen, `false`) | a l'objet (équipé, si demandé) |
+| `state` | `state`, `present` (booléen, `true`) | est sous l'effet de l'état (ou ne l'est pas) |
+| `all`, `any` | `conditions` (liste non vide) | remplit toutes ces conditions, ou au moins une |
+| `not` | `condition` | ne remplit pas cette condition |
+
+Au plus 30 tests et 5 niveaux de groupes. Exemple : « Intelligence (2ᵉ
+statistique) au 4ᵉ rang ou mieux, et pas Empoisonné (1ᵉʳ état) » :
+
+```json
+{"type": "all", "conditions": [
+  {"type": "stat", "stat": 1, "rank": 3},
+  {"type": "state", "state": 0, "present": false}
+]}
+```
+
+Une **formule** est `{"terms": [...]}`, chaque terme ayant un `sign` (`plus`
+ou `minus`) et un `type` : `dice` (`dice` : un groupe de dés, `2d6`), `number`
+(`value` : un entier) ou `value` (`of` : `{"type": "stat", "stat": place}`,
+`{"type": "level"}`, `{"type": "mastery"}` ou `{"type": "magic"}` ; `times`
+et `per` : multiplier puis diviser, arrondi vers le bas). Au moins un dé,
+20 termes au plus.
+
+À l'export, un test qui désigne une chose supprimée depuis de la campagne est
+retiré de la condition ; une formule qui désigne une statistique supprimée
+n'est pas exportée.
+
 ### `characters[]`
 
 | Champ | Type | Description |
@@ -196,6 +280,9 @@ haut (1 à 30 rangs), chacun :
 | `stats` | liste, facultative | ses rangs, voir ci-dessous |
 | `abilities` | liste, facultative | ses compétences et capacités |
 | `inventory` | liste, facultative | son inventaire, dans l'ordre |
+| `schools` | liste, facultative | écoles pratiquées (50 au plus) : `school` (place dans `rules.schools`), `rank` (place dans l'échelle de l'école, ou `null`), `value` (valeur interne, ou `null`) |
+| `spells` | liste, facultative | sorts connus, dans l'ordre (300 au plus) : `spell` (place dans `rules.spells`), `note` (300 caractères max.) |
+| `states` | liste, facultative | états posés (30 au plus) : `state` (place dans `rules.states`), `note` (120 caractères max.) |
 | `role` | objet ou `null`, facultatif | son rôle dans le monde, voir ci-dessous ; absent : personnage joueur |
 | `created_at` | date | création |
 
@@ -511,7 +598,9 @@ fichier refusé ne crée rien, et le refus est expliqué.
    désignée présente dans `images`, numéros de séance uniques et non nuls, une
    seule séance commencée, toute place désignant un élément du fichier, rangs
    pris dans la bonne échelle, objets équipés à un emplacement prévu pour eux
-   et sans dépasser sa capacité, pas de note privée de joueur dans le journal ;
+   et sans dépasser sa capacité, pas de note privée de joueur dans le journal,
+   conditions et formules bien formées dont chaque place désigne un élément
+   du fichier et chaque rang un rang de la bonne échelle ;
    pour l'univers : un lieu après celui qui le contient, profondeur et nombre
    de voisins bornés, fond de carte complet ou absent, brouillard aux
    dimensions de la carte, pas d'élément sur le calque du brouillard, pas de

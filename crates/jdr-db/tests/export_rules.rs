@@ -553,4 +553,13 @@ async fn a_file_without_rules_gets_the_default_ones() {
     assert!(db.abilities(imported).await.unwrap().is_empty());
     assert!(db.items(imported).await.unwrap().is_empty());
     assert_eq!(db.dice_rules(imported).await.unwrap(), DiceRules::default());
+    // Ni magie ni états dans le fichier : ceux de départ.
+    assert_eq!(
+        db.schools(imported).await.unwrap().len(),
+        jdr_core::magic::DEFAULT_SCHOOLS.len()
+    );
+    assert_eq!(
+        db.states(imported).await.unwrap().len(),
+        jdr_core::states::DEFAULT_STATES.len()
+    );
 }

@@ -172,6 +172,21 @@ typed_id!(
     WorldEventId
 );
 
+typed_id!(
+    /// Identifiant d'une école de magie.
+    SchoolId
+);
+
+typed_id!(
+    /// Identifiant d'un sort.
+    SpellId
+);
+
+typed_id!(
+    /// Identifiant d'un état personnalisé (empoisonné, béni…).
+    StateId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

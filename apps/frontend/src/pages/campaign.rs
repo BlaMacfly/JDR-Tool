@@ -25,6 +25,7 @@ use crate::pages::factions::FactionsPanel;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::items::ItemsPanel;
 use crate::pages::journal::{JournalPanel, JournalSide};
+use crate::pages::magic::{MagicPanel, StatesPanel};
 use crate::pages::maps::MapsPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::relations::RelationsPanel;
@@ -44,6 +45,8 @@ enum Tab {
     Events,
     Stats,
     Abilities,
+    Magic,
+    States,
     Items,
     Locations,
     Maps,
@@ -55,7 +58,7 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 18] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
@@ -64,6 +67,8 @@ impl Tab {
         Self::Events,
         Self::Stats,
         Self::Abilities,
+        Self::Magic,
+        Self::States,
         Self::Items,
         Self::Locations,
         Self::Maps,
@@ -84,6 +89,8 @@ impl Tab {
             Self::Events => "evenements",
             Self::Stats => "statistiques",
             Self::Abilities => "competences",
+            Self::Magic => "magie",
+            Self::States => "etats",
             Self::Items => "objets",
             Self::Locations => "lieux",
             Self::Maps => "cartes",
@@ -105,6 +112,8 @@ impl Tab {
             Self::Events => "Événements",
             Self::Stats => "Statistiques",
             Self::Abilities => "Compétences",
+            Self::Magic => "Magie",
+            Self::States => "États",
             Self::Items => "Objets",
             Self::Locations => "Lieux",
             Self::Maps => "Cartes",
@@ -440,6 +449,20 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             <AbilitiesPanel
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Abilities)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Magic>
+            <MagicPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Magic)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::States>
+            <StatesPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::States)
             />
         </div>
 

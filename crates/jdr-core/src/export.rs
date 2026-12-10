@@ -37,7 +37,10 @@ pub use crate::export_world::{
     ExportedNeighbor, ExportedTile, ExportedWorld,
 };
 use crate::history::ChangeAction;
-use crate::id::{AbilityId, CharacterId, EquipmentSlotId, ItemId, RankId, RankScaleId, StatId};
+use crate::id::{
+    AbilityId, CharacterId, EquipmentSlotId, ItemId, RankId, RankScaleId, SchoolId, SpellId,
+    StatId, StateId,
+};
 use crate::image::ImageFormat;
 use crate::inventory::{
     EquipmentSlot, ITEMS_MAX, InventoryEntryDraft, ItemCategory, ItemDefinition, ItemDraft,
@@ -47,9 +50,17 @@ use crate::journal::{
     JOURNAL_CHARACTER_MAX, JOURNAL_TABLE_MAX, JournalCategory, JournalEntryDraft, JournalStatus,
     JournalVisibility,
 };
+use crate::magic::{
+    CharacterMagic, CharacterSchool, CharacterSpell, MagicSchool, SCHOOLS_MAX, SPELLS_MAX,
+    SchoolDraft, Spell, SpellDraft,
+};
 use crate::membership::CampaignAccess;
+use crate::rules::{PlacedCondition, PlacedFormula, RuleCatalog, RuleCondition};
 use crate::session::{GameSessionDraft, GameSessionStatus, default_session_title};
 use crate::sheet::CharacterSheet;
+use crate::states::{
+    CharacterState, STATES_MAX, StateDefinition, StateDraft, StateKind, check_character_states,
+};
 use crate::stats::{
     CharacterStat, RANK_SCALES_MAX, Rank, RankDraft, RankScale, RankScaleDraft, StatDefinition,
     StatDraft, StatSheet, StatsDraft, normalize_character_stats,
@@ -164,6 +175,15 @@ pub struct ExportedCharacter {
     /// Inventaire, dans son ordre, parmi [`ExportedRules::items`].
     #[serde(default)]
     pub inventory: Vec<ExportedInventoryEntry>,
+    /// Écoles pratiquées, parmi [`ExportedRules::schools`].
+    #[serde(default)]
+    pub schools: Vec<ExportedCharacterSchool>,
+    /// Sorts connus, parmi [`ExportedRules::spells`].
+    #[serde(default)]
+    pub spells: Vec<ExportedCharacterSpell>,
+    /// États posés, parmi [`ExportedRules::states`].
+    #[serde(default)]
+    pub states: Vec<ExportedCharacterState>,
     /// Joueur, PNJ ou créature, modèle, lieu ; absent : personnage joueur.
     #[serde(default)]
     pub role: Option<ExportedRole>,
@@ -190,6 +210,116 @@ pub struct ExportedRules {
     pub items: Vec<ExportedItem>,
     #[serde(default)]
     pub dice: DiceRules,
+    /// Écoles de magie. Absentes des fichiers antérieurs : la campagne
+    /// importée reçoit les écoles de départ.
+    #[serde(default)]
+    pub schools: Option<Vec<ExportedSchool>>,
+    #[serde(default)]
+    pub spells: Vec<ExportedSpell>,
+    /// États. Absents des fichiers antérieurs : la campagne importée reçoit
+    /// les états de départ.
+    #[serde(default)]
+    pub states: Option<Vec<ExportedState>>,
+}
+
+/// École de magie.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedSchool {
+    pub name: String,
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default)]
+    pub rules: String,
+    /// Empreinte de l'illustration, parmi [`CampaignExport::images`].
+    #[serde(default)]
+    pub image: Option<String>,
+    /// Place de l'échelle de maîtrise ; `None` : sans maîtrise.
+    #[serde(default)]
+    pub scale: Option<usize>,
+    /// Place de la statistique dont elle dépend ; `None` : d'aucune.
+    #[serde(default)]
+    pub stat: Option<usize>,
+    #[serde(default)]
+    pub access: Option<PlacedCondition>,
+    #[serde(default)]
+    pub access_note: String,
+}
+
+/// Sort.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedSpell {
+    /// Place de son école dans [`ExportedRules::schools`].
+    pub school: usize,
+    pub name: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub description: String,
+    /// Place du rang requis dans l'échelle de maîtrise de l'école.
+    #[serde(default)]
+    pub rank: Option<usize>,
+    #[serde(default)]
+    pub cost: String,
+    #[serde(default)]
+    pub range: String,
+    #[serde(default)]
+    pub duration: String,
+    #[serde(default)]
+    pub casting_time: String,
+    #[serde(default)]
+    pub effect: String,
+    #[serde(default)]
+    pub roll: Option<PlacedFormula>,
+    #[serde(default)]
+    pub conditions: Option<PlacedCondition>,
+    #[serde(default)]
+    pub restrictions: String,
+}
+
+/// État défini par le MJ.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedState {
+    #[serde(default)]
+    pub kind: StateKind,
+    pub name: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub duration: String,
+    #[serde(default)]
+    pub modifiers: Vec<ExportedModifier>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedCharacterSchool {
+    pub school: usize,
+    /// Place du rang de maîtrise dans l'échelle de l'école.
+    #[serde(default)]
+    pub rank: Option<usize>,
+    #[serde(default)]
+    pub value: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedCharacterSpell {
+    pub spell: usize,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedCharacterState {
+    pub state: usize,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Échelle de rangs, du plus bas au plus haut.
@@ -212,6 +342,9 @@ pub struct ExportedRank {
     pub progression: String,
     #[serde(default)]
     pub value: Option<i32>,
+    /// Conditions vérifiées pour atteindre le rang.
+    #[serde(default)]
+    pub condition: Option<PlacedCondition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -536,13 +669,37 @@ struct Catalog {
     abilities: Vec<AbilityDefinition>,
     slots: Vec<EquipmentSlot>,
     items: Vec<ItemDefinition>,
+    schools: Vec<MagicSchool>,
+    spells: Vec<Spell>,
+    states: Vec<StateDefinition>,
     stat_at: HashMap<StatId, usize>,
     ability_at: HashMap<AbilityId, usize>,
     slot_at: HashMap<EquipmentSlotId, usize>,
     item_at: HashMap<ItemId, usize>,
+    school_at: HashMap<SchoolId, usize>,
+    spell_at: HashMap<SpellId, usize>,
+    state_at: HashMap<StateId, usize>,
 }
 
 impl Catalog {
+    fn rules(&self) -> RuleCatalog<'_> {
+        RuleCatalog {
+            sheet: &self.sheet,
+            abilities: &self.abilities,
+            schools: &self.schools,
+            items: &self.items,
+            states: &self.states,
+        }
+    }
+
+    /// Une condition du fichier, rapportée au catalogue et vérifiée.
+    fn condition(&self, condition: &PlacedCondition) -> Result<RuleCondition, String> {
+        let rules = self.rules();
+        let condition = rules.unplace_condition(condition)?;
+        rules.check_condition(&condition)?;
+        Ok(condition)
+    }
+
     /// Place d'un rang dans l'échelle `scale`.
     fn rank_place(&self, scale: Option<RankScaleId>, rank: Option<RankId>) -> Option<usize> {
         let scale = self.sheet.scale(scale?)?;
@@ -583,6 +740,12 @@ fn validate_rules(
         return invalid(format!("Règles : {RANK_SCALES_MAX} échelles au plus."));
     }
     let mut scales = Vec::with_capacity(rules.scales.len());
+    // Converties à la fin, une fois tout le catalogue lu.
+    let mut rank_conditions: Vec<Vec<Option<PlacedCondition>>> = rules
+        .scales
+        .iter()
+        .map(|scale| scale.ranks.iter().map(|r| r.condition.clone()).collect())
+        .collect();
     for (index, scale) in rules.scales.into_iter().enumerate() {
         let label = format!("Échelle {} (« {} »)", index + 1, scale.name.trim());
         let draft = RankScaleDraft {
@@ -597,6 +760,8 @@ fn validate_rules(
                     color: rank.color,
                     icon: rank.icon,
                     progression: rank.progression,
+                    // Convertie plus bas, une fois tout le catalogue lu.
+                    condition: None,
                     value: rank.value,
                 })
                 .collect(),
@@ -616,6 +781,7 @@ fn validate_rules(
                     color: rank.color.clone(),
                     icon: rank.icon.clone(),
                     progression: rank.progression.clone(),
+                    condition: None,
                     value: rank.value,
                 })
                 .collect(),
@@ -632,6 +798,7 @@ fn validate_rules(
                     icon: rank.icon,
                     progression: rank.progression,
                     value: rank.value,
+                    condition: None,
                 })
                 .collect(),
         });
@@ -850,6 +1017,243 @@ fn validate_rules(
         });
     }
 
+    // États.
+    let states_given = rules.states.is_some();
+    let source_states = rules.states.unwrap_or_default();
+    if source_states.len() > STATES_MAX {
+        return invalid(format!("{STATES_MAX} états au plus."));
+    }
+    let mut states = Vec::with_capacity(source_states.len());
+    for (index, state) in source_states.into_iter().enumerate() {
+        let label = format!("État {} (« {} »)", index + 1, state.name.trim());
+        let modifiers = state
+            .modifiers
+            .iter()
+            .map(|modifier| {
+                catalog
+                    .sheet
+                    .stats
+                    .get(modifier.stat)
+                    .map(|stat| StatModifier {
+                        stat: stat.id,
+                        ranks: modifier.ranks,
+                        value: modifier.value,
+                    })
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                ImportError::Invalid(format!(
+                    "{label} : statistique introuvable dans le fichier."
+                ))
+            })?;
+        let definition = StateDraft {
+            kind: state.kind,
+            name: state.name,
+            icon: state.icon,
+            color: state.color,
+            description: state.description,
+            duration: state.duration,
+            modifiers,
+        }
+        .validated(StateId::from_uuid(ids.next()), &catalog.sheet)
+        .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
+        states.push(ExportedState {
+            kind: definition.kind,
+            name: definition.name.clone(),
+            icon: definition.icon.clone(),
+            color: definition.color.clone(),
+            description: definition.description.clone(),
+            duration: definition.duration.clone(),
+            modifiers: definition
+                .modifiers
+                .iter()
+                .map(|modifier| ExportedModifier {
+                    stat: catalog.stat_at[&modifier.stat],
+                    ranks: modifier.ranks,
+                    value: modifier.value,
+                })
+                .collect(),
+        });
+        catalog.state_at.insert(definition.id, catalog.states.len());
+        catalog.states.push(definition);
+    }
+
+    // Écoles de magie (leurs conditions d'accès ensuite : elles peuvent
+    // désigner une école plus loin dans la liste).
+    let schools_given = rules.schools.is_some();
+    let source_schools = rules.schools.unwrap_or_default();
+    if source_schools.len() > SCHOOLS_MAX {
+        return invalid(format!("{SCHOOLS_MAX} écoles de magie au plus."));
+    }
+    let mut schools = Vec::with_capacity(source_schools.len());
+    let mut accesses = Vec::with_capacity(source_schools.len());
+    for (index, school) in source_schools.into_iter().enumerate() {
+        let label = format!("École {} (« {} »)", index + 1, school.name.trim());
+        check_image(keys, school.image.as_ref(), &label)?;
+        let scale = school
+            .scale
+            .map(|place| scale_id(place, &label))
+            .transpose()?;
+        let stat =
+            match school.stat {
+                Some(place) => Some(catalog.sheet.stats.get(place).map(|s| s.id).ok_or_else(
+                    || {
+                        ImportError::Invalid(format!(
+                            "{label} : statistique introuvable dans le fichier."
+                        ))
+                    },
+                )?),
+                None => None,
+            };
+        let draft = SchoolDraft {
+            name: school.name,
+            family: school.family,
+            description: school.description,
+            origin: school.origin,
+            rules: school.rules,
+            scale,
+            stat,
+            access: None,
+            access_note: school.access_note,
+        }
+        .normalized()
+        .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
+        let id = SchoolId::from_uuid(ids.next());
+        catalog.school_at.insert(id, catalog.schools.len());
+        catalog.schools.push(MagicSchool {
+            id,
+            name: draft.name.clone(),
+            family: draft.family.clone(),
+            description: draft.description.clone(),
+            origin: draft.origin.clone(),
+            rules: draft.rules.clone(),
+            image: None,
+            scale: draft.scale,
+            stat: draft.stat,
+            access: None,
+            access_note: draft.access_note.clone(),
+        });
+        schools.push(ExportedSchool {
+            name: draft.name,
+            family: draft.family,
+            description: draft.description,
+            origin: draft.origin,
+            rules: draft.rules,
+            image: school.image,
+            scale: school.scale,
+            stat: school.stat,
+            access: None,
+            access_note: draft.access_note,
+        });
+        accesses.push((label, school.access));
+    }
+    for (index, (label, access)) in accesses.into_iter().enumerate() {
+        if let Some(access) = access {
+            let condition = catalog.condition(&access).map_err(|message| {
+                ImportError::Invalid(format!("{label} — conditions d'accès : {message}"))
+            })?;
+            catalog.schools[index].access = Some(condition);
+            schools[index].access = Some(access);
+        }
+    }
+
+    // Sorts.
+    if rules.spells.len() > SPELLS_MAX {
+        return invalid(format!("{SPELLS_MAX} sorts au plus."));
+    }
+    let mut spells = Vec::with_capacity(rules.spells.len());
+    for (index, spell) in rules.spells.into_iter().enumerate() {
+        let label = format!("Sort {} (« {} »)", index + 1, spell.name.trim());
+        let fail = |message: String| ImportError::Invalid(format!("{label} — {message}"));
+        let school = catalog
+            .schools
+            .get(spell.school)
+            .ok_or_else(|| fail("école introuvable dans le fichier.".into()))?;
+        let rank = match spell.rank {
+            Some(place) => Some(catalog.rank_id(school.scale, place).ok_or_else(|| {
+                fail(format!(
+                    "rang absent de l'échelle de maîtrise de « {} ».",
+                    school.name
+                ))
+            })?),
+            None => None,
+        };
+        let rule_catalog = catalog.rules();
+        let roll = match &spell.roll {
+            Some(formula) => {
+                rule_catalog.render_formula(&rule_catalog.unplace_formula(formula).map_err(fail)?)
+            }
+            None => String::new(),
+        };
+        let conditions = spell
+            .conditions
+            .as_ref()
+            .map(|c| catalog.condition(c))
+            .transpose()
+            .map_err(|message| fail(format!("conditions : {message}")))?;
+        let validated = SpellDraft {
+            school: school.id,
+            name: spell.name,
+            icon: spell.icon,
+            description: spell.description,
+            rank,
+            cost: spell.cost,
+            range: spell.range,
+            duration: spell.duration,
+            casting_time: spell.casting_time,
+            effect: spell.effect,
+            roll,
+            conditions,
+            restrictions: spell.restrictions,
+        }
+        .validated(SpellId::from_uuid(ids.next()), &rule_catalog)
+        .map_err(|errors| fail(describe(&errors)))?;
+        spells.push(ExportedSpell {
+            school: spell.school,
+            name: validated.name.clone(),
+            icon: validated.icon.clone(),
+            description: validated.description.clone(),
+            rank: spell.rank,
+            cost: validated.cost.clone(),
+            range: validated.range.clone(),
+            duration: validated.duration.clone(),
+            casting_time: validated.casting_time.clone(),
+            effect: validated.effect.clone(),
+            roll: validated
+                .roll
+                .as_ref()
+                .and_then(|f| rule_catalog.place_formula(f)),
+            conditions: spell.conditions,
+            restrictions: validated.restrictions.clone(),
+        });
+        catalog.spell_at.insert(validated.id, catalog.spells.len());
+        catalog.spells.push(validated);
+    }
+
+    // Conditions des rangs, qui peuvent tout désigner.
+    for (scale_index, conditions) in rank_conditions.iter_mut().enumerate() {
+        for (rank_index, condition) in conditions.iter_mut().enumerate() {
+            let Some(condition) = condition.take() else {
+                continue;
+            };
+            let converted = catalog.condition(&condition).map_err(|message| {
+                ImportError::Invalid(format!(
+                    "Échelle {} (« {} »), rang {} — conditions : {message}",
+                    scale_index + 1,
+                    scales[scale_index].name,
+                    rank_index + 1
+                ))
+            })?;
+            if let (Some(rank), Some(exported)) = (
+                catalog.sheet.scales[scale_index].ranks.get_mut(rank_index),
+                scales[scale_index].ranks.get_mut(rank_index),
+            ) {
+                rank.condition = Some(converted);
+                exported.condition = Some(condition);
+            }
+        }
+    }
+
     let dice = rules.dice.normalized().map_err(|errors| {
         ImportError::Invalid(format!("Règles de lancer — {}", describe(&errors)))
     })?;
@@ -863,9 +1267,105 @@ fn validate_rules(
             slots: exported_slots,
             items,
             dice,
+            schools: schools_given.then_some(schools),
+            spells,
+            states: states_given.then_some(states),
         },
         catalog,
     ))
+}
+
+/// Magie d'un personnage : écoles (maîtrise lue dans leur échelle) et sorts
+/// du catalogue.
+fn validate_character_magic(
+    catalog: &Catalog,
+    schools: Vec<ExportedCharacterSchool>,
+    spells: Vec<ExportedCharacterSpell>,
+) -> Result<(Vec<ExportedCharacterSchool>, Vec<ExportedCharacterSpell>), String> {
+    let mut magic = CharacterMagic::default();
+    for (index, entry) in schools.into_iter().enumerate() {
+        let school = catalog
+            .schools
+            .get(entry.school)
+            .ok_or_else(|| format!("n° {} : école introuvable dans le fichier.", index + 1))?;
+        let rank = match entry.rank {
+            Some(place) => Some(catalog.rank_id(school.scale, place).ok_or_else(|| {
+                format!(
+                    "n° {} : rang absent de l'échelle de maîtrise de « {} ».",
+                    index + 1,
+                    school.name
+                )
+            })?),
+            None => None,
+        };
+        magic.schools.push(CharacterSchool {
+            school: school.id,
+            rank,
+            value: entry.value,
+        });
+    }
+    for (index, entry) in spells.into_iter().enumerate() {
+        let spell = catalog
+            .spells
+            .get(entry.spell)
+            .ok_or_else(|| format!("n° {} : sort introuvable dans le fichier.", index + 1))?;
+        magic.spells.push(CharacterSpell {
+            spell: spell.id,
+            note: entry.note,
+        });
+    }
+    let magic = magic
+        .validated(&catalog.rules(), &catalog.spells)
+        .map_err(|errors| describe(&errors))?;
+    Ok((
+        magic
+            .schools
+            .into_iter()
+            .map(|entry| {
+                let at = catalog.school_at[&entry.school];
+                ExportedCharacterSchool {
+                    school: at,
+                    rank: catalog.rank_place(catalog.schools[at].scale, entry.rank),
+                    value: entry.value,
+                }
+            })
+            .collect(),
+        magic
+            .spells
+            .into_iter()
+            .map(|entry| ExportedCharacterSpell {
+                spell: catalog.spell_at[&entry.spell],
+                note: entry.note,
+            })
+            .collect(),
+    ))
+}
+
+/// États posés sur un personnage.
+fn validate_character_states(
+    catalog: &Catalog,
+    entries: Vec<ExportedCharacterState>,
+) -> Result<Vec<ExportedCharacterState>, String> {
+    let mut states = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        let state = catalog
+            .states
+            .get(entry.state)
+            .ok_or_else(|| format!("n° {} : état introuvable dans le fichier.", index + 1))?;
+        states.push(CharacterState {
+            state: state.id,
+            note: entry.note,
+        });
+    }
+    let states =
+        check_character_states(states, &catalog.states).map_err(|errors| describe(&errors))?;
+    Ok(states
+        .into_iter()
+        .map(|entry| ExportedCharacterState {
+            state: catalog.state_at[&entry.state],
+            note: entry.note,
+        })
+        .collect())
 }
 
 /// Statistiques d'un personnage : une par statistique, des rangs de son
@@ -1110,6 +1610,12 @@ impl CampaignExport {
                 validate_inventory(&catalog, character.inventory).map_err(|message| {
                     ImportError::Invalid(format!("{label} — inventaire — {message}"))
                 })?;
+            let (schools, spells) =
+                validate_character_magic(&catalog, character.schools, character.spells).map_err(
+                    |message| ImportError::Invalid(format!("{label} — magie — {message}")),
+                )?;
+            let states = validate_character_states(&catalog, character.states)
+                .map_err(|message| ImportError::Invalid(format!("{label} — états — {message}")))?;
             let draft = CharacterDraft {
                 profile: CharacterProfile {
                     name: character.name,
@@ -1135,6 +1641,9 @@ impl CampaignExport {
                 stats,
                 abilities,
                 inventory,
+                schools,
+                spells,
+                states,
                 role: character.role,
                 created_at: character.created_at,
             });
@@ -1306,12 +1815,16 @@ impl CampaignExport {
     }
 
     /// Empreintes des images réellement utilisées (illustration, portraits,
-    /// objets).
+    /// objets, écoles de magie…).
     pub fn used_images(&self) -> HashSet<&str> {
-        let items = self
-            .rules
-            .iter()
-            .flat_map(|rules| rules.items.iter().filter_map(|item| item.image.as_ref()));
+        let items = self.rules.iter().flat_map(|rules| {
+            let schools = rules.schools.iter().flatten();
+            rules
+                .items
+                .iter()
+                .filter_map(|item| item.image.as_ref())
+                .chain(schools.filter_map(|school| school.image.as_ref()))
+        });
         self.campaign
             .illustration
             .iter()
@@ -1404,6 +1917,9 @@ mod tests {
                 stats: Vec::new(),
                 abilities: Vec::new(),
                 inventory: Vec::new(),
+                schools: Vec::new(),
+                spells: Vec::new(),
+                states: Vec::new(),
                 role: None,
                 created_at: DateTime::UNIX_EPOCH,
             }],
@@ -1538,6 +2054,7 @@ mod tests {
             icon: String::new(),
             progression: String::new(),
             value: None,
+            condition: None,
         }
     }
 
@@ -1608,6 +2125,9 @@ mod tests {
                 }],
                 players_roll_privately: false,
             },
+            schools: None,
+            spells: Vec::new(),
+            states: None,
         });
         let elara = &mut export.characters[0];
         elara.stats = vec![
@@ -1759,6 +2279,172 @@ mod tests {
         let mut old = with_rules();
         old.rules = None;
         assert!(refusal(old).contains("introuvable dans le fichier"));
+    }
+
+    /// Les règles de `with_rules` avec de la magie et des états : un état,
+    /// deux écoles (la seconde exige la maîtrise de la première), un sort
+    /// avec jet et conditions, un rang qui demande le niveau 3, et Elara qui
+    /// connaît le sort.
+    fn with_magic() -> CampaignExport {
+        use crate::rules::{Condition, parse_formula};
+        let mut export = with_rules();
+        let rules = export.rules.as_mut().unwrap();
+        rules.scales[0].ranks[2].condition = Some(Condition::All {
+            conditions: vec![
+                Condition::Level { level: 3 },
+                Condition::Item {
+                    item: 0,
+                    equipped: true,
+                },
+            ],
+        });
+        rules.states = Some(vec![ExportedState {
+            kind: StateKind::Ailment,
+            name: " Empoisonné ".into(),
+            icon: "☠".into(),
+            color: "#5A8F3C".into(),
+            description: String::new(),
+            duration: String::new(),
+            modifiers: vec![ExportedModifier {
+                stat: 1,
+                ranks: -1,
+                value: 0,
+            }],
+        }]);
+        let school = |name: &str, access| ExportedSchool {
+            name: name.into(),
+            family: "Élémentaire".into(),
+            description: String::new(),
+            origin: String::new(),
+            rules: String::new(),
+            image: Some(KEY.into()),
+            scale: Some(0),
+            stat: Some(0),
+            access,
+            access_note: String::new(),
+        };
+        rules.schools = Some(vec![
+            school(
+                " Feu ",
+                Some(Condition::State {
+                    state: 0,
+                    present: false,
+                }),
+            ),
+            school(
+                "Ombre",
+                Some(Condition::School {
+                    school: 0,
+                    rank: Some(2),
+                }),
+            ),
+        ]);
+        rules.spells = vec![ExportedSpell {
+            school: 0,
+            name: " Boule de feu ".into(),
+            icon: "🔥".into(),
+            description: String::new(),
+            rank: Some(1),
+            cost: "3 PM".into(),
+            range: String::new(),
+            duration: String::new(),
+            casting_time: String::new(),
+            effect: String::new(),
+            roll: Some(
+                parse_formula("2d6 + [Force] / 2", |name| (name == "Force").then_some(0)).unwrap(),
+            ),
+            conditions: Some(Condition::Ability {
+                ability: 0,
+                rank: None,
+            }),
+            restrictions: String::new(),
+        }];
+        let elara = &mut export.characters[0];
+        elara.schools = vec![ExportedCharacterSchool {
+            school: 0,
+            rank: Some(1),
+            value: None,
+        }];
+        elara.spells = vec![ExportedCharacterSpell {
+            spell: 0,
+            note: "  appris  ".into(),
+        }];
+        elara.states = vec![ExportedCharacterState {
+            state: 0,
+            note: String::new(),
+        }];
+        export
+    }
+
+    #[test]
+    fn magic_and_states_keep_their_references() {
+        let export = with_magic().validated().unwrap();
+        let rules = export.rules.as_ref().unwrap();
+        let states = rules.states.as_ref().unwrap();
+        assert_eq!(states[0].name, "Empoisonné");
+        assert_eq!(states[0].color, "#5a8f3c");
+        let schools = rules.schools.as_ref().unwrap();
+        assert_eq!(schools[0].name, "Feu");
+        assert_eq!(
+            schools[1].access,
+            Some(crate::rules::Condition::School {
+                school: 0,
+                rank: Some(2)
+            })
+        );
+        let spell = &rules.spells[0];
+        assert_eq!(spell.name, "Boule de feu");
+        assert_eq!(spell.rank, Some(1));
+        assert!(spell.roll.is_some());
+        assert!(rules.scales[0].ranks[2].condition.is_some());
+        let elara = &export.characters[0];
+        assert_eq!(elara.spells[0].note, "appris");
+        assert_eq!(elara.schools[0].rank, Some(1));
+        assert_eq!(elara.states.len(), 1);
+        assert!(export.used_images().contains(KEY));
+
+        let text = serde_json::to_string(&export).unwrap();
+        let read = serde_json::from_str::<CampaignExport>(&text).unwrap();
+        assert_eq!(read, export);
+        // Relu, il passe encore la vérification sans changer.
+        assert_eq!(read.validated().unwrap(), export);
+    }
+
+    #[test]
+    fn magic_only_points_to_what_the_file_contains() {
+        use crate::rules::Condition;
+        let mut school = with_magic();
+        school.rules.as_mut().unwrap().spells[0].school = 5;
+        assert!(refusal(school).contains("école introuvable"));
+
+        let mut rank = with_magic();
+        rank.rules.as_mut().unwrap().spells[0].rank = Some(7);
+        assert!(refusal(rank).contains("rang absent"));
+
+        let mut access = with_magic();
+        access.rules.as_mut().unwrap().schools.as_mut().unwrap()[0].access =
+            Some(Condition::State {
+                state: 3,
+                present: true,
+            });
+        assert!(refusal(access).contains("état introuvable"));
+
+        let mut known = with_magic();
+        known.characters[0].spells[0].spell = 4;
+        assert!(refusal(known).contains("sort introuvable"));
+
+        let mut state = with_magic();
+        state.characters[0].states[0].state = 2;
+        assert!(refusal(state).contains("état introuvable"));
+
+        let mut ranked = with_magic();
+        ranked.rules.as_mut().unwrap().scales[0].ranks[0].condition =
+            Some(Condition::Stat { stat: 0, rank: 9 });
+        assert!(refusal(ranked).contains("rang absent"));
+
+        let mut image = with_magic();
+        image.rules.as_mut().unwrap().schools.as_mut().unwrap()[1].image = Some("1".repeat(64));
+        assert!(refusal(image).contains("École 2"));
     }
 
     #[test]

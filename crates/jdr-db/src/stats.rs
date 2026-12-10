@@ -10,7 +10,7 @@ use jdr_core::{
 };
 use sqlx::SqliteConnection;
 
-use crate::convert::{now, parse_id};
+use crate::convert::{load_rule, now, parse_id, store_rule};
 use crate::{Database, DbError, DbResult};
 
 /// Combien de personnages utilisent chaque rang et chaque statistique : de quoi
@@ -35,6 +35,7 @@ struct RankRow {
     color: String,
     icon: String,
     progression: String,
+    condition: Option<String>,
     value: Option<i32>,
 }
 
@@ -62,8 +63,9 @@ async fn insert_rank(
 ) -> DbResult<()> {
     sqlx::query(
         "INSERT INTO ranks \
-         (id, scale_id, position, name, description, color, icon, progression, value) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         (id, scale_id, position, name, description, color, icon, progression, condition, \
+          value) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id.to_string())
     .bind(scale.to_string())
@@ -73,6 +75,7 @@ async fn insert_rank(
     .bind(&rank.color)
     .bind(&rank.icon)
     .bind(&rank.progression)
+    .bind(store_rule(rank.condition.as_ref()))
     .bind(rank.value)
     .execute(&mut *conn)
     .await?;
@@ -249,7 +252,7 @@ pub(crate) async fn stat_sheet_of(
 
     let ranks: Vec<RankRow> = sqlx::query_as(
         "SELECT r.id, r.scale_id, r.name, r.description, r.color, r.icon, r.progression, \
-                    r.value \
+                    r.condition, r.value \
              FROM ranks r JOIN rank_scales s ON s.id = r.scale_id \
              WHERE s.campaign_id = ? ORDER BY r.position, r.id",
     )
@@ -266,6 +269,7 @@ pub(crate) async fn stat_sheet_of(
                 color: row.color,
                 icon: row.icon,
                 progression: row.progression,
+                condition: load_rule("ranks.condition", row.condition.as_deref())?,
                 value: row.value,
             });
         }
@@ -427,7 +431,7 @@ impl Database {
                 Some(id) => {
                     sqlx::query(
                         "UPDATE ranks SET position = ?, name = ?, description = ?, color = ?, \
-                         icon = ?, progression = ?, value = ? WHERE id = ?",
+                         icon = ?, progression = ?, condition = ?, value = ? WHERE id = ?",
                     )
                     .bind(position as i64)
                     .bind(&rank.name)
@@ -435,6 +439,7 @@ impl Database {
                     .bind(&rank.color)
                     .bind(&rank.icon)
                     .bind(&rank.progression)
+                    .bind(store_rule(rank.condition.as_ref()))
                     .bind(rank.value)
                     .bind(id.to_string())
                     .execute(&mut *tx)
@@ -471,7 +476,8 @@ impl Database {
         scale_of_campaign(&mut tx, campaign, scale).await?;
         let used: Option<i64> = sqlx::query_scalar(
             "SELECT 1 FROM stat_definitions WHERE scale_id = ?1 \
-             UNION ALL SELECT 1 FROM ability_definitions WHERE scale_id = ?1 LIMIT 1",
+             UNION ALL SELECT 1 FROM ability_definitions WHERE scale_id = ?1 \
+             UNION ALL SELECT 1 FROM magic_schools WHERE scale_id = ?1 LIMIT 1",
         )
         .bind(scale.to_string())
         .fetch_optional(&mut *tx)

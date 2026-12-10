@@ -63,6 +63,17 @@ actions! {
     AbilityCreated => "ability_created", "compétence ou capacité créée";
     AbilityUpdated => "ability_updated", "compétence ou capacité modifiée";
     AbilityDeleted => "ability_deleted", "compétence ou capacité supprimée";
+    SchoolCreated => "school_created", "école de magie créée";
+    SchoolUpdated => "school_updated", "école de magie modifiée";
+    SchoolDeleted => "school_deleted", "école de magie supprimée";
+    SchoolsSeeded => "schools_seeded", "écoles de magie de départ ajoutées";
+    SpellCreated => "spell_created", "sort créé";
+    SpellUpdated => "spell_updated", "sort modifié";
+    SpellDeleted => "spell_deleted", "sort supprimé";
+    StateCreated => "state_created", "état créé";
+    StateUpdated => "state_updated", "état modifié";
+    StateDeleted => "state_deleted", "état supprimé";
+    StatesSeeded => "states_seeded", "états de départ ajoutés";
     ItemCreated => "item_created", "objet créé";
     ItemUpdated => "item_updated", "objet modifié";
     ItemDeleted => "item_deleted", "objet supprimé";
@@ -101,6 +112,8 @@ actions! {
     CharacterStatsChanged => "character_stats_changed", "statistiques modifiées";
     CharacterAbilitiesChanged => "character_abilities_changed", "compétences et capacités modifiées";
     CharacterInventoryChanged => "character_inventory_changed", "inventaire modifié";
+    CharacterMagicChanged => "character_magic_changed", "magie modifiée";
+    CharacterStatesChanged => "character_states_changed", "états modifiés";
     CharacterAssigned => "character_assigned", "confié à";
     CharacterUnassigned => "character_unassigned", "redevenu libre";
     CharacterClaimed => "character_claimed", "choisi par";

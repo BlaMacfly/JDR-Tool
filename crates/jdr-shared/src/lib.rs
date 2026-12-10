@@ -7,6 +7,9 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
+use jdr_core::magic::{CharacterMagic, MagicView};
+use jdr_core::rules::{ProgressLine, RuleBook};
+use jdr_core::states::{CharacterState, StateBadge};
 use jdr_core::{
     AbilityDefinition, AbilityId, AbilityLine, Ambiance, AssetId, Campaign, CampaignId,
     CampaignStatus, ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, EquipmentSlot,
@@ -23,6 +26,7 @@ use jdr_core::{
     FogGrid, FogMask, GameMap, Location, LocationType, MapElement, MapFog, MapLayer, MapTile,
     PlayerLocation,
 };
+use jdr_core::{SchoolId, SpellId, StateId};
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
 
@@ -310,6 +314,92 @@ pub mod routes {
     }
 
     /// Illustration d'un objet (`PUT` avec l'image, `DELETE`).
+    /// Règles de la campagne : magie, états, et ce qu'ils désignent (MJ).
+    pub fn campaign_magic(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/magic")
+    }
+
+    pub fn campaign_schools(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/magic/schools")
+    }
+
+    /// Ajoute les écoles de départ à une campagne qui n'en a pas.
+    pub fn campaign_schools_seed(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/magic/schools/seed")
+    }
+
+    pub fn campaign_school(id: impl std::fmt::Display, school: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/magic/schools/{school}")
+    }
+
+    pub fn campaign_school_image(
+        id: impl std::fmt::Display,
+        school: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/magic/schools/{school}/image")
+    }
+
+    pub fn campaign_spells(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/magic/spells")
+    }
+
+    pub fn campaign_spell(id: impl std::fmt::Display, spell: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/magic/spells/{spell}")
+    }
+
+    pub fn campaign_states(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/states")
+    }
+
+    /// Ajoute les états de départ à une campagne qui n'en a pas.
+    pub fn campaign_states_seed(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/states/seed")
+    }
+
+    pub fn campaign_state(id: impl std::fmt::Display, state: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/states/{state}")
+    }
+
+    /// Magie, états et progression d'un personnage (MJ).
+    pub fn campaign_character_rules(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/rules")
+    }
+
+    pub fn campaign_character_magic(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/magic")
+    }
+
+    pub fn campaign_character_states(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/states")
+    }
+
+    /// Le MJ lance le jet d'un sort pour un personnage.
+    pub fn campaign_spell_cast(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+        spell: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/characters/{character}/spells/{spell}/cast")
+    }
+
+    /// Le joueur lance le jet d'un sort de son personnage.
+    pub fn player_spell_cast(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+        spell: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/spells/{spell}/cast")
+    }
+
     pub fn campaign_item_image(id: impl std::fmt::Display, item: impl std::fmt::Display) -> String {
         format!("{CAMPAIGNS}/{id}/items/{item}/image")
     }
@@ -687,11 +777,17 @@ impl PlayerCampaignView {
             .iter()
             .flat_map(|c| &c.inventory)
             .filter_map(|line| line.item.image);
+        let schools = self
+            .my_characters
+            .iter()
+            .flat_map(|c| &c.magic.schools)
+            .filter_map(|school| school.image);
         self.illustration
             .into_iter()
             .chain(self.my_characters.iter().filter_map(|c| c.portrait))
             .chain(cards)
             .chain(items)
+            .chain(schools)
             .collect()
     }
 }
@@ -762,6 +858,12 @@ pub struct OwnCharacter {
     /// Son inventaire, dans son ordre, avec les objets équipés.
     #[serde(default)]
     pub inventory: Vec<InventoryLine>,
+    /// Ses écoles de magie et ses sorts, avec ce qu'il peut lancer.
+    #[serde(default)]
+    pub magic: MagicView,
+    /// Les états qui l'affectent.
+    #[serde(default)]
+    pub states: Vec<StateBadge>,
 }
 
 impl From<Character> for OwnCharacter {
@@ -778,6 +880,8 @@ impl From<Character> for OwnCharacter {
             abilities: Vec::new(),
             granted_abilities: Vec::new(),
             inventory: Vec::new(),
+            magic: MagicView::default(),
+            states: Vec::new(),
         }
     }
 }
@@ -796,6 +900,38 @@ pub struct StatSheetView {
     /// Compétences et capacités dont la maîtrise se lit dans chaque échelle.
     #[serde(default)]
     pub ability_scale_usage: HashMap<RankScaleId, u32>,
+}
+
+/// Les règles de la campagne vues par le MJ (statistiques, compétences,
+/// écoles, sorts, objets, états), avec le nombre de personnages qui
+/// pratiquent chaque école, connaissent chaque sort, portent chaque état.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MagicCatalogView {
+    pub book: RuleBook,
+    #[serde(default)]
+    pub school_usage: HashMap<SchoolId, u32>,
+    #[serde(default)]
+    pub spell_usage: HashMap<SpellId, u32>,
+    #[serde(default)]
+    pub state_usage: HashMap<StateId, u32>,
+}
+
+/// Magie, états et progression d'un personnage, vus par le MJ.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CharacterRulesView {
+    pub magic: CharacterMagic,
+    pub states: Vec<CharacterState>,
+    /// Ce qu'il peut faire de ses sorts, et le jet de chacun.
+    pub view: MagicView,
+    /// Les rangs suivants qui ont une condition, remplie ou non.
+    pub progress: Vec<ProgressLine>,
+}
+
+/// Lancer d'un sort : à qui le jet est montré.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SpellCast {
+    #[serde(default)]
+    pub visibility: RollVisibility,
 }
 
 /// Catalogue des compétences et capacités, vu par le MJ, avec le nombre de

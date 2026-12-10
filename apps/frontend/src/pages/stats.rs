@@ -2,18 +2,20 @@
 //! statistiques de la campagne), l'évaluation d'un personnage par le MJ, et
 //! l'affichage des rangs pour le joueur.
 
+use jdr_core::rules::RuleCondition;
 use jdr_core::stats::RANK_SCALES_MAX;
 use jdr_core::{
     CampaignId, CharacterId, CharacterStat, FieldError, RankBadge, RankDraft, RankId, RankScale,
     RankScaleDraft, RankScaleId, StatDraft, StatId, StatLine, StatSheet, StatsDraft,
 };
-use jdr_shared::{Empty, StatSheetView, routes};
+use jdr_shared::{Empty, MagicCatalogView, StatSheetView, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::api::{self, ClientError};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading};
+use crate::pages::rules::ConditionEditor;
 
 /// Couleur d'un rang sans couleur choisie.
 pub(crate) const NEUTRAL: &str = "#8a8799";
@@ -509,6 +511,7 @@ struct RankRow {
     value: RwSignal<String>,
     description: RwSignal<String>,
     progression: RwSignal<String>,
+    condition: RwSignal<Option<RuleCondition>>,
     open: RwSignal<bool>,
 }
 
@@ -542,6 +545,7 @@ fn draft_of(scale: &RankScale) -> Vec<RankDraft> {
             icon: rank.icon.clone(),
             progression: rank.progression.clone(),
             value: rank.value,
+            condition: rank.condition.clone(),
         })
         .collect()
 }
@@ -591,6 +595,7 @@ fn ScaleEditor(
             value: RwSignal::new(value_text(rank.value)),
             description: RwSignal::new(rank.description),
             progression: RwSignal::new(rank.progression),
+            condition: RwSignal::new(rank.condition),
             open: RwSignal::new(false),
         }
     };
@@ -685,6 +690,7 @@ fn ScaleEditor(
                         icon: row.icon.get_untracked(),
                         progression: row.progression.get_untracked(),
                         value,
+                        condition: row.condition.get_untracked(),
                     }
                 })
                 .collect::<Vec<_>>()
@@ -765,6 +771,22 @@ fn ScaleEditor(
         });
     };
 
+    // Ce que les conditions de rang peuvent désigner : tout le catalogue de
+    // la campagne, avec la feuille telle qu'elle est ici.
+    let catalog = RwSignal::new(None::<MagicCatalogView>);
+    spawn_local(async move {
+        if let Ok(view) = api::get::<MagicCatalogView>(&routes::campaign_magic(campaign)).await {
+            catalog.set(Some(view));
+        }
+    });
+    let book = Signal::derive(move || {
+        let mut book = catalog.with(|c| c.as_ref().map(|c| c.book.clone()).unwrap_or_default());
+        if let Some(view) = sheet.with(|s| s.as_ref().map(|s| s.sheet.clone())) {
+            book.sheet = view;
+        }
+        book
+    });
+
     let row_error = move |key: u32, part: &'static str| {
         move || {
             let index = rows.with(|list| list.iter().position(|row| row.key == key))?;
@@ -801,6 +823,7 @@ fn ScaleEditor(
                         let value_error = row_error(row.key, "value");
                         let description_error = row_error(row.key, "description");
                         let progression_error = row_error(row.key, "progression");
+                        let condition_error = row_error(row.key, "condition");
                         let position = move || rows.with(|list| list.iter().position(|r| r.key == row.key).map_or(0, |p| p + 1));
                         let used = move || row.id.map_or(0, usage);
                         view! {
@@ -876,7 +899,7 @@ fn ScaleEditor(
                                     .or_else(color_error)
                                     .or_else(value_error)
                                     .map(|message| view! { <span class="field-error">{message}</span> })}
-                                <Show when=move || row.open.get() || description_error().is_some() || progression_error().is_some()>
+                                <Show when=move || row.open.get() || description_error().is_some() || progression_error().is_some() || condition_error().is_some()>
                                     <div class="rank-row-details">
                                         <label class="field">
                                             <span class="field-label">"Description"</span>
@@ -901,6 +924,15 @@ fn ScaleEditor(
                                             ></textarea>
                                             {move || progression_error().map(|message| view! { <span class="field-error">{message}</span> })}
                                         </label>
+                                        <div class="field">
+                                            <span class="field-label">"Conditions vérifiées pour l'atteindre"</span>
+                                            <ConditionEditor
+                                                book=book
+                                                value=row.condition
+                                                empty="Aucune : c'est le MJ qui juge, d'après le texte ci-dessus."
+                                            />
+                                            {move || condition_error().map(|message| view! { <span class="field-error">{message}</span> })}
+                                        </div>
                                     </div>
                                 </Show>
                             </li>

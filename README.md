@@ -33,20 +33,22 @@ d'abonnement, pas de serveur central.
 > campagnes, joueurs, séances, personnages et leur fiche de jeu (statistiques,
 > compétences, inventaire, journal, dés), univers et cartes (lieux, éditeur,
 > calques, cartes imbriquées, brouillard de guerre), monde vivant (PNJ et
-> créatures, factions, relations, chronique et simulation), historique et
-> sauvegardes fonctionnent. Le reste du cahier des charges est en cours de réalisation, phase
+> créatures, factions, relations, chronique et simulation), magie et moteur
+> de règles (écoles, sorts, conditions, états), historique et sauvegardes
+> fonctionnent. Le reste du cahier des charges est en cours de réalisation, phase
 > par phase. La première version publiée sera l'application complète.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Magie et moteur de règles personnalisables |
-| Compte du MJ, identités de joueurs sans mot de passe | Jeu en temps réel |
-| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | PostgreSQL pour les serveurs à nombreux joueurs |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Jeu en temps réel |
+| Compte du MJ, identités de joueurs sans mot de passe | PostgreSQL pour les serveurs à nombreux joueurs |
+| Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | |
 | Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores et musiques d'ambiance par genre, choisies par le MJ, réglages du son sur chaque appareil | |
 | Univers : arbre des lieux à types libres (de l'univers à la pièce), fiche de lieu, lieux voisins, ce que les joueurs en savent ; cartes : fond en tuiles jusqu'à 16 384 pixels, grille et échelle, zones, routes, rivières, villes, symboles et textes, calques, annulation, règle de mesure, cartes imbriquées avec fil d'Ariane, brouillard de guerre pour le groupe ou pour un joueur ; carte vue du joueur ; banc de mesure des performances | |
 | Monde vivant : PNJ, marchands, gardes, monstres, créatures, ennemis et boss (même fiche que les personnages, lieu, comportement, répliques, danger, modèles à copier) ; factions (emblème, dirigeant, membres, territoire, puissance, stabilité) ; relations entre factions publiques ou secrètes, avec façade officielle, et graphe interactif ; liens entre personnages ; chronique d'événements aux effets annulables ; simulation du monde par règles, suspendue, validée ou automatique au choix du MJ ; vue « Le monde » des joueurs, limitée à ce qu'ils savent | |
-| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes, règles, fiches, journal, univers, cartes et monde vivant compris ([format](docs/EXPORT_FORMAT.md)) | |
+| Magie et règles : écoles (illustration, origine, conditions d'accès, maîtrise, statistique associée ou aucune ; 17 proposées au départ) et sorts (coût, portée, durée, incantation, effet, jet, conditions) ; le joueur ne lance que ce à quoi il a accès ; conditions de progression des rangs ; états personnalisés (empoisonné, béni…) aux effets sur les statistiques ; moteur de règles déclaratif, sans code, avec un éditeur qui se lit en français | |
+| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes, règles, magie, fiches, journal, univers, cartes et monde vivant compris ([format](docs/EXPORT_FORMAT.md)) | |
 | Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) ; **connexion à distance sans redirection de port** (directe à travers les NAT, relais sinon) et téléchargement automatique des packs de ressources de la campagne | |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
