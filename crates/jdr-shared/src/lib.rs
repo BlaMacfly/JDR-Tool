@@ -115,6 +115,29 @@ pub mod routes {
         format!("/api/player/campaigns/{id}/rolls")
     }
 
+    /// Canal temps réel (WebSocket) d'une campagne, côté MJ.
+    pub fn campaign_live(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/live")
+    }
+
+    /// Canal temps réel d'une campagne, côté joueur.
+    pub fn player_live(id: impl std::fmt::Display) -> String {
+        format!("/api/player/campaigns/{id}/live")
+    }
+
+    /// Qui est connecté au canal temps réel (MJ seulement).
+    pub fn campaign_presence(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/presence")
+    }
+
+    pub fn campaign_notifications(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/notifications")
+    }
+
+    pub fn player_notifications(id: impl std::fmt::Display) -> String {
+        format!("/api/player/campaigns/{id}/notifications")
+    }
+
     /// Règles de lancer d'une campagne, côté joueur.
     pub fn player_dice_rules(id: impl std::fmt::Display) -> String {
         format!("/api/player/campaigns/{id}/dice-rules")
@@ -1769,4 +1792,54 @@ pub struct PacksView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct CampaignPacks {
     pub packs: Vec<String>,
+}
+
+// --- Temps réel ---
+
+/// Partie de la campagne qui a changé : le premier segment du chemin de
+/// l'API après l'identifiant de la campagne (`characters`, `maps`,
+/// `journal`…), ou `campaign` pour la campagne elle-même.
+pub type Topic = String;
+
+/// Ce que le serveur envoie sur le canal temps réel d'une campagne.
+///
+/// Un avis de changement ne contient aucune donnée : l'interface relit ce
+/// qui la concerne par l'API habituelle, qui applique les droits de chacun.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LiveMessage {
+    /// Le canal est ouvert : tout ce qui a pu changer pendant une coupure doit
+    /// être relu.
+    Hello,
+    /// Des parties de la campagne ont changé.
+    Changed {
+        topics: Vec<Topic>,
+        /// Le changement vient du MJ.
+        by_gm: bool,
+    },
+    /// Une notification du MJ.
+    Notification(NotificationView),
+    /// Le serveur ferme le canal : session terminée, accès retiré…
+    Closed { reason: String },
+}
+
+/// Une notification telle qu'on la lit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationView {
+    pub id: jdr_core::NotificationId,
+    pub text: String,
+    /// Nom du joueur à qui elle était adressée ; `None` : toute la table.
+    pub recipient_name: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl From<jdr_core::Notification> for NotificationView {
+    fn from(notification: jdr_core::Notification) -> Self {
+        Self {
+            id: notification.id,
+            text: notification.text,
+            recipient_name: notification.recipient_name,
+            created_at: notification.created_at,
+        }
+    }
 }

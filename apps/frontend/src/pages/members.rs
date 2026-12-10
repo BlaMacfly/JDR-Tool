@@ -9,11 +9,12 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
 
-use crate::api::{self, ClientError, Load, REFRESH_EVERY};
+use crate::api::{self, ClientError, Load};
 use crate::audio::{Audio, SoundEffect, use_audio};
 use crate::auth::{Auth, use_auth};
 use crate::components::{ErrorNotice, Loading, MembershipBadge};
 use crate::js;
+use crate::live::{Topics, refresh_on};
 use crate::pages::sheet::PlayerFieldsPicker;
 
 /// Action du MJ sur un joueur.
@@ -33,7 +34,7 @@ impl Action {
     }
 }
 
-/// Les membres d'une campagne, rafraîchis régulièrement pour suivre les
+/// Les membres d'une campagne, relus à chaque changement pour suivre les
 /// demandes des joueurs. Partagés entre les onglets de la campagne.
 #[derive(Debug, Clone, Copy)]
 pub struct MembersFeed {
@@ -41,6 +42,8 @@ pub struct MembersFeed {
     auth: Auth,
     audio: Audio,
     pub list: RwSignal<Load<Vec<Member>>>,
+    /// Joueurs connectés en ce moment.
+    pub online: RwSignal<Vec<UserId>>,
 }
 
 impl MembersFeed {
@@ -51,11 +54,12 @@ impl MembersFeed {
             auth: use_auth(),
             audio: use_audio(),
             list: RwSignal::new(Load::Loading),
+            online: RwSignal::new(vec![]),
         };
         feed.reload();
-        if let Ok(handle) = set_interval_with_handle(move || feed.reload(), REFRESH_EVERY) {
-            on_cleanup(move || handle.clear());
-        }
+        refresh_on(Topics::Only(&["members"]), move || feed.reload());
+        feed.reload_presence();
+        refresh_on(Topics::Only(&["presence"]), move || feed.reload_presence());
         feed
     }
 
@@ -101,6 +105,16 @@ impl MembersFeed {
                         self.list.set(Load::Failed(error));
                     }
                 }
+            }
+        });
+    }
+
+    fn reload_presence(self) {
+        spawn_local(async move {
+            if let Ok(online) =
+                api::get::<Vec<UserId>>(&routes::campaign_presence(self.campaign)).await
+            {
+                self.online.try_set(online);
             }
         });
     }
@@ -228,6 +242,10 @@ pub fn PlayersPanel(
                             .into_iter()
                             .map(|member| view! {
                                 <MemberRow
+                                    online=Signal::derive({
+                                        let user = member.user.id;
+                                        move || feed.online.with(|online| online.contains(&user))
+                                    })
                                     member=member
                                     act=act
                                     issue_code=issue_code
@@ -248,6 +266,7 @@ pub fn PlayersPanel(
 #[component]
 fn MemberRow(
     member: Member,
+    online: Signal<bool>,
     act: impl Fn(UserId, Action) + Copy + Send + Sync + 'static,
     issue_code: impl Fn(UserId) + Copy + Send + Sync + 'static,
     confirming: RwSignal<Option<(UserId, Action)>>,
@@ -311,7 +330,13 @@ fn MemberRow(
     view! {
         <li class="member" class:member-pending=status == MembershipStatus::Pending>
             <div class="member-who">
-                <span class="member-name">{name}</span>
+                <span class="member-name">
+                    {name}
+                    <Show when=move || online.get()>
+                        " "
+                        <span class="badge badge-live">"En ligne"</span>
+                    </Show>
+                </span>
                 <span class="member-meta">{meta}</span>
             </div>
             <div class="member-actions">

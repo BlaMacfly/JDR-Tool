@@ -404,7 +404,8 @@ pub(crate) async fn run_due_simulations(state: &AppState) {
     };
     for campaign in due {
         match run_turn(state, campaign, None).await {
-            Ok(_) => {}
+            // Le monde a bougé : MJ et joueurs connectés le voient aussitôt.
+            Ok(_) => state.live.changed(campaign, "simulation"),
             // Trop d'événements en attente, ou tour joué entre-temps : on
             // réessaiera.
             Err(AppError::Conflict(reason)) => {

@@ -900,6 +900,26 @@ fichier, pour ne relire que ce qui change).
 - Les packs ne font pas partie de l'export d'une campagne (ni leurs noms) : ce
   sont des fichiers, à copier avec le dossier `packs`.
 
+### `notifications`
+
+Messages courts du MJ à la table ou à un joueur (migration
+`0018_notifications.sql`).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 (l'ordre des identifiants est l'ordre d'envoi) |
+| `campaign_id` | TEXT | → `campaigns`, cascade ; indexée avec `id` | campagne |
+| `recipient_id` | TEXT | → `users`, cascade ; NULL : toute la table | joueur destinataire |
+| `recipient_name` | TEXT | | son nom au moment de l'envoi |
+| `text` | TEXT | non vide ; 280 caractères au plus, une ligne (validé par `jdr-core`) | message |
+| `created_at` | TEXT | | date d'envoi |
+
+- Le destinataire doit être un joueur **accepté** dans la campagne.
+- Un joueur lit les messages adressés à toute la table et ceux qui lui sont
+  adressés ; le MJ, tous.
+- Au-delà de 200 par campagne, les plus anciens s'effacent.
+- Les notifications ne font pas partie de l'export d'une campagne.
+
 ## Sauvegardes
 
 La base est un fichier unique (`jdr-tool.db`, plus ses fichiers `-wal` et

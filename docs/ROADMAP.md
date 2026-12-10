@@ -319,9 +319,25 @@ internes).
 
 ## Phase 7 — Multijoueur ⬜
 
-- ⬜ Synchronisation temps réel par WebSocket, validée par le serveur
-- ⬜ Reconnexion automatique et reprise
-- ⬜ Notifications
+- ✅ **Synchronisation temps réel par WebSocket** : toute écriture réussie
+  sur une campagne est annoncée à la table ; chaque écran relit ce qui le
+  concerne par l'API, avec les droits de chacun ; droits revérifiés en continu
+  (un joueur exclu perd le canal aussitôt) ; présence « En ligne » côté MJ
+  (voir [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md#27-temps-réel--des-avis-pas-des-données)).
+- ✅ **Reconnexion automatique et reprise** : nouvel essai après 1 s, puis le
+  double à chaque échec (30 s au plus) ; tout est relu à la reconnexion ; canal
+  coupé, les écrans se relisent toutes les cinq secondes.
+- ✅ **Notifications** : message du MJ à toute la table ou à un joueur, en
+  bulle chez les joueurs connectés (avec un son), puis dans « Messages du MJ ».
+  *Vérifié* : tests automatisés avec un vrai client WebSocket (avis reçus par
+  toute la table, écritures refusées et lectures non annoncées, autre campagne
+  silencieuse, notification privée invisible des autres, refus sans session,
+  avant acceptation ou sur la route du MJ, exclusion en direct, présence) ;
+  navigateur, MJ et joueur ouverts ensemble : message reçu en moins d'une
+  seconde, lancer du joueur affiché chez le MJ environ 15 ms après le clic,
+  aucune requête d'un écran au repos, reprise après arrêt et redémarrage du
+  serveur. *Pas encore* : à travers le tunnel iroh entre deux réseaux ;
+  détection des modifications simultanées d'une même fiche.
 - ⬜ Hébergement par le MJ et sur serveur distant, PostgreSQL
 - ✅ **Connexion sans redirection de port** (crate `jdr-net`, iroh) : code
   d'invitation, percement de NAT avec UPnP/NAT-PMP/PCP, relais public ou

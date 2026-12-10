@@ -10,9 +10,8 @@ use jdr_shared::{ApiError, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Intervalle de rafraîchissement des écrans qui suivent l'autre côté de la
-/// table (demandes des joueurs, décisions du MJ), en attendant la
-/// synchronisation en temps réel.
+/// Intervalle de relecture des écrans qui suivent l'autre côté de la table,
+/// quand le canal temps réel est coupé (voir [`crate::live`]).
 pub const REFRESH_EVERY: Duration = Duration::from_secs(5);
 
 /// Échec d'un appel au serveur, prêt à être affiché.

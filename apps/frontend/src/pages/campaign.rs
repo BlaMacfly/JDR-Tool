@@ -28,6 +28,7 @@ use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::magic::{MagicPanel, StatesPanel};
 use crate::pages::maps::MapsPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
+use crate::pages::notifications::{GmNotificationsPanel, LiveStatus};
 use crate::pages::relations::RelationsPanel;
 use crate::pages::remote::CampaignPacksPanel;
 use crate::pages::sessions::SessionsPanel;
@@ -198,6 +199,11 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
 
     let query = use_query_map();
     let tab = Memo::new(move |_| Tab::from_code(query.read().get("onglet").as_deref()));
+    // Le canal temps réel de la campagne, suivi par tous les onglets.
+    let campaign_id = initial.id;
+    crate::live::provide_live(Signal::derive(move || {
+        Some(routes::campaign_live(campaign_id))
+    }));
     let feed = MembersFeed::start(initial.id);
     let campaign_status = Signal::derive(move || saved.with(|c| c.status));
 
@@ -281,7 +287,10 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 <p class="kicker">"Campagne"</p>
                 <h1>{move || saved.with(|c| c.name.clone())}</h1>
             </div>
-            <StatusBadge status=campaign_status />
+            <div class="page-header-badges">
+                <LiveStatus />
+                <StatusBadge status=campaign_status />
+            </div>
         </header>
 
         <nav class="tabs" aria-label="Sections de la campagne">
@@ -408,6 +417,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 <PlayersPanel campaign=initial.id status=campaign_status feed=feed />
             </div>
             <aside class="campaign-side">
+                <GmNotificationsPanel campaign=initial.id feed=feed />
                 <InvitePanel campaign=initial.id initial_code=initial.access_code.to_string() />
                 <AccessRulesPanel campaign=initial.id initial=initial.access />
             </aside>

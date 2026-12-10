@@ -24,6 +24,7 @@ mod journal;
 mod magic;
 mod maps;
 mod members;
+mod notifications;
 mod packs;
 mod rules;
 mod sessions;

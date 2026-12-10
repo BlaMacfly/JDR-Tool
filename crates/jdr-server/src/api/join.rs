@@ -118,6 +118,8 @@ async fn join(
                     &player.display_name,
                 ))
                 .await;
+            // Le MJ voit la demande ou l'arrivée sans attendre.
+            state.live.changed(campaign.id, "members");
             status
         }
     };

@@ -27,6 +27,7 @@ pub mod journal;
 pub mod magic;
 pub mod maps;
 pub mod membership;
+pub mod notification;
 pub mod rules;
 pub mod session;
 pub mod sheet;
@@ -58,7 +59,7 @@ pub use id::{
     GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LocationId, LocationTypeId,
     LogEntryId, MapElementId, MapId, MapLayerId, RankId, RankScaleId, StatId, UserId,
 };
-pub use id::{BondId, FactionId, SchoolId, SpellId, StateId, WorldEventId};
+pub use id::{BondId, FactionId, NotificationId, SchoolId, SpellId, StateId, WorldEventId};
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use inventory::{
     EquipmentSlot, InventoryEntry, InventoryEntryDraft, InventoryLine, ItemCategory,
@@ -74,6 +75,7 @@ pub use maps::{
     Rect, Shape,
 };
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
+pub use notification::{Notification, NotificationDraft};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
 pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};
 pub use society::{

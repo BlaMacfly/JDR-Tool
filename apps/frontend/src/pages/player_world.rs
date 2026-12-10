@@ -15,9 +15,10 @@ use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use web_sys::{MouseEvent, PointerEvent, WheelEvent};
 
-use crate::api::{self, ClientError, REFRESH_EVERY};
+use crate::api::{self, ClientError};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading};
+use crate::live::{Topics, refresh_on};
 use crate::map_canvas::{FogLayer, Images, Overlay, Renderer, Scene, Viewport};
 use crate::pages::maps::{distance, distance_text, middle, tile_map};
 use crate::pages::world::{TEXT_FIELDS, text_of, type_label};
@@ -86,9 +87,18 @@ pub fn PlayerWorldPanel(campaign: CampaignId) -> impl IntoView {
         });
     };
     load();
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_on(
+        Topics::Only(&[
+            "world",
+            "locations",
+            "location-types",
+            "events",
+            "simulation",
+            "maps",
+            "factions",
+        ]),
+        load,
+    );
 
     let content = move || {
         let Some(view) = world.get() else {
@@ -344,9 +354,10 @@ fn PlayerMapViewer(campaign: CampaignId, map: MapId, trail: Memo<Vec<MapId>>) ->
         });
     };
     load();
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_on(
+        Topics::Only(&["maps", "world", "locations", "characters"]),
+        load,
+    );
     // La carte s'ouvre en haut de la page : on l'amène sous les yeux.
     let panel_ref = NodeRef::<leptos::html::Div>::new();
     Effect::new(move |_| {

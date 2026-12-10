@@ -233,6 +233,16 @@ impl Browser {
             .insert(name.to_owned(), value.to_owned());
     }
 
+    /// En-tête `Cookie` que ce navigateur enverrait.
+    pub fn cookie_header(&self) -> String {
+        let cookies = self.cookies.lock().unwrap();
+        cookies
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     pub fn clear_cookies(&self) {
         self.cookies.lock().unwrap().clear();
     }
@@ -272,14 +282,7 @@ impl Browser {
             .method(method)
             .uri(uri)
             .header(header::HOST, &self.host);
-        let cookie_header = {
-            let cookies = self.cookies.lock().unwrap();
-            cookies
-                .iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect::<Vec<_>>()
-                .join("; ")
-        };
+        let cookie_header = self.cookie_header();
         if !cookie_header.is_empty() {
             request = request.header(header::COOKIE, cookie_header);
         }

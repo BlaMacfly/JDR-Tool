@@ -13,11 +13,12 @@ use jdr_shared::{Empty, JournalEntryView, JournalView, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, ClientError, REFRESH_EVERY};
+use crate::api::{self, ClientError};
 use crate::audio::{SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading};
 use crate::js;
+use crate::live::{Topics, refresh_on};
 use crate::pages::stats::{error_on, plural};
 
 /// Au-delà, une recherche s'affiche au-dessus du journal.
@@ -160,9 +161,7 @@ pub fn JournalPanel(
             load();
         }
     });
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_on(Topics::Only(&["journal", "characters"]), load);
     let on_saved = move |view: JournalView| {
         announce(&view);
         journal.set(Some(view));

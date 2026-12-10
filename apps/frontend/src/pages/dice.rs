@@ -11,11 +11,12 @@ use jdr_shared::{DiceRollPage, DiceRollQuery, DiceRollView, GmCharacter, routes}
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, ClientError, REFRESH_EVERY};
+use crate::api::{self, ClientError};
 use crate::audio::{SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading, TextField};
 use crate::js;
+use crate::live::{Topics, refresh_on};
 
 /// Qui se sert de la table : les routes et les choix de visibilité en
 /// dépendent.
@@ -83,9 +84,7 @@ pub fn GmDiceTable(campaign: CampaignId, #[prop(into)] active: Signal<bool>) -> 
             load();
         }
     });
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_on(Topics::Only(&["characters"]), load);
     view! { <DiceTable campaign=campaign side=DiceSide::Gm characters=characters active=active /> }
 }
 
@@ -166,9 +165,7 @@ pub fn DiceTable(
             refresh();
         }
     });
-    if let Ok(handle) = set_interval_with_handle(refresh, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_on(Topics::Only(&["rolls", "dice-rules"]), refresh);
 
     // L'historique affiché : la première page, puis les pages plus anciennes
     // déjà chargées (sans doublon).

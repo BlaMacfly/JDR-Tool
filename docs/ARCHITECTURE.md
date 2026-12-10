@@ -31,7 +31,7 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
    │ Interface (WASM)       │◄────┤                          │
    │ apps/frontend · Leptos │     │  serveur local embarqué  │
    └───────────┬────────────┘     │  sur 127.0.0.1           │
-               │ HTTP (+ WebSocket en phase 7)                │
+               │ HTTP + WebSocket (temps réel)                │
                ▼                  └────────────┬─────────────┘
    ┌────────────────────────┐                  │
    │ Serveur                │◄─────────────────┘
@@ -273,7 +273,7 @@ coquilles vides ne documente rien.
 | 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | fait : modules de `jdr-core` (`world`, `maps`, `fog`, `export_world`) + moteur de rendu `apps/frontend/src/map_canvas.rs` |
 | 5 | PNJ, factions, relations, événements, simulation | fait : modules de `jdr-core` (`society`, `chronicle`, `export_society`) + moteur pur `crates/jdr-simulation` |
 | 6 | moteur de règles déclaratif, magie, états | fait : moteur pur `crates/jdr-rules` + modules de `jdr-core` (`rules`, `magic`, `states`) |
-| 7 | synchronisation temps réel ; connexion sans redirection de port ✅ | `jdr-shared` (messages), `jdr-server::realtime` ; `crates/jdr-net` ✅ |
+| 7 | synchronisation temps réel ✅ ; connexion sans redirection de port ✅ | `jdr-shared` (`LiveMessage`), `jdr-server::realtime` et `api::live`, `apps/frontend/src/live.rs` ✅ ; `crates/jdr-net` ✅ |
 
 Chaque moteur (dés, règles, simulation) reste une crate pure : il se teste sans
 serveur ni interface, et tourne à l'identique sur toutes les plateformes. Les

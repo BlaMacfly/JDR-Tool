@@ -12,6 +12,7 @@ mod auth;
 mod components;
 mod graph;
 mod js;
+mod live;
 mod map_canvas;
 mod pages;
 

@@ -14,9 +14,10 @@ use jdr_shared::{
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, ClientError, Load, REFRESH_EVERY};
+use crate::api::{self, ClientError, Load};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading, Portrait, TextArea, TextField};
+use crate::live::{Topics, refresh_on};
 use crate::pages::abilities::CharacterAbilitiesEditor;
 use crate::pages::inventory::CharacterInventoryEditor;
 use crate::pages::magic::CharacterRulesEditor;
@@ -106,9 +107,7 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
         });
     };
     load();
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_on(Topics::Only(&["characters", "members"]), load);
 
     let created = move |character: Character| {
         let id = character.id;

@@ -32,8 +32,9 @@ Sommaire :
 24. [Connexion à distance : iroh, HTTP sur QUIC, packs vérifiés](#24-connexion-à-distance--iroh-http-sur-quic-packs-vérifiés)
 25. [Monde vivant : des personnages d'un autre genre, des effets réversibles, une simulation pure](#25-monde-vivant--des-personnages-dun-autre-genre-des-effets-réversibles-une-simulation-pure)
 26. [Moteur de règles : des conditions et des formules en données](#26-moteur-de-règles--des-conditions-et-des-formules-en-données)
-27. [Décisions ouvertes](#27-décisions-ouvertes)
-28. [Risques techniques identifiés](#28-risques-techniques-identifiés)
+27. [Temps réel : des avis, pas des données](#27-temps-réel--des-avis-pas-des-données)
+28. [Décisions ouvertes](#28-décisions-ouvertes)
+29. [Risques techniques identifiés](#29-risques-techniques-identifiés)
 
 ---
 
@@ -1155,7 +1156,68 @@ et une interface simple pour un MJ qui n'est pas développeur.
 - Retirer à l'export un test qui désigne une chose supprimée peut rendre la
   condition plus facile dans la campagne importée.
 
-## 27. Décisions ouvertes
+## 27. Temps réel : des avis, pas des données
+
+**Décision.** Chaque campagne a un canal WebSocket
+(`/api/campaigns/{id}/live` pour le MJ, `/api/player/campaigns/{id}/live` pour
+un joueur accepté). Le serveur n'y envoie que des **avis** : « telle partie de
+la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
+écran relit alors ce qu'il affiche par les routes habituelles de l'API.
+
+- **Rien à oublier.** Les avis naissent d'un intergiciel placé devant toute
+  l'API : toute écriture réussie (`POST`, `PUT`, `PATCH`, `DELETE`, réponse
+  2xx) sur `/api/campaigns/{id}/…` ou `/api/player/campaigns/{id}/…` est
+  annoncée, la partie étant le segment qui suit l'identifiant. Une route
+  ajoutée plus tard est diffusée sans y penser. Seuls les changements faits
+  hors d'une requête sur la campagne sont annoncés à la main : demande pour
+  rejoindre (`members`), tour de simulation automatique (`simulation`).
+  Lancer un sort annonce aussi `rolls`.
+- **Rien de secret sur le canal.** Un avis ne porte aucune donnée ; ce que
+  chacun relit passe par l'API, qui applique ses droits (brouillard, fiches
+  cachées, lancers secrets, valeurs internes). Le canal ne peut donc pas faire
+  fuiter ce que l'API cache, et il n'y a pas une seconde logique de droits à
+  tenir à jour.
+- **Les droits tiennent dans la durée.** Vérifiés à l'ouverture (session et
+  appartenance, comme pour l'API), ils sont revérifiés toutes les 30 secondes
+  et dès qu'un avis `members`, `campaign` ou `leave` passe : un joueur exclu
+  reçoit `Closed` avec la raison et perd le canal aussitôt. Le canal passe par
+  la même garde d'origine que l'API, ce qui protège du détournement de
+  WebSocket par une page tierce.
+- **Reprise sans journal.** À l'ouverture comme à la reconnexion, le serveur
+  envoie `Hello` et l'interface relit tout : rien de ce qui a changé pendant
+  la coupure n'est perdu, sans journal d'événements numéroté à tenir. Une
+  interface trop lente qui a manqué des avis reçoit aussi `Hello`.
+- **Côté interface.** La page de campagne ouvre le canal ; chaque écran
+  déclare les parties qu'il affiche (`refresh_on`). Canal ouvert, il se relit
+  sur avis, plus une relecture de sécurité par minute ; canal coupé, il revient
+  à une relecture toutes les cinq secondes, et l'interface retente la
+  connexion (1 s, puis le double à chaque échec, 30 s au plus).
+- **Présence.** Le serveur compte les canaux ouverts par personne (plusieurs
+  onglets comptent pour une) ; le MJ voit « En ligne » à côté des joueurs
+  connectés.
+- **Notifications.** Le MJ envoie un message court à toute la table ou à un
+  joueur (table `notifications`) : il arrive tout de suite par le canal, chez
+  le destinataire seulement, et reste lisible ensuite.
+
+**Pourquoi pas des événements chargés de données**, avec un journal numéroté
+où le client demande ce qu'il a manqué (piste d'origine, §28) ? Il aurait fallu,
+pour chaque type de changement, une version des données par lecteur (MJ,
+joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
+visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
+requête par écran concerné, ce qui est négligeable à l'échelle d'une table de
+jeu. *Mesuré* (navigateur, serveur local) : le lancer d'un joueur apparaît
+chez le MJ environ 15 ms après le clic, au lieu de 5 s au pire ; un écran au
+repos n'envoie plus aucune requête.
+
+**Ce que ça coûte.**
+
+- Deux personnes qui modifient la même fiche en même temps : la dernière
+  écriture l'emporte (l'autre voit la fiche relue aussitôt). Pas encore de
+  détection de conflit.
+- Le canal n'a été essayé que sur la machine du serveur et par les tests ;
+  pas encore à travers le tunnel iroh entre deux réseaux.
+
+## 28. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1170,10 +1232,8 @@ Tranché : voir §26.
 
 ### Synchronisation temps réel (phase 7)
 
-Piste : serveur seul habilité à modifier l'état ; les clients envoient des
-intentions, le serveur valide, enregistre dans un journal d'événements numéroté
-et diffuse par WebSocket ; un client qui se reconnecte demande les événements
-manqués depuis son dernier numéro.
+Tranché : voir §27. La piste d'origine (journal d'événements numéroté, le
+client qui se reconnecte demande ceux qu'il a manqués) a été écartée.
 
 ### Connexion sans redirection de port (phase 7)
 
@@ -1202,7 +1262,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 28. Risques techniques identifiés
+## 29. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

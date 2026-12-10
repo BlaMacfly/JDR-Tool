@@ -14,6 +14,7 @@ use crate::api::{self, ClientError, REFRESH_EVERY};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Portrait};
 use crate::js;
+use crate::live::{Topics, refresh_every};
 
 /// Les noms connus du joueur.
 struct Names {
@@ -86,9 +87,19 @@ pub fn PlayerSocietyPanel(campaign: CampaignId) -> impl IntoView {
         });
     };
     load();
-    if let Ok(handle) = set_interval_with_handle(load, REFRESH_EVERY * 3) {
-        on_cleanup(move || handle.clear());
-    }
+    refresh_every(
+        Topics::Only(&[
+            "society",
+            "factions",
+            "faction-relations",
+            "bonds",
+            "characters",
+            "events",
+            "simulation",
+        ]),
+        REFRESH_EVERY * 3,
+        load,
+    );
 
     let content = move || {
         society.with(|view| {

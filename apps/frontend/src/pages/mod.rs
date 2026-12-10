@@ -16,6 +16,7 @@ pub mod magic;
 pub mod map_bench;
 pub mod maps;
 pub mod members;
+pub mod notifications;
 pub mod npcs;
 pub mod player;
 pub mod player_campaign;

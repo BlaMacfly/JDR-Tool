@@ -187,6 +187,11 @@ typed_id!(
     StateId
 );
 
+typed_id!(
+    /// Identifiant d'une notification envoyée par le MJ.
+    NotificationId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

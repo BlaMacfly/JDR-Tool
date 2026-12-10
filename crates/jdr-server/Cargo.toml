@@ -23,7 +23,8 @@ tokio-util = { version = "0.7", features = ["io"] }
 tracing.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
-axum = { version = "0.8", features = ["macros"] }
+axum = { version = "0.8", features = ["macros", "ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tower-http = { version = "0.7", features = ["trace", "fs"] }
 tower = { version = "0.5", features = ["util"] }
 blake3 = "1"
@@ -52,4 +53,6 @@ tokio = { workspace = true, features = ["io-util"] }
 serde_json.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+tokio-tungstenite = "0.29"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tempfile = "3"

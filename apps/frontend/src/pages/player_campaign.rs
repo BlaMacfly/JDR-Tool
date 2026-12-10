@@ -14,18 +14,20 @@ use leptos::task::spawn_local;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map};
 
-use crate::api::{self, ClientError, Load, REFRESH_EVERY};
+use crate::api::{self, ClientError, Load};
 use crate::audio::{AmbianceNotice, SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{
     ErrorNotice, ImagePicker, Loading, MembershipBadge, Portrait, StatusBadge, TextArea, TextField,
 };
 use crate::js;
+use crate::live::{Topics, provide_live, refresh_on};
 use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::magic::PlayerMagic;
+use crate::pages::notifications::{LiveStatus, PlayerNotifications};
 use crate::pages::player_society::PlayerSocietyPanel;
 use crate::pages::player_world::{PlayerMapSlot, PlayerWorldPanel, map_open};
 use crate::pages::remote::TunnelBanner;
@@ -74,6 +76,17 @@ fn PlayerCampaign() -> impl IntoView {
     let failure = RwSignal::new(None::<ClientError>);
     let loaded = RwSignal::new(false);
     let audio = use_audio();
+    // Le canal temps réel de la campagne, une fois l'accès confirmé.
+    let approved_id = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .filter(|d| d.membership == MembershipStatus::Approved)
+                .map(|d| d.id)
+        })
+    });
+    provide_live(Signal::derive(move || {
+        approved_id.get().map(routes::player_live)
+    }));
 
     // `quiet` : rafraîchissement de fond, qui n'efface pas la page pour une
     // simple coupure passagère du réseau.
@@ -128,9 +141,27 @@ fn PlayerCampaign() -> impl IntoView {
         params.track();
         load(false);
     });
-    if let Ok(handle) = set_interval_with_handle(move || load(true), REFRESH_EVERY) {
-        on_cleanup(move || handle.clear());
-    }
+    // La vue d'ensemble porte presque tout (séances, ambiance, fiches, groupe) :
+    // seules les parties affichées par d'autres panneaux ne la font pas relire.
+    refresh_on(
+        Topics::AllBut(&[
+            "rolls",
+            "journal",
+            "maps",
+            "presence",
+            "notifications",
+            "world",
+            "locations",
+            "location-types",
+            "factions",
+            "faction-relations",
+            "bonds",
+            "events",
+            "simulation",
+            "society",
+        ]),
+        move || load(true),
+    );
 
     let membership = Memo::new(move |_| data.with(|d| d.as_ref().map(|d| d.membership)));
     // La musique que diffuse le MJ joue tant que la page est affichée.
@@ -209,9 +240,14 @@ fn PlayerCampaign() -> impl IntoView {
                     <p class="kicker">"Campagne"</p>
                     <h1>{text(|d| d.name.clone())}</h1>
                 </div>
-                {move || data.with(|d| d.as_ref().map(|d| d.status)).map(|status| view! {
-                    <StatusBadge status=status />
-                })}
+                <div class="page-header-badges">
+                    <Show when=approved>
+                        <LiveStatus />
+                    </Show>
+                    {move || data.with(|d| d.as_ref().map(|d| d.status)).map(|status| view! {
+                        <StatusBadge status=status />
+                    })}
+                </div>
             </header>
             <AmbianceNotice />
             <div class="panel">
@@ -243,6 +279,7 @@ fn PlayerCampaign() -> impl IntoView {
                 })}
             </div>
             <Show when=approved>
+                {move || id.get().map(|campaign| view! { <PlayerNotifications campaign=campaign /> })}
                 {move || id.get().map(|campaign| view! { <PlayerMapSlot campaign=campaign /> })}
                 {move || sessions.get().and_then(|(live, next)| {
                     (live.is_some() || next.is_some()).then(|| view! {

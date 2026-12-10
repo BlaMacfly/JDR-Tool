@@ -20,6 +20,7 @@ mod guard;
 mod images;
 pub mod network;
 pub mod packs;
+pub mod realtime;
 pub mod remote;
 mod web;
 
@@ -61,6 +62,8 @@ pub struct AppState {
     pub remote: Arc<Remote>,
     /// Packs de ressources.
     pub packs: Arc<Packs>,
+    /// Canaux temps réel des campagnes.
+    pub live: Arc<realtime::Hub>,
     pub(crate) limits: auth::Limits,
 }
 
@@ -80,6 +83,7 @@ impl AppState {
             network: Arc::new(network),
             remote: Arc::new(remote),
             packs: Arc::new(packs),
+            live: Arc::default(),
             limits: auth::Limits::default(),
         }
     }
@@ -240,6 +244,10 @@ pub fn router(state: AppState, policy: HostPolicy) -> Router {
     Router::new()
         .nest("/api", api::router())
         .fallback(web::serve)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            realtime::announce_changes,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             policy,
             guard::check_origin,
