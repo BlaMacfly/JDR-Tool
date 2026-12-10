@@ -1,6 +1,6 @@
 # Feuille de route
 
-État au **9 décembre 2026** — en développement, aucune version publiée.
+État au **10 décembre 2026** — en développement, aucune version publiée.
 La première version publiée sera l'application complète : toutes les phases
 ci-dessous réalisées et vérifiées.
 
@@ -10,15 +10,16 @@ conditions réelles**, pas seulement compilée.
 
 ## Où en est le projet
 
-JDR Tool est au début de son développement. La phase 1 a posé les
-fondations : architecture, base de données, serveur, interface, application
-native, chaîne de publication. La phase 2, terminée, permet de **gérer des
-campagnes et leurs joueurs** : invitation par code, accord du MJ, séances,
-personnages et portraits, historique, sauvegardes, export et import, partage
-sur le réseau local. Le reste
-du cahier des charges — fiches de personnage complètes, cartes, factions,
-magie, règles, jeu en temps réel — est à venir, dans l'ordre des phases
-ci-dessous.
+JDR Tool est en développement. La phase 1 a posé les fondations :
+architecture, base de données, serveur, interface, application native, chaîne
+de publication. La phase 2 permet de **gérer des campagnes et leurs joueurs** :
+invitation par code, accord du MJ, séances, personnages et portraits,
+historique, sauvegardes, export et import, partage sur le réseau local. La
+phase 3 donne aux personnages leur **fiche de jeu** : statistiques
+qualitatives à rangs personnalisables, compétences avec maîtrise, inventaire
+et équipement, journal, dés, et ajoute le son. Le reste du cahier des
+charges — univers et cartes, monde vivant, magie et règles, jeu en temps
+réel — est à venir, dans l'ordre des phases ci-dessous.
 
 ## Phase 0 — Analyse et conception ✅
 
@@ -134,7 +135,7 @@ l'application complète).
 - ✅ Instance unique de l'application de bureau : un second lancement ramène
   la fenêtre ouverte
 
-## Phase 3 — Personnages ⬜
+## Phase 3 — Personnages ✅
 
 - ✅ Fiche de personnage : identité (prénom, surnom, race, espèce, classe,
   profession, origine, âge, sexe, description physique, histoire),

@@ -30,7 +30,8 @@ d'abonnement, pas de serveur central.
 
 > **En développement — aucune version publiée.** Les fondations sont posées
 > (architecture, base de données, serveur, interface, application installable) ;
-> campagnes, joueurs, séances, personnages, historique et sauvegardes
+> campagnes, joueurs, séances, personnages et leur fiche de jeu (statistiques,
+> compétences, inventaire, journal, dés), historique et sauvegardes
 > fonctionnent. Le reste du cahier des charges est en cours de réalisation, phase
 > par phase. La première version publiée sera l'application complète.
 
@@ -41,7 +42,7 @@ d'abonnement, pas de serveur central.
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | Magie et moteur de règles personnalisables |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | Jeu en temps réel, connexion sans redirection de port |
 | Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores et musiques d'ambiance par genre, choisies par le MJ, réglages du son sur chaque appareil | PostgreSQL pour les serveurs à nombreux joueurs |
-| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes ([format](docs/EXPORT_FORMAT.md)) | |
+| Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes, règles, fiches et journal compris ([format](docs/EXPORT_FORMAT.md)) | |
 | Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) | |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
