@@ -30,6 +30,8 @@ décrit pour qui voudrait lire ou produire ces fichiers avec un autre outil.
 | journal : publications du MJ (pour toute la table ou pour un personnage) et notes publiques des joueurs | les auteurs du journal en tant que comptes (seul leur nom reste) |
 | séances (numéro, titre, état, dates), illustration | les lancers de dés effectués (un fil du moment, pas une donnée de la campagne) |
 | historique de la campagne | la musique d'ambiance en cours (un état du moment) |
+| univers : types de lieux, arbre des lieux (fiches, images, voisins, ce qui est montré aux joueurs) | le **brouillard propre à chaque joueur** (les joueurs ne voyagent pas avec la campagne) ; seul celui du groupe est exporté |
+| cartes : réglages, fond en tuiles, calques, éléments, brouillard du groupe | un fond de carte dont l'envoi n'était pas terminé (la carte est exportée vierge) |
 
 Le fichier contient les **notes privées du MJ** : il se garde et se transmet
 comme elles.
@@ -48,6 +50,7 @@ comme elles.
   "sessions": [ … ],
   "journal": [ … ],
   "history": [ … ],
+  "world": { … },
   "images": [ … ]
 }
 ```
@@ -64,6 +67,7 @@ comme elles.
 | `sessions` | liste, facultative (`[]`) | ses séances |
 | `journal` | liste, facultative (`[]`) | son journal, du plus ancien au plus récent |
 | `history` | liste, facultative (`[]`) | son historique, du plus ancien au plus récent |
+| `world` | objet ou `null`, facultatif | son univers et ses cartes ; absent : la campagne importée reçoit les types de lieux par défaut, sans lieu ni carte |
 | `images` | liste, facultative (`[]`) | les images utilisées, chacune une fois |
 
 ### `campaign`
@@ -94,11 +98,12 @@ groupe visible, pas de choix ni de modification par les joueurs).
 
 ### Références par place
 
-Les éléments des règles, et les personnages, se désignent les uns les autres
-par leur **place** dans leur liste, en partant de 0 : `"scale": 1` désigne la
-deuxième échelle de `rules.scales`, `"item": 0` le premier objet de
-`rules.items`, `"character": 2` le troisième personnage de `characters`. Une
-place qui ne désigne rien fait refuser le fichier.
+Les éléments des règles, les personnages, les lieux et les cartes se désignent
+les uns les autres par leur **place** dans leur liste, en partant de 0 :
+`"scale": 1` désigne la deuxième échelle de `rules.scales`, `"item": 0` le
+premier objet de `rules.items`, `"character": 2` le troisième personnage de
+`characters`, `"parent": 0` le premier lieu de `world.locations`. Une place qui
+ne désigne rien fait refuser le fichier.
 
 ### `rules`
 
@@ -276,6 +281,86 @@ Les codes d'action et leurs libellés sont définis dans
 programme qui lit le fichier (ajoutée par une version plus récente) est ignorée,
 sans faire échouer l'import. Les textes sont coupés à 300 caractères.
 
+### `world`
+
+| Champ | Type | Description |
+|---|---|---|
+| `location_types` | liste, facultative (`[]`) | types de lieux (50 au plus) : `name` (40 caractères max.) et `icon` (facultatif, 4 caractères max.) |
+| `locations` | liste, facultative (`[]`) | lieux, **dans l'ordre de l'arbre** : un lieu après celui qui le contient, les lieux d'un même parent dans leur ordre (5 000 au plus) |
+| `maps` | liste, facultative (`[]`) | cartes (500 au plus) |
+
+`locations[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `parent` | place ou `null`, facultatif | lieu qui le contient, **plus haut** dans la liste ; `null` : à la racine ; 30 niveaux au plus |
+| `kind` | place ou `null`, facultatif | son type, dans `location_types` |
+| `name` | texte | nom (1 à 120 caractères) |
+| `image` | empreinte ou `null`, facultatif | son image, parmi `images` |
+| `details` | objet, facultatif | fiche : `description`, `history`, `geography`, `population`, `government`, `npcs`, `events` (10 000 caractères max. chacun), `faction`, `resources` (2 000 max.), `danger` (`safe`, `low`, `moderate`, `high`, `extreme`, `deadly` ou `null`) |
+| `revealed` | booléen, facultatif (`false`) | connu des joueurs |
+| `player_fields` | liste de codes, facultative | rubriques montrées aux joueurs (`image`, `description`, `history`, `geography`, `population`, `government`, `faction`, `resources`, `danger`, `npcs`, `events`, `neighbors`) ; absente : image et description ; un code inconnu est ignoré |
+| `neighbors` | liste, facultative (`[]`) | lieux voisins : `location` (place) et `note` (facultative, 200 caractères max.) ; le voisinage est **symétrique**, un lien peut n'être écrit que d'un côté ; 50 voisins au plus par lieu |
+
+`maps[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `name` | texte | nom (1 à 120 caractères) |
+| `location` | place ou `null`, facultatif | lieu dont c'est la carte |
+| `width`, `height` | entiers | dimensions en pixels (64 à 16 384) |
+| `background_color` | texte, facultatif | couleur `#rrggbb` sous le fond ; vide : parchemin |
+| `grid` | objet, facultatif | grille : `kind` (`none`, `square`, `hex`), `size` (8 à 1 024 pixels), `color` (`#rrggbb`), `opacity` (0 à 100) |
+| `scale` | objet, facultatif | échelle : `distance` (nombre ou `null`, ce que vaut une case) et `unit` (20 caractères max.) |
+| `shown_to_players` | booléen, facultatif (`false`) | les joueurs y ont accès (dans les limites du brouillard) |
+| `fog` | booléen, facultatif (`true`) | brouillard de guerre actif |
+| `fog_group` | objet ou `null`, facultatif | cellules révélées à tout le groupe, voir ci-dessous ; absent : rien de révélé |
+| `tiles` | liste, facultative (`[]`) | tuiles du fond : **toutes**, ou aucune (carte vierge) |
+| `layers` | liste | calques, du dessous au-dessus (30 au plus, exactement un de brouillard) |
+| `elements` | liste, facultative (`[]`) | éléments, dans l'ordre d'affichage (5 000 au plus) |
+
+**Tuiles.** Le fond est découpé en tuiles de 512 pixels, à plusieurs niveaux
+de détail : le niveau 0 est l'image entière, chaque niveau suivant la divise
+par deux, jusqu'à tenir dans une tuile. Chaque tuile (`level`, `x`, `y` : sa
+colonne et sa ligne) désigne son image dans `images` ; elle doit avoir
+exactement la taille que lui donne sa place (512 × 512, moins sur les bords
+droit et bas).
+
+**Brouillard.** La carte est découpée en cellules carrées (256 au plus sur le
+grand côté, 8 pixels au moins), lues ligne par ligne. `fog_group` vaut
+`{ "cells": n, "runs": [ … ] }` : `n` est le nombre de cellules, `runs` les
+longueurs des suites alternées, en commençant par des cellules **cachées**
+(`[10, 5, 85]` : 10 cachées, 5 révélées, 85 cachées). Le nombre de cellules
+doit correspondre aux dimensions de la carte.
+
+`layers[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `kind` | code | `geography`, `borders`, `politics`, `territories`, `factions`, `places`, `npcs`, `characters`, `events`, `fog` ou `custom` |
+| `name` | texte | nom (40 caractères max.) |
+| `visible` | booléen, facultatif (`true`) | affiché dans l'éditeur |
+| `locked` | booléen, facultatif (`false`) | protégé des modifications |
+| `shown_to_players` | booléen, facultatif (`true`) | montré aux joueurs |
+
+`elements[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `layer` | place | son calque, dans `layers` (pas celui du brouillard) |
+| `kind` | code | zones : `zone`, `territory`, `forest`, `mountain` ; tracés : `border`, `road`, `river` ; symboles : `city`, `village`, `dungeon`, `marker`, `character`, `label` |
+| `points` | liste de `[x, y]` | en pixels de la carte, dans la carte : un point pour un symbole, deux au moins pour un tracé, trois au moins pour une zone (2 000 au plus) |
+| `label` | texte, facultatif | nom affiché (80 caractères max.) |
+| `description` | texte, facultatif | 2 000 caractères max. |
+| `color` | texte, facultatif | `#rrggbb` ; vide : couleur de son genre |
+| `size` | nombre ou `null`, facultatif | taille du symbole, épaisseur du trait ou corps du texte (500 au plus) ; `null` : taille de son genre |
+| `rotation` | nombre, facultatif (`0`) | en degrés |
+| `opacity` | entier, facultatif (`100`) | de 0 à 100 |
+| `location` | place ou `null`, facultatif | lieu qu'il représente |
+| `target` | place ou `null`, facultatif | carte plus détaillée qu'il ouvre (une autre carte) |
+| `character` | place ou `null`, facultatif | personnage qu'il représente (pion, genre `character` seulement) |
+| `secret` | booléen, facultatif (`false`) | caché aux joueurs, quel que soit son calque |
+
 ### `images[]`
 
 | Champ | Type | Description |
@@ -293,8 +378,9 @@ L'import passe par les mêmes contrôles que la saisie dans l'application ; un
 fichier refusé ne crée rien, et le refus est expliqué.
 
 1. **Taille** : 200 Mo au plus ; 5 000 personnages, 5 000 séances et 100 000
-   entrées d'historique au plus ; pour les règles, les fiches et le journal,
-   les limites de l'application (indiquées plus haut).
+   entrées d'historique au plus ; pour les règles, les fiches, le journal,
+   l'univers et les cartes, les limites de l'application (indiquées plus
+   haut).
 2. **En-tête** : `format` doit valoir `jdr-tool/campagne` et `version` être
    comprise entre 1 et la version que le programme sait lire. Un fichier d'une
    version plus récente est refusé avec un message demandant de mettre
@@ -305,14 +391,20 @@ fichier refusé ne crée rien, et le refus est expliqué.
    désignée présente dans `images`, numéros de séance uniques et non nuls, une
    seule séance commencée, toute place désignant un élément du fichier, rangs
    pris dans la bonne échelle, objets équipés à un emplacement prévu pour eux
-   et sans dépasser sa capacité, pas de note privée de joueur dans le journal.
+   et sans dépasser sa capacité, pas de note privée de joueur dans le journal ;
+   pour l'univers : un lieu après celui qui le contient, profondeur et nombre
+   de voisins bornés, fond de carte complet ou absent, brouillard aux
+   dimensions de la carte, pas d'élément sur le calque du brouillard, pas de
+   carte qui mène à elle-même.
 5. **Images** : chaque image utilisée est décodée du base64, contrôlée comme un
    envoi d'image (format réel lu dans le contenu, PNG, JPEG, WebP ou GIF,
    10 Mo et 8 192 pixels de côté au plus) et son empreinte recalculée doit
-   correspondre. Les images listées mais inutilisées sont ignorées.
+   correspondre ; une tuile de fond doit avoir la taille exacte de sa place.
+   Les images listées mais inutilisées sont ignorées.
 
 Un refus nomme l'élément fautif (« Objet 3 (« Épée ») — nom : … »,
-« Personnage 1 (« Elara ») — inventaire — n° 2 : … »).
+« Personnage 1 (« Elara ») — inventaire — n° 2 : … », « Carte 2 (« Ithar »),
+élément 5 : calque introuvable. »).
 
 L'ensemble est ensuite écrit **dans une seule transaction**. La campagne créée
 reçoit de nouveaux identifiants et un nouveau code d'accès ; celui qui importe

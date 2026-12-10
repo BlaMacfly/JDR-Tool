@@ -19,10 +19,12 @@ mod export;
 mod history;
 mod inventory;
 mod journal;
+mod maps;
 mod members;
 mod sessions;
 mod stats;
 mod users;
+mod world;
 
 pub use assets::{NewImage, StoredImage};
 pub use backup::BackupProblem;

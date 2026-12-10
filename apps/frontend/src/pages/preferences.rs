@@ -105,6 +105,11 @@ pub fn PreferencesPage() -> impl IntoView {
                 <A href="/mj/reglages">"l'espace du maître du jeu"</A>
                 "."
             </p>
+            <p class="muted">
+                "Les cartes sont-elles fluides sur cet appareil ? "
+                <A href="/banc/cartes">"Mesurer leurs performances"</A>
+                "."
+            </p>
         </section>
     }
 }

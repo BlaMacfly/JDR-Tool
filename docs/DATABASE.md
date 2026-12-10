@@ -574,6 +574,126 @@ La musique que le MJ fait entendre à sa table, une à la fois :
 - **Historique et export** : ni l'un ni l'autre ; c'est un état du moment, pas
   une donnée de la campagne.
 
+### Univers et cartes : `location_types`, `locations`, `location_neighbors`, `maps`, `map_tiles`, `map_layers`, `map_elements`, `map_fog_players`
+
+**Types de lieux** (`location_types`), propres à chaque campagne, dans l'ordre
+choisi par le MJ (50 au plus). Une campagne neuve reçoit une hiérarchie
+d'exemple, de « Univers » à « Pièce » ; la migration l'a donnée aux campagnes
+existantes.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | identifiant |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée avec `position` | campagne |
+| `position` | INTEGER | | rang dans la liste |
+| `name` | TEXT | non vide | nom (40 caractères max.) |
+| `icon` | TEXT | défaut `''` | icône (4 caractères max.) |
+| `created_at`, `updated_at` | TEXT | | création, modification |
+
+**Lieux** (`locations`) : un arbre de 30 niveaux au plus, 5 000 lieux par
+campagne.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | identifiant |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée avec `position` | campagne |
+| `parent_id` | TEXT | → `locations`, cascade, indexée, facultatif | lieu qui le contient ; `NULL` : à la racine |
+| `position` | INTEGER | | rang parmi les lieux du même parent |
+| `type_id` | TEXT | → `location_types`, mise à `NULL`, indexée, facultatif | type |
+| `name` | TEXT | non vide | nom (120 caractères max.) |
+| `image_id` | TEXT | → `assets`, mise à `NULL`, indexée, facultatif | image |
+| `details` | TEXT | JSON, défaut `'{}'` | fiche : description, histoire, géographie, population, gouvernement, faction dominante, ressources, niveau de danger, PNJ présents, événements |
+| `revealed` | INTEGER | 0 ou 1, défaut 0 | connu des joueurs |
+| `player_fields` | TEXT | JSON, défaut `["image","description"]` | rubriques que les joueurs lisent quand le lieu est connu |
+| `created_at`, `updated_at` | TEXT | | création, modification |
+
+**Voisins** (`location_neighbors`) : relation symétrique, chaque paire rangée
+une fois (`location_a < location_b`, contrainte `CHECK`), avec une précision
+commune (`note`, 200 caractères max.) ; 50 voisins au plus par lieu. Les deux
+colonnes renvoient à `locations`, en cascade.
+
+**Cartes** (`maps`), 500 au plus par campagne :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | identifiant |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée | campagne |
+| `location_id` | TEXT | → `locations`, cascade, indexée, facultatif | lieu dont c'est la carte |
+| `name` | TEXT | non vide | nom (120 caractères max.) |
+| `width`, `height` | INTEGER | 64 à 16 384 | dimensions en pixels ; celles de l'image de fond quand il y en a une |
+| `background` | TEXT | `none` \| `uploading` \| `ready`, défaut `none` | fond : aucun, en cours d'envoi, prêt |
+| `background_color` | TEXT | défaut `#e8dcc0` | couleur sous le fond |
+| `grid`, `scale` | TEXT | JSON | grille (genre, taille, couleur, opacité) et échelle (ce que vaut une case) |
+| `shown_to_players` | INTEGER | 0 ou 1, défaut 0 | les joueurs y ont accès |
+| `fog` | INTEGER | 0 ou 1, défaut 1 | brouillard de guerre actif |
+| `fog_group` | BLOB | défaut vide | cellules révélées à tout le groupe, un bit par cellule |
+| `created_at`, `updated_at` | TEXT | | création, modification |
+
+**Tuiles du fond** (`map_tiles`) : clé `(map_id, level, x, y)` ; `level` est
+le niveau de détail (0 : pleine résolution, chaque niveau divise par deux),
+`x` et `y` la colonne et la ligne ; `asset_id` renvoie à l'image (`assets`, en
+cascade, indexée). Une tuile mesure 512 pixels, moins sur les bords droit et
+bas. Un fond est envoyé tuile par tuile (`background = 'uploading'`), puis
+déclaré prêt quand toutes sont là ; le retirer, le remplacer ou supprimer la
+carte supprime ses images.
+
+**Calques** (`map_layers`), du dessous au-dessus (`position`, indexée avec
+`map_id`), 30 au plus par carte, exactement un de brouillard :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | identifiant |
+| `map_id` | TEXT | → `maps`, cascade | carte |
+| `position` | INTEGER | | rang, du dessous au-dessus |
+| `kind` | TEXT | `geography` \| `borders` \| `politics` \| `territories` \| `factions` \| `places` \| `npcs` \| `characters` \| `events` \| `fog` \| `custom` | genre |
+| `name` | TEXT | non vide | nom (40 caractères max.) |
+| `visible` | INTEGER | 0 ou 1, défaut 1 | affiché dans l'éditeur |
+| `locked` | INTEGER | 0 ou 1, défaut 0 | protégé des modifications |
+| `shown_to_players` | INTEGER | 0 ou 1, défaut 1 | montré aux joueurs |
+
+**Éléments** (`map_elements`), 5 000 au plus par carte :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | identifiant |
+| `map_id` | TEXT | → `maps`, cascade, indexée avec `position` | carte |
+| `layer_id` | TEXT | → `map_layers`, cascade, indexée | calque (pas celui du brouillard) |
+| `position` | INTEGER | | ordre d'affichage dans la carte |
+| `kind` | TEXT | `zone` \| `territory` \| `forest` \| `mountain` \| `border` \| `road` \| `river` \| `city` \| `village` \| `dungeon` \| `marker` \| `character` \| `label` | genre : zone, tracé ou symbole |
+| `points` | TEXT | JSON `[[x, y], …]` | géométrie, en pixels de la carte (2 000 points au plus) |
+| `label`, `description` | TEXT | défaut `''` | nom affiché (80 caractères max.), description (2 000 max.) |
+| `color` | TEXT | | couleur `#rrggbb` |
+| `size` | REAL | | taille du symbole, épaisseur du trait ou corps du texte |
+| `rotation` | REAL | défaut 0 | en degrés |
+| `opacity` | INTEGER | 0 à 100, défaut 100 | opacité |
+| `location_id` | TEXT | → `locations`, mise à `NULL`, indexée, facultatif | lieu représenté |
+| `target_map_id` | TEXT | → `maps`, mise à `NULL`, indexée, facultatif | carte plus détaillée qu'il ouvre |
+| `character_id` | TEXT | → `characters`, mise à `NULL`, indexée, facultatif | personnage représenté (pion) |
+| `secret` | INTEGER | 0 ou 1, défaut 0 | caché aux joueurs, quel que soit son calque |
+| `created_at`, `updated_at` | TEXT | | création, modification |
+
+**Brouillard propre à un joueur** (`map_fog_players`) : clé `(map_id,
+user_id)`, deux masques de bits, `revealed` (révélé à lui seul) et `hidden`
+(masqué pour lui seul). Un joueur voit `fog_group ∪ revealed − hidden`.
+
+- **Cellules** : la carte est découpée en cellules carrées, 256 au plus sur le
+  grand côté et de 8 pixels au moins, lues ligne par ligne (`jdr-core`,
+  `fog.rs`). Changer les dimensions d'une carte efface son brouillard.
+- **Supprimer** un lieu supprime ses sous-lieux, leurs cartes et leurs
+  images ; les éléments qui le représentaient perdent ce lien. Supprimer une
+  carte supprime ses tuiles, calques, éléments et brouillards ; les éléments
+  qui l'ouvraient perdent ce lien.
+- **Lecture par un joueur** : le serveur ne lui envoie que les lieux connus
+  (et leurs rubriques montrées), les cartes montrées, et sur une carte les
+  calques montrés, les éléments non secrets et les tuiles qui touchent une
+  cellule qu'il voit.
+- **Historique** : types de lieux, lieux (création, modification,
+  déplacement, suppression), cartes (création, réglages, fond, calques,
+  suppression). Les éléments et le brouillard n'y sont pas notés : ils
+  changent sans cesse en cours de partie.
+- **Export** : tout, sauf le brouillard propre à chaque joueur (voir
+  [EXPORT_FORMAT.md](EXPORT_FORMAT.md)).
+
 ### `change_log`
 
 Historique des modifications importantes : qui a fait quoi, et quand.
@@ -599,7 +719,8 @@ pour la règle des sauvegardes automatiques.
   personnages ; images ; code d'accès ; règles de lancer ; échelles de rangs
   et statistiques, rangs des personnages ; compétences et capacités ; objets,
   emplacements, dons et inventaires ; publications du journal et leurs
-  retraits ; export et import ;
+  retraits ; types de lieux, lieux et cartes (pas les éléments dessinés ni le
+  brouillard) ; export et import ;
   sauvegardes et restaurations. Les codes d'action et leurs libellés sont dans
   `jdr-core::history`.
 - **Ce qui ne l'est pas** : le contenu des textes (une description modifiée est
@@ -617,17 +738,6 @@ pour la règle des sauvegardes automatiques.
 
 Ce qui suit est la **cible de conception**, pas l'existant. Chaque table sera
 créée par la phase indiquée, et ce document mis à jour à ce moment-là.
-
-### Phase 4 — univers et cartes
-
-| Table | Contenu |
-|---|---|
-| `location_types` | types de lieux définis par le MJ (dimension, planète, cité volante…) |
-| `locations` | arbre des lieux (`parent_id`), fiche descriptive, visibilité |
-| `maps` | carte attachée à un lieu : image de fond, dimensions, échelle, grille |
-| `map_layers` | calques d'une carte : ordre, visible, verrouillé |
-| `map_elements` | éléments d'un calque : géométrie (JSON), style, lien vers un lieu ou une sous-carte |
-| `fog_reveals` | zones révélées, par groupe ou par joueur |
 
 ### Phase 5 — monde vivant
 

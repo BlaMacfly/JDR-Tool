@@ -175,6 +175,18 @@ pub async fn upload_image<T: DeserializeOwned>(
     decode(response).await
 }
 
+/// Envoie une image produite par l'interface (`PUT`, réponse 204) : une
+/// tuile du fond d'une carte.
+pub async fn put_blob(path: &str, blob: &web_sys::Blob) -> Result<(), ClientError> {
+    let request = Request::put(path)
+        .header("Content-Type", &blob.type_())
+        .body(blob.clone())
+        .map_err(|error| {
+            ClientError::message(format!("Requête impossible à construire ({error})."))
+        })?;
+    send(request).await.map(|_| ()).map_err(field_reason)
+}
+
 /// Un refus qui porte sur le fichier envoyé (champ `image` ou `file`) : son
 /// message est la vraie raison, à montrer telle quelle.
 fn field_reason(error: ClientError) -> ClientError {

@@ -132,6 +132,31 @@ typed_id!(
     JournalEntryId
 );
 
+typed_id!(
+    /// Identifiant d'un type de lieu (royaume, cité volante…).
+    LocationTypeId
+);
+
+typed_id!(
+    /// Identifiant d'un lieu de l'univers.
+    LocationId
+);
+
+typed_id!(
+    /// Identifiant d'une carte.
+    MapId
+);
+
+typed_id!(
+    /// Identifiant d'un calque de carte.
+    MapLayerId
+);
+
+typed_id!(
+    /// Identifiant d'un élément de carte.
+    MapElementId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

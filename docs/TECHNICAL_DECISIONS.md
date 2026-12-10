@@ -27,8 +27,10 @@ Sommaire :
 19. [Objets : un catalogue, des inventaires ordonnés, des effets calculés](#19-objets--un-catalogue-des-inventaires-ordonnés-des-effets-calculés)
 20. [Journal : qui lit quoi, décidé par la requête](#20-journal--qui-lit-quoi-décidé-par-la-requête)
 21. [Son : une banque intégrée, des réglages par appareil](#21-son--une-banque-intégrée-des-réglages-par-appareil)
-22. [Décisions ouvertes](#22-décisions-ouvertes)
-23. [Risques techniques identifiés](#23-risques-techniques-identifiés)
+22. [Univers et cartes : un arbre, des tuiles, un brouillard en cellules](#22-univers-et-cartes--un-arbre-des-tuiles-un-brouillard-en-cellules)
+23. [Rendu des cartes : Canvas 2D, mesuré](#23-rendu-des-cartes--canvas-2d-mesuré)
+24. [Décisions ouvertes](#24-décisions-ouvertes)
+25. [Risques techniques identifiés](#25-risques-techniques-identifiés)
 
 ---
 
@@ -797,18 +799,143 @@ navigateur ; la page « Réglages » est accessible à tous, sans compte.
 chaque binaire, voir §8). Deux appareils dont l'horloge diffère entendent
 la musique décalée d'autant ; en ambiance, c'est sans conséquence.
 
-## 22. Décisions ouvertes
+## 22. Univers et cartes : un arbre, des tuiles, un brouillard en cellules
+
+**Décision.**
+
+- *Lieux* : un arbre (`locations.parent_id`) de 30 niveaux au plus, dont les
+  types sont libres et propres à chaque campagne (une hiérarchie d'exemple,
+  de l'univers à la pièce, est créée avec elle). La fiche d'un lieu est un
+  document JSON ; le voisinage est une relation symétrique, rangée une fois
+  par paire. Un lieu est connu des joueurs ou non, et le MJ choisit les
+  rubriques qu'ils en lisent.
+- *Fond de carte* : l'image est découpée **par le navigateur du MJ** en tuiles
+  de 512 pixels, à tous les niveaux de détail (pleine résolution, puis moitié,
+  quart…), encodées en WebP et envoyées une à une. Le serveur ne décode
+  aucune image : il vérifie le format de chaque tuile et sa taille exacte,
+  déduite de sa place. Une carte va jusqu'à 16 384 pixels de côté.
+- *Calques et éléments* : des calques ordonnés (géographie, frontières…, un
+  seul de brouillard), et des éléments vectoriels (zones, tracés, symboles,
+  textes) en pixels de la carte, liés au besoin à un lieu, à une carte plus
+  détaillée ou à un personnage.
+- *Brouillard* : la carte est découpée en cellules (256 au plus sur le grand
+  côté). Le groupe a un masque de cellules révélées ; chaque joueur peut avoir
+  en plus des cellules révélées ou masquées pour lui seul. Un joueur voit
+  `groupe ∪ révélé − masqué`.
+- *Le serveur trie* : un joueur ne reçoit que les cartes montrées, les calques
+  montrés, les éléments non secrets qui touchent une cellule visible, les
+  tuiles qui en touchent une, les lieux connus et leurs rubriques montrées.
+  Une carte n'en ouvre une autre que si celle-ci est montrée.
+
+**Pourquoi.**
+
+- *Les tuiles faites par le navigateur* : le serveur n'a pas besoin de
+  décodeur d'images (même raison qu'au §10) ni de puissance de calcul ; une
+  très grande image ne transite jamais en un bloc ; l'affichage ne demande que
+  les tuiles visibles, au niveau de détail utile.
+- *Un brouillard en cellules* : 8 Ko au plus par masque, des unions et des
+  différences bit à bit, un test « cet élément est-il visible ? » immédiat,
+  et un export compact (suites de cellules). Une précision d'un 256ᵉ de la
+  carte suffit à révéler une pièce ou une vallée.
+- *Le tri au serveur* : ce que le joueur ne doit pas voir n'arrive pas sur
+  son appareil ; masquer à l'écran ne suffirait pas.
+
+**Écarté.**
+
+- *Découper l'image au serveur* : décodeur d'images complet, surface
+  d'attaque, temps de calcul sur la machine du MJ.
+- *Un brouillard en formes vectorielles* : unions et différences de polygones
+  coûteuses et fragiles, tests d'appartenance lents sur des milliers
+  d'éléments.
+- *Des éléments en SVG ou en HTML* : des milliers de nœuds dans la page,
+  trop lents sur téléphone.
+
+**Ce que ça coûte.**
+
+- *Fuite bornée* : un élément ou une tuile qui touche une cellule visible est
+  envoyé en entier. Le dessin le recouvre de brouillard au-delà de la zone
+  révélée, mais un joueur qui inspecte les données reçues peut y lire, en
+  bordure, jusqu'à une tuile ou un élément de plus.
+- *Annulation* : l'annulation et le rétablissement de l'éditeur couvrent les
+  éléments, pas les réglages de la carte, les calques ni le brouillard.
+- *En attendant la phase 5* : faction dominante, PNJ présents et événements
+  d'un lieu sont du texte libre.
+- *Export* : le brouillard propre à chaque joueur ne suit pas la campagne
+  exportée (les joueurs non plus) ; celui du groupe, si.
+- *Pas encore de temps réel* : la carte d'un joueur se relit toutes les cinq
+  secondes, en attendant la phase 7.
+- *Poids* : une carte de 8 000 × 8 000 pixels compte 341 tuiles WebP
+  (qualité 0,9). À 30 à 80 Ko par tuile pour une image détaillée
+  (estimation, pas une mesure sur de vraies cartes), cela fait 10 à 30 Mo,
+  rangés dans la base comme les autres images (§10) et portés en base64 par
+  l'export (un tiers de plus). Une campagne riche en très grandes cartes peut
+  dépasser la limite d'import de 200 Mo : l'archive envisagée au §13
+  deviendrait alors nécessaire.
+
+## 23. Rendu des cartes : Canvas 2D, mesuré
+
+**Décision.** Les cartes sont dessinées sur un canvas 2D par un seul moteur
+(`apps/frontend/src/map_canvas.rs`), le même pour l'éditeur du MJ et la carte
+d'un joueur. Ce que coûte une image est borné par ce qui est **visible et
+lisible** :
+
+- seules les tuiles à l'écran, au niveau de détail utile, sont dessinées (le
+  niveau le plus grossier, une seule tuile, sert d'attente) ;
+- un élément hors de l'écran n'est pas dessiné ;
+- un symbole de moins de 8 pixels à l'écran n'est qu'un point de sa couleur,
+  et ces points sont tracés par lots ; un texte de moins de 5 pixels n'est
+  pas dessiné ; des pointillés plus fins qu'un pixel et demi sont tracés
+  pleins ;
+- les textes sont dessinés en pixels d'écran **entiers**, hors de la mise à
+  l'échelle de la carte : pendant un zoom, leur taille ne change que par
+  pixel entier et leurs glyphes restent dans le cache du navigateur.
+
+**Pourquoi : les mesures.** Le critère fixé en phase 0 était 60 images par
+seconde sur une carte de 8 000 × 8 000 pixels avec 2 000 éléments, sur un
+téléphone de milieu de gamme ; en dessous, il faudrait passer à WebGL. Le banc
+de mesure (`/banc/cartes`, lien dans la page « Réglages ») fabrique cette carte
+dans le navigateur (341 tuiles, 2 000 éléments de tous genres, un brouillard) et
+enchaîne cinq scénarios de 240 images. Mesures dans Edge sans fenêtre, sur le
+PC de développement, et en émulation de téléphone (412 × 915, densité 2,625,
+processeur ralenti quatre fois, le réglage « milieu de gamme » des outils de
+développement de Chrome) ; images par seconde obtenues :
+
+| Scénario | PC, avant | PC, après | Téléphone émulé, avant | Téléphone émulé, après |
+|---|---|---|---|---|
+| Carte entière, 2 000 éléments à l'écran | 49 | 60 | 7 | 60 |
+| Déplacement au zoom 0,25 | 60 | 60 | 55 | 58 |
+| Déplacement au zoom 1 | 60 | 60 | 58 | 58 |
+| Zoom continu, de la carte entière au zoom 2 | 39 | 60 | 8 | 59 |
+| Vue d'un joueur, brouillard, zoom 0,5 | 60 | 60 | 58 | 58 |
+
+« Avant » : chaque élément dessiné en entier, textes à l'échelle de la carte.
+Sur le téléphone émulé, le dessin de la carte entière est passé de 104 à
+11 ms par image. Une trace du navigateur a montré que le zoom continu restait
+lent sans le fond de carte : le coût venait des glyphes redessinés à chaque
+taille, d'où les textes en pixels entiers.
+
+**Écarté.**
+
+- *WebGL dès maintenant* : textes, pointillés, formes et brouillard seraient
+  à réécrire, pour un gain que les mesures ne réclament pas.
+- *Un cache du calque des éléments en image* : utile en déplacement, inutile
+  en zoom, et compliqué à tenir à jour pendant l'édition.
+
+**Ce que ça coûte.** Vue de loin, une carte montre des points plutôt que des
+symboles nommés ; c'est aussi ce qui la garde lisible. Ces mesures ne valent
+pas celles d'un **vrai téléphone** : l'émulation ralentit le processeur, pas la
+carte graphique. Le banc s'ouvre sur n'importe quel appareil ; le critère de
+bascule vers WebGL reste valable si un téléphone de milieu de gamme réel
+descend sous 60 images par seconde.
+
+## 24. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
 
 ### Rendu des cartes (phase 4)
 
-Piste retenue : Canvas 2D, avec découpage des grandes images en tuiles à
-plusieurs niveaux de détail, calques composés à l'affichage. Critère de
-bascule vers WebGL : fluidité insuffisante (moins de 60 images par seconde) sur
-une carte de 8 000 × 8 000 pixels avec 2 000 éléments, mesurée sur un téléphone
-de milieu de gamme.
+Tranché : voir §23.
 
 ### Moteur de règles (phase 6)
 
@@ -850,11 +977,11 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 23. Risques techniques identifiés
+## 25. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|
-| Éditeur de cartes : performances sur de très grandes images, surtout sur mobile | élevée | tuiles et niveaux de détail ; banc de mesure dès le début de la phase 4 |
+| Éditeur de cartes : performances sur de très grandes images, surtout sur mobile | moyenne | tuiles et niveaux de détail ; banc de mesure fait (§23) : 60 images par seconde sur PC et en émulation de téléphone ; reste à mesurer sur un vrai téléphone de milieu de gamme |
 | Moteur de règles : trop limité, ou au contraire trop complexe pour un MJ non développeur | élevée | commencer par les cas du cahier des charges, éditeur visuel, exemples fournis |
 | Synchronisation : conflits et pertes de connexion | élevée | serveur seul habilité, journal d'événements, reprise après reconnexion, tests d'intégration à plusieurs clients |
 | Android : comportement de la WebView selon les appareils, cycle de vie de l'application | moyenne | essais sur émulateur en intégration continue, puis sur appareils réels |

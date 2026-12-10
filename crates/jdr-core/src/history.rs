@@ -71,6 +71,16 @@ actions! {
     JournalPublished => "journal_published", "publié dans le journal de";
     JournalPublicationUpdated => "journal_publication_updated", "publication du journal modifiée";
     JournalEntryRemoved => "journal_entry_removed", "retiré du journal de";
+    LocationTypesChanged => "location_types_changed", "types de lieux modifiés";
+    LocationCreated => "location_created", "lieu créé";
+    LocationUpdated => "location_updated", "lieu modifié";
+    LocationMoved => "location_moved", "lieu déplacé";
+    LocationDeleted => "location_deleted", "lieu supprimé";
+    MapCreated => "map_created", "carte créée";
+    MapUpdated => "map_updated", "carte modifiée";
+    MapBackgroundChanged => "map_background_changed", "fond de carte changé";
+    MapLayersChanged => "map_layers_changed", "calques modifiés";
+    MapDeleted => "map_deleted", "carte supprimée";
     AccessCodeRenewed => "access_code_renewed", "code d'accès renouvelé";
     IllustrationChanged => "illustration_changed", "illustration changée";
     IllustrationRemoved => "illustration_removed", "illustration retirée";

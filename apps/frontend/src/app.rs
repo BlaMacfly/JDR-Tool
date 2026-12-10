@@ -13,6 +13,7 @@ use crate::pages::backups::BackupsPage;
 use crate::pages::campaign::CampaignPage;
 use crate::pages::gm::GmSpace;
 use crate::pages::home::Home;
+use crate::pages::map_bench::MapBenchPage;
 use crate::pages::player::PlayerSpace;
 use crate::pages::player_campaign::PlayerCampaignPage;
 use crate::pages::preferences::PreferencesPage;
@@ -37,6 +38,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/joueur") view=PlayerSpace />
                         <Route path=path!("/joueur/campagnes/:id") view=PlayerCampaignPage />
                         <Route path=path!("/reglages") view=PreferencesPage />
+                        <Route path=path!("/banc/cartes") view=MapBenchPage />
                     </Routes>
                 </main>
                 <Footer />

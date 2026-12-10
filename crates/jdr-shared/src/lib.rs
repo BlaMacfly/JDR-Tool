@@ -15,6 +15,10 @@ use jdr_core::{
     JournalVisibility, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId, Role,
     RollVisibility, SheetFields, StatDefinition, StatId, StatLine, StatSheet, User, UserId,
 };
+use jdr_core::{
+    FogGrid, FogMask, GameMap, Location, LocationType, MapElement, MapFog, MapLayer, MapTile,
+    PlayerLocation,
+};
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
 
@@ -334,6 +338,108 @@ pub mod routes {
         character: impl std::fmt::Display,
     ) -> String {
         format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/portrait")
+    }
+
+    /// Univers d'une campagne (types, lieux, cartes), côté MJ.
+    pub fn campaign_world(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/world")
+    }
+
+    pub fn campaign_location_types(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/location-types")
+    }
+
+    pub fn campaign_locations(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/locations")
+    }
+
+    pub fn campaign_location(
+        id: impl std::fmt::Display,
+        location: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/locations/{location}")
+    }
+
+    /// Place d'un lieu dans l'arbre (parent et rang).
+    pub fn campaign_location_place(
+        id: impl std::fmt::Display,
+        location: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/locations/{location}/place")
+    }
+
+    pub fn campaign_location_image(
+        id: impl std::fmt::Display,
+        location: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/locations/{location}/image")
+    }
+
+    pub fn campaign_maps(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/maps")
+    }
+
+    pub fn campaign_map(id: impl std::fmt::Display, map: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}")
+    }
+
+    /// Fond d'une carte : `POST` commence un envoi, `DELETE` le retire.
+    pub fn campaign_map_background(
+        id: impl std::fmt::Display,
+        map: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/background")
+    }
+
+    /// Fin de l'envoi du fond.
+    pub fn campaign_map_background_finish(
+        id: impl std::fmt::Display,
+        map: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/background/finish")
+    }
+
+    /// Une tuile du fond en cours d'envoi.
+    pub fn campaign_map_tile(
+        id: impl std::fmt::Display,
+        map: impl std::fmt::Display,
+        level: u8,
+        x: u32,
+        y: u32,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/tiles/{level}/{x}/{y}")
+    }
+
+    pub fn campaign_map_layers(id: impl std::fmt::Display, map: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/layers")
+    }
+
+    pub fn campaign_map_elements(
+        id: impl std::fmt::Display,
+        map: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/elements")
+    }
+
+    pub fn campaign_map_element(
+        id: impl std::fmt::Display,
+        map: impl std::fmt::Display,
+        element: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/elements/{element}")
+    }
+
+    pub fn campaign_map_fog(id: impl std::fmt::Display, map: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/maps/{map}/fog")
+    }
+
+    /// Univers d'une campagne, côté joueur : ce qui lui est révélé.
+    pub fn player_world(id: impl std::fmt::Display) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/world")
+    }
+
+    pub fn player_map(id: impl std::fmt::Display, map: impl std::fmt::Display) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/maps/{map}")
     }
 }
 
@@ -1009,4 +1115,73 @@ pub struct NetworkStatus {
 pub struct NetworkUpdate {
     pub enabled: bool,
     pub port: u16,
+}
+
+/// L'univers d'une campagne, vu par le MJ : types de lieux, arbre des lieux
+/// (dans l'ordre de l'arbre) et cartes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldView {
+    pub types: Vec<LocationType>,
+    pub locations: Vec<Location>,
+    pub maps: Vec<GameMap>,
+}
+
+/// Un joueur accepté, à qui le MJ peut révéler une partie de carte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerName {
+    pub id: UserId,
+    pub name: String,
+}
+
+/// Une carte complète, vue par le MJ.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapView {
+    pub map: GameMap,
+    /// Du dessous au-dessus.
+    pub layers: Vec<MapLayer>,
+    /// Dans l'ordre d'affichage.
+    pub elements: Vec<MapElement>,
+    /// Tuiles du fond (vide sans fond ou pendant un envoi).
+    pub tiles: Vec<MapTile>,
+    pub fog: MapFog,
+    /// Les joueurs acceptés de la campagne.
+    pub players: Vec<PlayerName>,
+}
+
+/// Début de l'envoi d'un fond : ses dimensions, qui deviennent celles de la
+/// carte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundStart {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// L'univers vu par un joueur : les lieux qui lui sont révélés et les cartes
+/// que le MJ lui montre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerWorldView {
+    pub types: Vec<LocationType>,
+    pub locations: Vec<PlayerLocation>,
+    /// Le lieu d'une carte n'y figure que s'il est révélé.
+    pub maps: Vec<GameMap>,
+}
+
+/// Ce qu'un joueur voit à travers le brouillard d'une carte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlayerFogView {
+    pub grid: FogGrid,
+    pub visible: FogMask,
+}
+
+/// Une carte vue par un joueur : seulement les calques qu'on lui montre, les
+/// éléments non secrets qui touchent une partie révélée, et les tuiles du fond
+/// qui en touchent une.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerMapView {
+    pub map: GameMap,
+    pub layers: Vec<MapLayer>,
+    pub elements: Vec<MapElement>,
+    pub tiles: Vec<MapTile>,
+    /// `None` si la carte n'a pas de brouillard.
+    pub fog: Option<PlayerFogView>,
 }

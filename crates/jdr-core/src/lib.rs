@@ -15,17 +15,21 @@ pub mod campaign;
 pub mod character;
 pub mod dice;
 pub mod export;
+pub mod export_world;
+pub mod fog;
 pub mod history;
 pub mod id;
 pub mod image;
 pub mod inventory;
 pub mod journal;
+pub mod maps;
 pub mod membership;
 pub mod session;
 pub mod sheet;
 pub mod stats;
 pub mod user;
 pub mod validation;
+pub mod world;
 
 pub use abilities::{
     AbilityDefinition, AbilityDraft, AbilityKind, AbilityLine, CharacterAbility, PlayerAbility,
@@ -36,11 +40,12 @@ pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
 pub use character::{Character, CharacterDraft, CharacterProfile};
 pub use dice::{DicePreset, DiceRoll, DiceRules, RollDraft, RollVisibility};
 pub use export::{CampaignExport, ImportError};
+pub use fog::{FogAction, FogAudience, FogChange, FogGrid, FogMask, FogShape, MapFog, PlayerFog};
 pub use history::{ChangeAction, ChangeEntry};
 pub use id::{
     AbilityId, AssetId, BackupId, CampaignId, CharacterId, DiceRollId, EquipmentSlotId,
-    GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LogEntryId, RankId, RankScaleId,
-    StatId, UserId,
+    GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LocationId, LocationTypeId,
+    LogEntryId, MapElementId, MapId, MapLayerId, RankId, RankScaleId, StatId, UserId,
 };
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use inventory::{
@@ -51,6 +56,11 @@ pub use inventory::{
 pub use journal::{
     JournalCategory, JournalEntry, JournalEntryDraft, JournalStatus, JournalVisibility,
 };
+pub use maps::{
+    BackgroundState, ElementContext, ElementDraft, ElementKind, GameMap, GridKind, LayerDraft,
+    LayerKind, LayersDraft, MapDraft, MapElement, MapGrid, MapLayer, MapPoint, MapScale, MapTile,
+    Rect, Shape,
+};
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
 pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};
@@ -60,3 +70,7 @@ pub use stats::{
 };
 pub use user::{Role, User};
 pub use validation::{FieldError, ValidationErrors};
+pub use world::{
+    DangerLevel, Location, LocationDetails, LocationDraft, LocationField, LocationFields,
+    LocationMove, LocationType, LocationTypeDraft, LocationTypesDraft, Neighbor, PlayerLocation,
+};

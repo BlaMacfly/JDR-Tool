@@ -10,6 +10,7 @@ use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id, releas
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::inventory::seed_default_slots;
 use crate::stats::seed_default_sheet;
+use crate::world::seed_default_location_types;
 use crate::{Database, DbError, DbResult};
 
 /// Nombre de tirages tentés avant d'abandonner la génération d'un code unique.
@@ -147,6 +148,7 @@ impl Database {
         .await?;
         seed_default_sheet(&mut tx, id).await?;
         seed_default_slots(&mut tx, id).await?;
+        seed_default_location_types(&mut tx, id).await?;
 
         tx.commit().await?;
         self.campaign(id).await

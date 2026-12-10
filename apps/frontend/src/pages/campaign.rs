@@ -1,6 +1,6 @@
 //! Fiche d'une campagne côté MJ, en onglets : informations, illustration et
 //! export, joueurs et invitation, personnages, statistiques, compétences,
-//! objets, journal, séances, dés, musique d'ambiance, historique.
+//! objets, lieux, journal, séances, dés, musique d'ambiance, historique.
 
 use jdr_core::{
     Ambiance, AssetId, Campaign, CampaignId, CampaignStatus, CampaignUpdate, FieldError,
@@ -23,9 +23,11 @@ use crate::pages::dice::GmDiceTable;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::items::ItemsPanel;
 use crate::pages::journal::{JournalPanel, JournalSide};
+use crate::pages::maps::MapsPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::sessions::SessionsPanel;
 use crate::pages::stats::StatsPanel;
+use crate::pages::world::LocationsPanel;
 
 /// Onglets de la fiche, choisis par le paramètre `onglet` de l'adresse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +38,8 @@ enum Tab {
     Stats,
     Abilities,
     Items,
+    Locations,
+    Maps,
     Journal,
     Sessions,
     Dice,
@@ -44,13 +48,15 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 13] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
         Self::Stats,
         Self::Abilities,
         Self::Items,
+        Self::Locations,
+        Self::Maps,
         Self::Journal,
         Self::Sessions,
         Self::Dice,
@@ -66,6 +72,8 @@ impl Tab {
             Self::Stats => "statistiques",
             Self::Abilities => "competences",
             Self::Items => "objets",
+            Self::Locations => "lieux",
+            Self::Maps => "cartes",
             Self::Journal => "journal",
             Self::Sessions => "seances",
             Self::Dice => "des",
@@ -82,6 +90,8 @@ impl Tab {
             Self::Stats => "Statistiques",
             Self::Abilities => "Compétences",
             Self::Items => "Objets",
+            Self::Locations => "Lieux",
+            Self::Maps => "Cartes",
             Self::Journal => "Journal",
             Self::Sessions => "Séances",
             Self::Dice => "Dés",
@@ -399,6 +409,20 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             <ItemsPanel
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Items)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Locations>
+            <LocationsPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Locations)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Maps>
+            <MapsPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Maps)
             />
         </div>
 

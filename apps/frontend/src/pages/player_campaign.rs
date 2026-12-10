@@ -25,6 +25,7 @@ use crate::pages::abilities::{AbilityList, PlayerAbilitiesEditor};
 use crate::pages::dice::{DiceSide, DiceTable, RollAs};
 use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::journal::{JournalPanel, JournalSide};
+use crate::pages::player_world::{PlayerMapSlot, PlayerWorldPanel, map_open};
 use crate::pages::sheet::{SheetEditor, SheetInputs, SheetView};
 use crate::pages::stats::StatList;
 
@@ -38,9 +39,11 @@ pub fn PlayerCampaignPage() -> impl IntoView {
             Load::Failed(_) => Some(false),
         })
     });
+    // Une carte ouverte prend toute la largeur.
+    let wide = map_open();
 
     view! {
-        <section class="page page-narrow">
+        <section class=move || if wide.get() { "page" } else { "page page-narrow" }>
             <A href="/joueur" attr:class="back-link">"← Espace joueur"</A>
             {move || match state.get() {
                 None => view! { <Loading /> }.into_any(),
@@ -236,6 +239,7 @@ fn PlayerCampaign() -> impl IntoView {
                 })}
             </div>
             <Show when=approved>
+                {move || id.get().map(|campaign| view! { <PlayerMapSlot campaign=campaign /> })}
                 {move || sessions.get().and_then(|(live, next)| {
                     (live.is_some() || next.is_some()).then(|| view! {
                         <SessionNotice live=live next=next />
@@ -281,6 +285,7 @@ fn PlayerCampaign() -> impl IntoView {
                         </Show>
                     </div>
                 })}
+                {move || id.get().map(|campaign| view! { <PlayerWorldPanel campaign=campaign /> })}
                 {move || id.get().map(|campaign| view! {
                     <JournalPanel campaign=campaign side=JournalSide::Player active=Signal::derive(|| true) />
                 })}

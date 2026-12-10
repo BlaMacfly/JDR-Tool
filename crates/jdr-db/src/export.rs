@@ -8,14 +8,18 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use jdr_core::export::{
     EXPORT_FORMAT, EXPORT_VERSION, ExportedAbility, ExportedCampaign, ExportedChange,
-    ExportedCharacter, ExportedCharacterAbility, ExportedCharacterStat, ExportedImage,
-    ExportedInventoryEntry, ExportedItem, ExportedJournalEntry, ExportedModifier, ExportedRank,
-    ExportedRules, ExportedScale, ExportedSession, ExportedSlot, ExportedStat,
+    ExportedCharacter, ExportedCharacterAbility, ExportedCharacterStat, ExportedElement,
+    ExportedImage, ExportedInventoryEntry, ExportedItem, ExportedJournalEntry, ExportedLayer,
+    ExportedLocation, ExportedLocationType, ExportedMap, ExportedModifier, ExportedNeighbor,
+    ExportedRank, ExportedRules, ExportedScale, ExportedSession, ExportedSlot, ExportedStat,
+    ExportedTile, ExportedWorld,
 };
 use jdr_core::{
-    AbilityId, Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId, EquipmentSlotId,
-    GameSessionId, GameSessionStatus, InventoryEntryId, ItemDraft, ItemId, JournalEntryId,
-    RankDraft, RankId, RankScaleDraft, RankScaleId, StatId, StatModifier, StatSheet, User,
+    AbilityId, BackgroundState, Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId,
+    ElementDraft, EquipmentSlotId, GameSessionId, GameSessionStatus, InventoryEntryId, ItemDraft,
+    ItemId, JournalEntryId, LayerDraft, LayersDraft, LocationDraft, LocationId, MapDraft,
+    MapElementId, MapId, RankDraft, RankId, RankScaleDraft, RankScaleId, StatId, StatModifier,
+    StatSheet, User,
 };
 use sqlx::SqliteConnection;
 
@@ -32,7 +36,14 @@ use crate::inventory::{
     insert_item, insert_slot, inventory_of, items_of, seed_default_slots, slots_of,
 };
 use crate::journal::{JournalReader, journal_of};
+use crate::maps::{
+    elements_of, fog_of, insert_element, insert_map, insert_tile, layers_of, maps_of, tiles_of,
+};
 use crate::stats::{character_stats_of, insert_scale, seed_default_sheet, stat_sheet_of};
+use crate::world::{
+    insert_location, insert_location_type, insert_neighbor, location_types_of, locations_of,
+    seed_default_location_types,
+};
 use crate::{Database, DbError, DbResult};
 
 /// Tentatives de tirage d'un code d'accès libre.
@@ -597,7 +608,7 @@ impl Database {
             });
             character_ids.push(character);
         }
-        let character_at = places(character_ids);
+        let character_at = places(character_ids.iter().copied());
 
         let session_rows: Vec<SessionExportRow> = sqlx::query_as(
             "SELECT number, title, status, scheduled_for, opened_at, closed_at, created_at \
@@ -684,6 +695,7 @@ impl Database {
                 })
             })
             .collect::<DbResult<Vec<_>>>()?;
+        let world = world_of(&mut tx, id, &character_ids, &mut images).await?;
         tx.commit().await?;
 
         Ok(CampaignExport {
@@ -706,6 +718,7 @@ impl Database {
             sessions,
             journal,
             history,
+            world: Some(world),
             images: images.exported,
         })
     }
@@ -796,7 +809,6 @@ impl Database {
                 ImportedRules::default()
             }
         };
-
         let mut character_ids = Vec::with_capacity(export.characters.len());
         for character in &export.characters {
             let portrait = match &character.portrait {
@@ -831,6 +843,13 @@ impl Database {
             )
             .await?;
             character_ids.push(character_id);
+        }
+
+        // Univers et cartes ; sans eux (fichier antérieur), les types de
+        // lieux par défaut.
+        match &export.world {
+            Some(world) => import_world(&mut tx, id, world, images, &character_ids).await?,
+            None => seed_default_location_types(&mut tx, id).await?,
         }
 
         for session in &export.sessions {
@@ -904,6 +923,276 @@ impl Database {
         tx.commit().await?;
         self.campaign(id).await
     }
+}
+
+/// Univers et cartes de la campagne, chaque élément désigné par sa place.
+async fn world_of(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    characters: &[CharacterId],
+    images: &mut CampaignImages,
+) -> DbResult<ExportedWorld> {
+    let types = location_types_of(conn, campaign).await?;
+    let type_at = places(types.iter().map(|t| t.id));
+    let locations = locations_of(conn, campaign).await?;
+    let location_at = places(locations.iter().map(|l| l.id));
+    let maps = maps_of(conn, campaign).await?;
+    let map_at = places(maps.iter().map(|m| m.id));
+    let character_at = places(characters.iter().copied());
+
+    let mut exported_locations = Vec::with_capacity(locations.len());
+    for (index, location) in locations.into_iter().enumerate() {
+        exported_locations.push(ExportedLocation {
+            // Le parent précède toujours (ordre de l'arbre) ; une base
+            // incohérente range le lieu à la racine.
+            parent: location
+                .parent
+                .and_then(|p| location_at.get(&p).copied())
+                .filter(|&p| p < index),
+            kind: location.kind.and_then(|k| type_at.get(&k).copied()),
+            image: images.reference(location.image.map(|i| i.to_string()).as_deref())?,
+            neighbors: location
+                .neighbors
+                .iter()
+                .filter_map(|n| {
+                    Some(ExportedNeighbor {
+                        location: *location_at.get(&n.location)?,
+                        note: n.note.clone(),
+                    })
+                })
+                .collect(),
+            name: location.name,
+            details: location.details,
+            revealed: location.revealed,
+            player_fields: location.player_fields,
+        });
+    }
+
+    let mut exported_maps = Vec::with_capacity(maps.len());
+    for map in &maps {
+        let layers = layers_of(conn, map.id).await?;
+        let layer_at = places(layers.iter().map(|l| l.id));
+        let mut tiles = Vec::new();
+        // Un fond dont l'envoi n'est pas terminé ne voyage pas.
+        if map.background == BackgroundState::Ready {
+            for tile in tiles_of(conn, map.id).await? {
+                let image = images
+                    .reference(Some(&tile.asset.to_string()))?
+                    .ok_or_else(|| corrupt("map_tiles.asset_id", tile.asset.to_string()))?;
+                tiles.push(ExportedTile {
+                    level: tile.level,
+                    x: tile.x,
+                    y: tile.y,
+                    image,
+                });
+            }
+        }
+        let fog = fog_of(conn, map).await?;
+        let elements = elements_of(conn, map.id)
+            .await?
+            .into_iter()
+            .filter_map(|e| {
+                Some(ExportedElement {
+                    layer: *layer_at.get(&e.layer)?,
+                    kind: e.kind,
+                    points: e.points,
+                    label: e.label,
+                    description: e.description,
+                    color: e.color,
+                    size: Some(e.size),
+                    rotation: e.rotation,
+                    opacity: e.opacity,
+                    location: e.location.and_then(|l| location_at.get(&l).copied()),
+                    target: e.target.and_then(|t| map_at.get(&t).copied()),
+                    character: e.character.and_then(|c| character_at.get(&c).copied()),
+                    secret: e.secret,
+                })
+            })
+            .collect();
+        exported_maps.push(ExportedMap {
+            name: map.name.clone(),
+            location: map.location.and_then(|l| location_at.get(&l).copied()),
+            width: map.width,
+            height: map.height,
+            background_color: map.background_color.clone(),
+            grid: map.grid.clone(),
+            scale: map.scale.clone(),
+            shown_to_players: map.shown_to_players,
+            fog: map.fog,
+            fog_group: Some(fog.group),
+            tiles,
+            layers: layers
+                .into_iter()
+                .map(|l| ExportedLayer {
+                    kind: l.kind,
+                    name: l.name,
+                    visible: l.visible,
+                    locked: l.locked,
+                    shown_to_players: l.shown_to_players,
+                })
+                .collect(),
+            elements,
+        });
+    }
+
+    Ok(ExportedWorld {
+        location_types: types
+            .into_iter()
+            .map(|t| ExportedLocationType {
+                name: t.name,
+                icon: t.icon,
+            })
+            .collect(),
+        locations: exported_locations,
+        maps: exported_maps,
+    })
+}
+
+/// Recrée l'univers et les cartes d'un export validé. `characters` : les
+/// personnages créés, dans l'ordre du fichier.
+async fn import_world(
+    conn: &mut SqliteConnection,
+    campaign: CampaignId,
+    world: &ExportedWorld,
+    images: &HashMap<String, NewImage>,
+    characters: &[CharacterId],
+) -> DbResult<()> {
+    let mut type_ids = Vec::with_capacity(world.location_types.len());
+    for (position, kind) in world.location_types.iter().enumerate() {
+        type_ids
+            .push(insert_location_type(conn, campaign, position, &kind.name, &kind.icon).await?);
+    }
+
+    // Lieux dans l'ordre de l'arbre : chacun arrive après son parent, en
+    // dernier parmi ses frères, ce qui reproduit leur ordre.
+    let mut location_ids: Vec<LocationId> = Vec::with_capacity(world.locations.len());
+    for location in &world.locations {
+        let id = LocationId::new();
+        let draft = LocationDraft {
+            parent: location
+                .parent
+                .map(|p| imported(&location_ids, p, "export.world.locations.parent"))
+                .transpose()?,
+            kind: location
+                .kind
+                .map(|k| imported(&type_ids, k, "export.world.locations.kind"))
+                .transpose()?,
+            name: location.name.clone(),
+            details: location.details.clone(),
+            revealed: location.revealed,
+            player_fields: location.player_fields,
+            neighbors: Vec::new(),
+        };
+        insert_location(conn, campaign, id, &draft).await?;
+        if let Some(key) = &location.image {
+            let asset = insert_image(conn, campaign, image_for(images, key)?).await?;
+            sqlx::query("UPDATE locations SET image_id = ? WHERE id = ?")
+                .bind(asset.to_string())
+                .bind(id.to_string())
+                .execute(&mut *conn)
+                .await?;
+        }
+        location_ids.push(id);
+    }
+    for (id, location) in location_ids.iter().zip(&world.locations) {
+        for neighbor in &location.neighbors {
+            let other = imported(
+                &location_ids,
+                neighbor.location,
+                "export.world.locations.neighbors",
+            )?;
+            insert_neighbor(conn, *id, other, &neighbor.note).await?;
+        }
+    }
+
+    // Les cartes d'abord, toutes : un élément peut ouvrir une carte placée
+    // après la sienne.
+    let map_ids: Vec<MapId> = world.maps.iter().map(|_| MapId::new()).collect();
+    let mut layer_ids = Vec::with_capacity(world.maps.len());
+    for (map, &map_id) in world.maps.iter().zip(&map_ids) {
+        let draft = MapDraft {
+            location: map
+                .location
+                .map(|l| imported(&location_ids, l, "export.world.maps.location"))
+                .transpose()?,
+            name: map.name.clone(),
+            width: map.width,
+            height: map.height,
+            background_color: map.background_color.clone(),
+            grid: map.grid.clone(),
+            scale: map.scale.clone(),
+            shown_to_players: map.shown_to_players,
+            fog: map.fog,
+        };
+        let layers = LayersDraft {
+            layers: map
+                .layers
+                .iter()
+                .map(|l| LayerDraft {
+                    id: None,
+                    kind: l.kind,
+                    name: l.name.clone(),
+                    visible: l.visible,
+                    locked: l.locked,
+                    shown_to_players: l.shown_to_players,
+                })
+                .collect(),
+        };
+        layer_ids.push(insert_map(conn, campaign, map_id, &draft, &layers).await?);
+        for tile in &map.tiles {
+            insert_tile(
+                conn,
+                campaign,
+                map_id,
+                (tile.level, tile.x, tile.y),
+                image_for(images, &tile.image)?,
+            )
+            .await?;
+        }
+        if !map.tiles.is_empty() {
+            sqlx::query("UPDATE maps SET background = 'ready' WHERE id = ?")
+                .bind(map_id.to_string())
+                .execute(&mut *conn)
+                .await?;
+        }
+        if let Some(group) = &map.fog_group {
+            sqlx::query("UPDATE maps SET fog_group = ? WHERE id = ?")
+                .bind(group.to_bytes())
+                .bind(map_id.to_string())
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    for ((map, &map_id), layers) in world.maps.iter().zip(&map_ids).zip(&layer_ids) {
+        for element in &map.elements {
+            let draft = ElementDraft {
+                layer: imported(layers, element.layer, "export.world.maps.elements.layer")?,
+                kind: element.kind,
+                points: element.points.clone(),
+                label: element.label.clone(),
+                description: element.description.clone(),
+                color: element.color.clone(),
+                size: element.size,
+                rotation: element.rotation,
+                opacity: element.opacity,
+                location: element
+                    .location
+                    .map(|l| imported(&location_ids, l, "export.world.maps.elements.location"))
+                    .transpose()?,
+                target: element
+                    .target
+                    .map(|t| imported(&map_ids, t, "export.world.maps.elements.target"))
+                    .transpose()?,
+                character: element
+                    .character
+                    .map(|c| imported(characters, c, "export.world.maps.elements.character"))
+                    .transpose()?,
+                secret: element.secret,
+            };
+            insert_element(conn, map_id, MapElementId::new(), &draft).await?;
+        }
+    }
+    Ok(())
 }
 
 fn image_for<'a>(images: &'a HashMap<String, NewImage>, key: &str) -> DbResult<&'a NewImage> {

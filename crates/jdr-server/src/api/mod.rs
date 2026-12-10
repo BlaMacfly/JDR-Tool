@@ -20,11 +20,13 @@ mod images;
 mod items;
 mod join;
 mod journal;
+mod maps;
 mod members;
 mod network;
 mod player;
 mod sessions;
 mod stats;
+mod world;
 
 use axum::extract::FromRequest;
 use axum::response::{IntoResponse, Response};
@@ -74,6 +76,8 @@ pub fn router() -> Router<AppState> {
         .merge(player::routes())
         .merge(sessions::routes())
         .merge(stats::routes())
+        .merge(world::routes())
+        .merge(maps::routes())
         .fallback(unknown_route)
 }
 

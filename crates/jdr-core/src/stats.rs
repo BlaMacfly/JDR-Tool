@@ -437,7 +437,7 @@ pub(crate) fn check_value(errors: &mut Collector, field: &str, value: Option<i32
 }
 
 /// `#RRGGBB`, `rrggbb` ou vide ; renvoie la forme `#rrggbb` (ou vide).
-fn normalize_color(input: &str) -> Option<String> {
+pub(crate) fn normalize_color(input: &str) -> Option<String> {
     let hex = input.trim();
     if hex.is_empty() {
         return Some(String::new());

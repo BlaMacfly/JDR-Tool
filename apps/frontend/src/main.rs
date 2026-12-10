@@ -11,6 +11,7 @@ mod audio;
 mod auth;
 mod components;
 mod js;
+mod map_canvas;
 mod pages;
 
 fn main() {

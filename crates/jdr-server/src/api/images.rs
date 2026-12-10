@@ -10,6 +10,7 @@ use jdr_db::{NewChange, StoredImage};
 use jdr_shared::Empty;
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
+use super::maps::player_sees_world_image;
 use super::player::visible_view;
 use super::{ApiJson, ApiResult};
 use crate::AppState;
@@ -29,17 +30,21 @@ pub fn routes() -> Router<AppState> {
 }
 
 /// Le MJ de la campagne voit toutes ses images ; un joueur, seulement celles
-/// que lui montre sa vue de la campagne.
+/// que lui montre sa vue de la campagne ou de son univers.
 async fn can_see(state: &AppState, headers: &HeaderMap, image: &StoredImage) -> ApiResult<bool> {
     if let Some(gm) = identity(state, headers, Role::Gm).await?
         && state.db.is_campaign_gm(image.campaign_id, gm.id).await?
     {
         return Ok(true);
     }
-    if let Some(player) = identity(state, headers, Role::Player).await?
-        && let Some(view) = visible_view(state, image.campaign_id, &player).await?
-    {
-        return Ok(view.images().contains(&image.id));
+    if let Some(player) = identity(state, headers, Role::Player).await? {
+        if let Some(view) = visible_view(state, image.campaign_id, &player).await?
+            && view.images().contains(&image.id)
+        {
+            return Ok(true);
+        }
+        // Images de l'univers : lieux révélés, tuiles des cartes montrées.
+        return player_sees_world_image(state, image, &player).await;
     }
     Ok(false)
 }

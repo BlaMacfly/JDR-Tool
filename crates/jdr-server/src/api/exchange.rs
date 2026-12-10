@@ -13,6 +13,7 @@ use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use jdr_core::export::{ExportHeader, IMPORT_MAX_BYTES, export_file_name};
+use jdr_core::maps::tile_pixels;
 use jdr_core::{Campaign, CampaignExport, ChangeAction, ImportError};
 use jdr_db::{NewChange, NewImage};
 
@@ -122,6 +123,36 @@ fn checked_images(export: &CampaignExport) -> Result<HashMap<String, NewImage>, 
     Ok(images)
 }
 
+/// Chaque tuile d'un fond a exactement la taille que sa place lui donne,
+/// comme à l'envoi depuis l'éditeur.
+fn check_tiles(
+    export: &CampaignExport,
+    images: &HashMap<String, NewImage>,
+) -> Result<(), ImportError> {
+    let Some(world) = &export.world else {
+        return Ok(());
+    };
+    for (index, map) in world.maps.iter().enumerate() {
+        for tile in &map.tiles {
+            let expected = tile_pixels(map.width, map.height, tile.level, tile.x, tile.y);
+            let found = images
+                .get(&tile.image)
+                .map(|image| (image.info.width, image.info.height));
+            if found.is_none() || found != expected {
+                return Err(ImportError::Invalid(format!(
+                    "Carte {} (« {} ») : la tuile du niveau {}, {} × {}, n'a pas la bonne taille.",
+                    index + 1,
+                    map.name,
+                    tile.level,
+                    tile.x,
+                    tile.y
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn import(
     State(state): State<AppState>,
     Gm(gm): Gm,
@@ -158,6 +189,7 @@ async fn import(
         .and_then(CampaignExport::validated)
         .map_err(import_error)?;
     let images = checked_images(&export).map_err(import_error)?;
+    check_tiles(&export, &images).map_err(import_error)?;
     let campaign = state.db.import_campaign(&export, &images, &gm).await?;
     tracing::info!(
         id = %campaign.id,

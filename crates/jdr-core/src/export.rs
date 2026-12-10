@@ -26,6 +26,11 @@ use crate::abilities::{
 use crate::campaign::{CampaignStatus, CampaignUpdate};
 use crate::character::{CharacterDraft, CharacterProfile};
 use crate::dice::DiceRules;
+use crate::export_world::validate_world;
+pub use crate::export_world::{
+    ExportedElement, ExportedLayer, ExportedLocation, ExportedLocationType, ExportedMap,
+    ExportedNeighbor, ExportedTile, ExportedWorld,
+};
 use crate::history::ChangeAction;
 use crate::id::{AbilityId, CharacterId, EquipmentSlotId, ItemId, RankId, RankScaleId, StatId};
 use crate::image::ImageFormat;
@@ -63,7 +68,7 @@ pub const IMPORT_HISTORY_TEXT_MAX_CHARS: usize = 300;
 pub const IMPORT_AUTHOR_MAX_CHARS: usize = 60;
 
 /// Export complet d'une campagne.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CampaignExport {
     /// Toujours [`EXPORT_FORMAT`].
     pub format: String,
@@ -93,6 +98,10 @@ pub struct CampaignExport {
     /// plus récente) sont ignorées à la lecture.
     #[serde(default, deserialize_with = "known_changes")]
     pub history: Vec<ExportedChange>,
+    /// Univers et cartes. Absents des fichiers antérieurs : la campagne
+    /// importée reçoit les types de lieux par défaut.
+    #[serde(default)]
+    pub world: Option<ExportedWorld>,
     /// Images utilisées par la campagne, chacune une seule fois.
     #[serde(default)]
     pub images: Vec<ExportedImage>,
@@ -455,13 +464,28 @@ fn field_label(field: &str) -> &str {
         "grants" => "capacités conférées",
         "inventory" => "inventaire",
         "abilities" => "compétences et capacités",
+        "types" => "types de lieux",
+        "details" => "fiche",
+        "neighbors" => "voisins",
+        "width" => "largeur",
+        "height" => "hauteur",
+        "background_color" => "couleur de fond",
+        "grid" => "grille",
+        "scale" => "échelle",
+        "layers" => "calques",
+        "points" => "points",
+        "label" => "nom affiché",
+        "color" => "couleur",
+        "size" => "taille",
+        "opacity" => "opacité",
+        "character" => "personnage",
         other => other,
     }
 }
 
 /// Les erreurs, lisibles : « nom : … », ou « n° 3 : … » pour le troisième
 /// élément d'une liste.
-fn describe(errors: &ValidationErrors) -> String {
+pub(crate) fn describe(errors: &ValidationErrors) -> String {
     errors
         .fields
         .iter()
@@ -478,7 +502,11 @@ fn describe(errors: &ValidationErrors) -> String {
 }
 
 /// Une image désignée doit figurer dans le fichier.
-fn check_image(keys: &HashSet<&str>, key: Option<&String>, owner: &str) -> Result<(), ImportError> {
+pub(crate) fn check_image(
+    keys: &HashSet<&str>,
+    key: Option<&String>,
+    owner: &str,
+) -> Result<(), ImportError> {
     match key {
         Some(key) if !keys.contains(key.as_str()) => Err(ImportError::Invalid(format!(
             "{owner} : image introuvable dans le fichier ({key})."
@@ -527,7 +555,7 @@ impl Provisional {
     }
 }
 
-fn invalid<T>(message: String) -> Result<T, ImportError> {
+pub(crate) fn invalid<T>(message: String) -> Result<T, ImportError> {
     Err(ImportError::Invalid(message))
 }
 
@@ -1210,6 +1238,12 @@ impl CampaignExport {
             });
         }
 
+        // Univers et cartes.
+        let world = self
+            .world
+            .map(|world| validate_world(world, &keys, characters.len()))
+            .transpose()?;
+
         // Historique : textes courts, rien d'autre à vérifier.
         let clip =
             |text: String| -> String { text.chars().take(IMPORT_HISTORY_TEXT_MAX_CHARS).collect() };
@@ -1235,6 +1269,7 @@ impl CampaignExport {
             sessions,
             journal,
             history,
+            world,
             images: self.images,
         })
     }
@@ -1252,6 +1287,7 @@ impl CampaignExport {
             .chain(self.characters.iter().filter_map(|c| c.portrait.as_ref()))
             .chain(items)
             .map(String::as_str)
+            .chain(self.world.iter().flat_map(ExportedWorld::used_images))
             .collect()
     }
 }
@@ -1366,6 +1402,7 @@ mod tests {
                 detail: String::new(),
                 created_at: DateTime::UNIX_EPOCH,
             }],
+            world: None,
             images: vec![ExportedImage {
                 sha256: KEY.into(),
                 format: ImageFormat::Png,

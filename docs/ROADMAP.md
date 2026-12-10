@@ -17,9 +17,11 @@ invitation par code, accord du MJ, séances, personnages et portraits,
 historique, sauvegardes, export et import, partage sur le réseau local. La
 phase 3 donne aux personnages leur **fiche de jeu** : statistiques
 qualitatives à rangs personnalisables, compétences avec maîtrise, inventaire
-et équipement, journal, dés, et ajoute le son. Le reste du cahier des
-charges — univers et cartes, monde vivant, magie et règles, jeu en temps
-réel — est à venir, dans l'ordre des phases ci-dessous.
+et équipement, journal, dés, et ajoute le son. La phase 4 bâtit l'**univers et
+ses cartes** : arbre des lieux, éditeur de cartes à calques, cartes
+imbriquées, brouillard de guerre, carte vue des joueurs. Le reste du cahier
+des charges — monde vivant, magie et règles, jeu en temps réel — est à venir,
+dans l'ordre des phases ci-dessous.
 
 ## Phase 0 — Analyse et conception ✅
 
@@ -191,16 +193,40 @@ l'application complète).
   notes privées des joueurs ne quittent jamais le serveur ; un fichier
   antérieur s'importe toujours, avec les règles par défaut
 
-## Phase 4 — Univers et cartes ⬜
+## Phase 4 — Univers et cartes ✅
 
-- ⬜ Arbre des lieux à types libres (univers → dimension → … → pièce)
-- ⬜ Fiche de lieu, visibilité par les joueurs
-- ⬜ Éditeur de cartes : import d'image, échelle, dessin, sélection,
-  déplacement, rotation, annulation/rétablissement, grille
-- ⬜ Calques (afficher, masquer, verrouiller)
-- ⬜ Cartes imbriquées et fil d'Ariane
-- ⬜ Brouillard de guerre, par groupe et par joueur
-- ⬜ Banc de mesure des performances sur de grandes cartes
+- ✅ Arbre des lieux à types libres (univers → dimension → … → pièce) :
+  types propres à chaque campagne, hiérarchie d'exemple fournie, lieux et
+  types réordonnés, lieu déplacé sous un autre, 30 niveaux au plus
+- ✅ Fiche de lieu (description, histoire, géographie, population,
+  gouvernement, faction dominante, ressources, niveau de danger, PNJ présents,
+  événements, image, lieux voisins) ; le MJ choisit si les joueurs connaissent
+  le lieu et quelles rubriques ils en lisent. Faction, PNJ et événements sont
+  du texte libre en attendant la phase 5
+- ✅ Éditeur de cartes : import d'image (découpée en tuiles par le
+  navigateur, jusqu'à 16 384 pixels), couleur de fond, grille carrée ou
+  hexagonale, échelle, règle de mesure ; zones, territoires, forêts,
+  montagnes, frontières, routes, rivières, villes, villages, donjons,
+  marqueurs, pions de personnages, textes ; sélection, déplacement,
+  agrandissement, rotation, aimantation à la grille, annulation et
+  rétablissement (des éléments) ; souris, clavier et doigts
+- ✅ Calques (afficher, masquer, verrouiller, montrer aux joueurs, renommer,
+  réordonner, ajouter)
+- ✅ Cartes imbriquées et fil d'Ariane : un élément ouvre la carte d'un lieu
+  plus détaillé, chez le MJ comme chez le joueur (seulement vers une carte
+  montrée)
+- ✅ Brouillard de guerre, par groupe et par joueur : révéler ou masquer par
+  rectangle, ellipse, polygone ou tout ; le serveur n'envoie au joueur que ce
+  qu'il voit (une tuile ou un élément en bordure peut dépasser, voir
+  TECHNICAL_DECISIONS.md §22)
+- ✅ Carte vue du joueur : cartes montrées, lieux connus, déplacement, zoom à
+  deux doigts, règle, fiche d'un élément, part de la carte découverte
+- ✅ Banc de mesure des performances sur de grandes cartes (`/banc/cartes`) :
+  8 000 × 8 000 pixels, 2 000 éléments, 60 images par seconde sur PC et en
+  émulation de téléphone de milieu de gamme après optimisation
+  (TECHNICAL_DECISIONS.md §23). **Pas encore mesuré sur un vrai téléphone**
+- ✅ Export et import de l'univers et des cartes (fond, calques, éléments,
+  brouillard du groupe ; pas le brouillard propre à chaque joueur)
 
 ## Phase 5 — Monde vivant ⬜
 

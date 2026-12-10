@@ -198,12 +198,16 @@ apps/frontend/
     │                     lecture du son)
     ├── audio.rs          réglages du son de l'appareil, bruitages, musique
     │                     d'ambiance suivie par la page affichée
+    ├── map_canvas.rs     moteur de rendu des cartes (canvas 2D) : tuiles,
+    │                     grille, éléments, brouillard, niveaux de détail ;
+    │                     commun à l'éditeur et à la carte du joueur
     └── pages/            accueil, espace MJ (création, import), réglages du MJ,
                           sauvegardes et journal du serveur, fiche campagne en
                           onglets (campagne et export, joueurs, personnages,
-                          statistiques, compétences, objets, journal, séances,
-                          dés, ambiance, historique), espace joueur, campagne
-                          vue du joueur, réglages du son
+                          statistiques, compétences, objets, lieux, cartes,
+                          journal, séances, dés, ambiance, historique), espace
+                          joueur, campagne vue du joueur (univers et cartes
+                          compris), réglages du son, banc de mesure des cartes
 ```
 
 Deux espaces distincts — MJ (`/mj…`) et Joueur (`/joueur…`) — partagent les
@@ -220,16 +224,19 @@ Le découpage suit les responsabilités du cahier des charges. Les crates sont
 créées **quand elles ont du contenu**, pas avant : un workspace rempli de
 coquilles vides ne documente rien.
 
-| Phase | Nouveau module | Emplacement prévu |
+| Phase | Nouveau module | Emplacement |
 |---|---|---|
-| 3 | personnages, rangs qualitatifs, inventaire, équipement, journal | `crates/jdr-character` (pur) |
-| 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | `crates/jdr-world` (pur) + moteur de rendu dans `apps/frontend` |
+| 3 | personnages, rangs qualitatifs, inventaire, équipement, journal | fait : modules de `jdr-core` (`sheet`, `stats`, `abilities`, `inventory`, `journal`) |
+| 4 | lieux hiérarchiques, cartes, calques, brouillard de guerre | fait : modules de `jdr-core` (`world`, `maps`, `fog`, `export_world`) + moteur de rendu `apps/frontend/src/map_canvas.rs` |
 | 5 | PNJ, factions, relations, événements, simulation | `crates/jdr-world`, `crates/jdr-simulation` (pur) |
 | 6 | moteur de règles déclaratif, magie | `crates/jdr-rules` (pur) |
 | 7 | synchronisation temps réel, connexion sans redirection de port | `jdr-shared` (messages), `jdr-server::realtime`, `crates/jdr-relay` |
 
 Chaque moteur (dés, règles, simulation) reste une crate pure : il se teste sans
-serveur ni interface, et tourne à l'identique sur toutes les plateformes.
+serveur ni interface, et tourne à l'identique sur toutes les plateformes. Les
+phases 3 et 4 n'ont pas apporté de moteur mais des types et des règles de
+validation partagés par tous : ils sont restés dans `jdr-core`, déjà pur, où
+une crate de plus n'aurait rien isolé.
 
 ## Chaîne de construction
 
