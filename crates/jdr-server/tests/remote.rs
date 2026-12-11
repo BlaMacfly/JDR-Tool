@@ -198,7 +198,8 @@ async fn joueur_a_distance_et_packs() {
     let page = String::from_utf8_lossy(&page);
     assert!(
         code == StatusCode::OK
-            || (code == StatusCode::SERVICE_UNAVAILABLE && page.contains("Interface non construite")),
+            || (code == StatusCode::SERVICE_UNAVAILABLE
+                && page.contains("Interface non construite")),
         "{code} : {page}"
     );
     assert!(page.contains("<html"));
