@@ -191,10 +191,17 @@ async fn joueur_a_distance_et_packs() {
         .call("POST", routes::AUTH_GM_LOCAL, Some(json!({})))
         .await;
     assert_eq!(code, StatusCode::FORBIDDEN);
-    // L'interface web est servie elle aussi.
+    // L'interface web est servie elle aussi : la page d'entrée, ou la page
+    // « Interface non construite » quand les tests passent avant
+    // `trunk build` (cas de l'intégration continue).
     let (code, page) = bruno.call("GET", "/", None).await;
-    assert_eq!(code, StatusCode::OK);
-    assert!(String::from_utf8_lossy(&page).contains("<html"));
+    let page = String::from_utf8_lossy(&page);
+    assert!(
+        code == StatusCode::OK
+            || (code == StatusCode::SERVICE_UNAVAILABLE && page.contains("Interface non construite")),
+        "{code} : {page}"
+    );
+    assert!(page.contains("<html"));
 
     // Le joueur crée son identité et rejoint la campagne, comme sur place.
     let (code, _) = bruno
