@@ -27,14 +27,14 @@ case "$kind" in
         echo "== Installation du paquet"
         apt-get install -y "$file"
         echo "== Outils de l'essai"
-        apt-get install -y xvfb xauth openbox xdotool imagemagick curl ca-certificates fonts-dejavu-core tar gzip
+        apt-get install -y xvfb xauth openbox xdotool imagemagick curl ca-certificates openssl fonts-dejavu-core tar gzip
         binary=/usr/bin/jdr-tool
         ;;
     rpm)
         echo "== Installation du paquet"
         dnf install -y "$file"
         echo "== Outils de l'essai"
-        dnf install -y xorg-x11-server-Xvfb openbox xdotool ImageMagick dejavu-sans-fonts tar gzip
+        dnf install -y xorg-x11-server-Xvfb openbox xdotool ImageMagick dejavu-sans-fonts tar gzip openssl
         # L'image de Fedora fournit déjà curl, dans une variante qui entre en
         # conflit avec le paquet « curl » : on ne l'installe que s'il manque.
         command -v curl > /dev/null || dnf install -y curl
@@ -44,7 +44,7 @@ case "$kind" in
         # L'AppImage embarque le moteur web ; elle attend du système ce que
         # tout poste de bureau possède déjà (ici : les dépendances de GTK).
         echo "== Bibliothèques de bureau et outils de l'essai"
-        pacman -Syu --noconfirm gtk3 xorg-server-xvfb xorg-xauth openbox xdotool imagemagick curl ttf-dejavu tar gzip
+        pacman -Syu --noconfirm gtk3 xorg-server-xvfb xorg-xauth openbox xdotool imagemagick curl openssl ttf-dejavu tar gzip
         chmod +x "$file"
         # Pas de FUSE dans un conteneur : l'AppImage se décompresse elle-même.
         export APPIMAGE_EXTRACT_AND_RUN=1
