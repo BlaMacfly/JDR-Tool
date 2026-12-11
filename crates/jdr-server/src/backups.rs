@@ -58,7 +58,7 @@ pub struct Backups {
 }
 
 /// Nom de fichier d'une sauvegarde.
-fn file_name(created_at: DateTime<Utc>, kind: BackupKind) -> String {
+pub(crate) fn file_name(created_at: DateTime<Utc>, kind: BackupKind) -> String {
     format!(
         "{PREFIX}{}-{}{SUFFIX}",
         created_at.format("%Y%m%d-%H%M%S-%3f"),

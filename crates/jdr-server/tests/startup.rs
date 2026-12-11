@@ -413,3 +413,56 @@ async fn sharing_problems_are_explained() {
     server.stop().await;
     drop(busy);
 }
+
+/// Une nouvelle version du programme trouve une base laissée par la
+/// précédente : elle en range une copie parmi les sauvegardes, visible du MJ
+/// et inscrite à l'historique, avant de la mettre à jour.
+#[tokio::test]
+async fn an_older_database_is_saved_before_being_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let older = jdr_db::testing::migration_count() - 1;
+    jdr_db::testing::create_older_database(&dir.path().join("jdr-tool.db"), older)
+        .await
+        .unwrap();
+    let config = || ServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        data_dir: dir.path().to_path_buf(),
+        database_url: None,
+        local_gm_login: true,
+        share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
+    };
+    let server = jdr_server::start(config()).await.unwrap();
+    let addr = server.addr();
+    let login = post(addr, "127.0.0.1", "/api/auth/gm/local", "{}", "").await;
+    let cookie = session_cookie(&login);
+    let get = |path: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: {cookie}\r\n\
+             Connection: close\r\n\r\n"
+        )
+    };
+
+    let backups = http(addr, &get("/api/backups")).await;
+    assert!(backups.starts_with("HTTP/1.1 200"), "{backups}");
+    assert!(backups.contains(r#""kind":"before_upgrade""#), "{backups}");
+    let history = http(addr, &get("/api/history")).await;
+    assert!(history.contains("Avant mise à jour"), "{history}");
+    server.stop().await;
+
+    // Au démarrage suivant, la base est à jour : pas de nouvelle copie.
+    let server = jdr_server::start(config()).await.unwrap();
+    server.stop().await;
+    let copies = std::fs::read_dir(dir.path().join("sauvegardes"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with("-avant-mise-a-jour.db")
+        })
+        .count();
+    assert_eq!(copies, 1);
+}

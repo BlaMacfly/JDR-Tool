@@ -9,7 +9,9 @@ use jdr_core::{
     CampaignDraft, CampaignId, ChangeAction, CharacterDraft, CharacterProfile, GameSessionDraft,
     GameSessionStatus, ImageFormat, ImageInfo, MembershipStatus, User,
 };
-use jdr_db::{Backend, BackupProblem, Database, DbError, NewChange, NewImage};
+use jdr_db::{
+    Backend, BackupProblem, Database, DbError, NewChange, NewImage, backup_before_upgrade, testing,
+};
 use sqlx::{ConnectOptions, Connection};
 
 const LIFETIME: chrono::TimeDelta = chrono::TimeDelta::hours(1);
@@ -626,4 +628,85 @@ async fn a_campaign_survives_export_and_import() {
     missing.retain(|key, _| Some(key) == export.campaign.illustration.as_ref());
     assert!(db.import_campaign(&export, &missing, &gm).await.is_err());
     assert_eq!(db.campaigns().await.unwrap().len(), before);
+}
+
+/// Une nouvelle version du programme copie la base avant d'en mettre le
+/// schéma à jour, et seulement dans ce cas.
+#[tokio::test]
+async fn an_older_database_is_copied_before_its_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("jdr-tool.db");
+    let copy = dir.path().join("sauvegardes").join("avant.db");
+
+    // Pas encore de base : rien à copier.
+    assert!(!backup_before_upgrade(&path, &copy).await.unwrap());
+    assert!(!copy.exists());
+
+    // Une base laissée par la version précédente, avec un contenu repérable.
+    let older = testing::migration_count() - 1;
+    testing::create_older_database(&path, older).await.unwrap();
+    {
+        let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&path)
+            .connect()
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE repere (valeur TEXT); INSERT INTO repere VALUES ('avant')")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+    }
+
+    assert!(backup_before_upgrade(&path, &copy).await.unwrap());
+    {
+        let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&copy)
+            .read_only(true)
+            .connect()
+            .await
+            .unwrap();
+        let applied: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            applied as usize, older,
+            "la copie garde le schéma d'origine"
+        );
+        let value: String = sqlx::query_scalar("SELECT valeur FROM repere")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(value, "avant");
+        conn.close().await.unwrap();
+    }
+    // La copie est une sauvegarde valable : une restauration la mettrait à jour.
+    assert!(Database::check_backup(&copy).await.unwrap().is_ok());
+
+    // Mise à jour, puis plus rien à copier.
+    let db = Database::open(&path).await.unwrap();
+    db.close().await;
+    let again = dir.path().join("sauvegardes").join("encore.db");
+    assert!(!backup_before_upgrade(&path, &again).await.unwrap());
+    assert!(!again.exists());
+
+    // Un fichier SQLite étranger à JDR Tool n'est pas copié.
+    let foreign = dir.path().join("etranger.db");
+    {
+        let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&foreign)
+            .create_if_missing(true)
+            .connect()
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE t (x)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+    }
+    let not_copied = dir.path().join("sauvegardes").join("etranger.db");
+    assert!(!backup_before_upgrade(&foreign, &not_copied).await.unwrap());
+    assert!(!not_copied.exists());
 }

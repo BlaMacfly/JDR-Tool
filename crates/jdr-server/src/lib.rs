@@ -32,6 +32,7 @@ use std::time::Duration;
 
 use axum::Router;
 use backups::Backups;
+use jdr_core::ChangeAction;
 use jdr_db::{Database, NewChange};
 use network::Network;
 use packs::Packs;
@@ -132,6 +133,11 @@ pub struct ServerConfig {
 
 /// Ouvre la base du serveur : PostgreSQL si une adresse est donnée, sinon le
 /// fichier SQLite du dossier de données.
+///
+/// Quand une nouvelle version du programme va mettre à jour le schéma d'un
+/// fichier SQLite, une copie en est d'abord rangée parmi les sauvegardes
+/// (« avant mise à jour ») ; si elle échoue, la base n'est pas touchée et
+/// l'ouverture échoue.
 pub async fn open_database(
     data_dir: &std::path::Path,
     database_url: Option<&str>,
@@ -142,7 +148,30 @@ pub async fn open_database(
             tracing::info!("base de données : PostgreSQL");
             Ok(db)
         }
-        None => Database::open(&data_dir.join(DATABASE_FILE)).await,
+        None => {
+            let path = data_dir.join(DATABASE_FILE);
+            let name =
+                backups::file_name(chrono::Utc::now(), jdr_shared::BackupKind::BeforeUpgrade);
+            let copy = data_dir.join(backups::BACKUP_DIR).join(&name);
+            let copied = jdr_db::backup_before_upgrade(&path, &copy)
+                .await
+                .inspect_err(|error| {
+                    tracing::error!(
+                        %error,
+                        "sauvegarde avant mise à jour de la base impossible : base laissée telle quelle"
+                    );
+                })?;
+            let db = Database::open(&path).await?;
+            if copied {
+                tracing::info!(%name, "base mise à jour ; état précédent sauvegardé");
+                let change = NewChange::on_server(None, ChangeAction::BackupCreated, &name)
+                    .with_detail(jdr_shared::BackupKind::BeforeUpgrade.label());
+                if let Err(error) = db.record_change(&change).await {
+                    tracing::error!(%error, "historique : écriture impossible");
+                }
+            }
+            Ok(db)
+        }
     }
 }
 

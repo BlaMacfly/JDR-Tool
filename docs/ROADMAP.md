@@ -355,6 +355,14 @@ internes).
   journal, carte, historique, sauvegarde lue depuis l'extérieur, restauration
   après suppression de la campagne (0,6 s, MJ resté connecté). *Pas encore* :
   sur un vrai serveur distant ; tests PostgreSQL dans l'intégration continue.
+- ✅ **Sauvegarde avant mise à jour** (promise en phase 2, faite ici) : quand
+  une nouvelle version va mettre à jour le schéma d'une base SQLite, la base
+  est d'abord copiée parmi les sauvegardes (« Avant mise à jour »), inscrite à
+  l'historique ; si la copie échoue, rien n'est modifié. *Vérifié* : tests
+  (base laissée par la version précédente copiée avec son contenu et son
+  schéma d'origine, copie acceptée comme sauvegarde, plus de copie une fois à
+  jour, fichier étranger ignoré ; démarrage réel du serveur : sauvegarde
+  listée, historique). *Pas encore* : sous PostgreSQL.
 - ✅ **HTTPS intégré** pour un serveur distant : certificat Let's Encrypt
   obtenu et renouvelé automatiquement (`--acme-domain`), ou certificat fourni
   rechargé quand il change (`--tls-cert`) ; cookies `Secure`, HSTS,

@@ -242,7 +242,7 @@ fn BackupRow(
     let kind_class = match backup.kind {
         BackupKind::Manual => "badge badge-active",
         BackupKind::Automatic => "badge",
-        BackupKind::BeforeRestore => "badge badge-preparation",
+        BackupKind::BeforeRestore | BackupKind::BeforeUpgrade => "badge badge-preparation",
     };
 
     view! {

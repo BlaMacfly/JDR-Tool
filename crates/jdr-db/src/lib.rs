@@ -36,7 +36,7 @@ mod users;
 mod world;
 
 pub use assets::{NewImage, StoredImage};
-pub use backup::BackupProblem;
+pub use backup::{BackupProblem, backup_before_upgrade};
 pub use characters::OwnedCharacter;
 pub use chronicle::{EffectProblem, EventRefusal, SimulationTurn};
 pub use dice::{NewRoll, RollViewer};
@@ -243,6 +243,42 @@ fn tuned(options: SqliteConnectOptions) -> SqliteConnectOptions {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .busy_timeout(Duration::from_secs(5))
+}
+
+/// Outils réservés aux tests (de cette crate et du serveur).
+#[doc(hidden)]
+pub mod testing {
+    use std::borrow::Cow;
+    use std::path::Path;
+
+    use sqlx::migrate::Migrator;
+    use sqlx::sqlite::SqliteConnectOptions;
+
+    use crate::{DbResult, MIGRATOR, prepare, tuned};
+
+    /// Crée une base SQLite au schéma d'une version antérieure du programme :
+    /// seules les `migrations` premières migrations y sont appliquées.
+    pub async fn create_older_database(path: &Path, migrations: usize) -> DbResult<()> {
+        let older = Migrator {
+            migrations: Cow::Owned(MIGRATOR.migrations[..migrations].to_vec()),
+            ignore_missing: MIGRATOR.ignore_missing,
+            locking: MIGRATOR.locking,
+            no_tx: MIGRATOR.no_tx,
+            table_name: MIGRATOR.table_name.clone(),
+            create_schemas: MIGRATOR.create_schemas.clone(),
+        };
+        let options = tuned(
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true),
+        );
+        prepare(&options, &older).await
+    }
+
+    /// Nombre de migrations que connaît ce programme.
+    pub fn migration_count() -> usize {
+        MIGRATOR.migrations.len()
+    }
 }
 
 /// Prépare le fichier de la base avec une connexion seule, avant que le pool

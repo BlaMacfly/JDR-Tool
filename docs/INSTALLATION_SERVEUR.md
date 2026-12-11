@@ -204,12 +204,14 @@ Une sauvegarde passe de SQLite à PostgreSQL et inversement.
   changements, et à chaque arrêt), dans `/var/lib/jdr-tool/sauvegardes`.
   Recopiez-les régulièrement hors de la machine : une sauvegarde sur le même
   disque ne protège pas d'une panne du disque.
-- **Mise à jour** : faites d'abord une sauvegarde (page « Sauvegardes »,
-  **Sauvegarder maintenant**), remplacez `/usr/local/bin/jdr-server`, puis
+- **Mise à jour** : remplacez `/usr/local/bin/jdr-server`, puis
   `sudo systemctl restart jdr-tool`. La base est mise à jour au démarrage, en
   une seule transaction : une mise à jour qui échoue la laisse telle quelle.
   Une version plus ancienne du programme ne sait pas ouvrir une base mise à
-  jour par une plus récente : la sauvegarde permet de revenir en arrière.
+  jour par une plus récente : avec SQLite, une sauvegarde « avant mise à
+  jour » est faite automatiquement pour pouvoir revenir en arrière ; avec
+  PostgreSQL, faites-en une vous-même avant (page « Sauvegardes »,
+  **Sauvegarder maintenant**).
 - **Journal** : `journalctl -u jdr-tool`. L'adresse de la base de données n'y
   figure jamais.
 

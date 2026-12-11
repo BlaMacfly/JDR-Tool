@@ -22,7 +22,9 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{AnyConnection, ConnectOptions, Connection, Row, ValueRef};
 
 use crate::sql::{self, Backend, Flag};
-use crate::{Database, DbError, DbResult, MIGRATOR, prepare, sqlite_file_options, tuned};
+use crate::{
+    Database, DbError, DbResult, MIGRATOR, connect_alone, prepare, sqlite_file_options, tuned,
+};
 
 /// Tables gardées telles quelles lors d'une restauration : les connexions en
 /// cours. Seules celles des personnes présentes dans la sauvegarde survivent.
@@ -39,6 +41,68 @@ pub enum BackupProblem {
     Damaged,
     #[error("cette sauvegarde vient d'une version plus récente de JDR Tool")]
     TooRecent,
+}
+
+/// Copie la base SQLite `path` dans `destination` si son schéma sera mis à
+/// jour à sa prochaine ouverture (nouvelle version du programme), pour pouvoir
+/// revenir en arrière : une version plus ancienne du programme ne sait pas
+/// ouvrir une base mise à jour par une plus récente.
+///
+/// Renvoie `false`, sans rien écrire, si le fichier n'existe pas encore, n'a
+/// pas été créé par JDR Tool, ou si son schéma est déjà à jour. La copie, par
+/// `VACUUM INTO`, est cohérente même après un arrêt brutal (journal WAL
+/// compris) ; elle garde le schéma d'origine, et la restauration la met à
+/// jour comme toute sauvegarde ancienne.
+pub async fn backup_before_upgrade(path: &Path, destination: &Path) -> DbResult<bool> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let mut connection = connect_alone(&tuned(SqliteConnectOptions::new().filename(path))).await?;
+    let pending = pending_migrations(&mut connection).await;
+    let copied = match pending {
+        Ok(0) => Ok(false),
+        Ok(_) => {
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent).map_err(|source| DbError::Corrupt {
+                    context: "dossier des sauvegardes",
+                    detail: source.to_string(),
+                })?;
+            }
+            sqlx::query("VACUUM INTO ?")
+                .bind(path_text(destination)?)
+                .execute(&mut connection)
+                .await
+                .map(|_| true)
+                .map_err(DbError::from)
+        }
+        Err(error) => Err(error),
+    };
+    connection.close().await?;
+    copied
+}
+
+/// Nombre de migrations connues de ce programme et pas encore appliquées ;
+/// zéro pour un fichier qui n'a pas été créé par JDR Tool (rien à protéger).
+async fn pending_migrations(connection: &mut sqlx::SqliteConnection) -> DbResult<usize> {
+    let created_by_us: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
+         AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    if !created_by_us {
+        return Ok(0);
+    }
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations WHERE success")
+            .fetch_all(&mut *connection)
+            .await?;
+    Ok(MIGRATOR
+        .iter()
+        .filter(|migration| {
+            !migration.migration_type.is_down_migration() && !applied.contains(&migration.version)
+        })
+        .count())
 }
 
 /// Échappe un nom de table ou de colonne pour l'insérer dans une requête.

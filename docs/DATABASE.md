@@ -971,7 +971,7 @@ faite sur un moteur se restaure sur l'autre.
   table, lue dans un même instantané (`REPEATABLE READ`) ; les écritures
   continuent pendant la copie. En cas d'échec, le fichier commencé est effacé.
 - **Nom** : `jdr-tool-AAAAMMJJ-HHMMSS-mmm-<origine>.db` (date UTC), origine
-  `auto`, `manuelle` ou `avant-restauration`. Seuls les noms de cette forme
+  `auto`, `manuelle`, `avant-restauration` ou `avant-mise-a-jour`. Seuls les noms de cette forme
   exacte sont listés et acceptés par l'API : un nom ne peut pas désigner un
   autre fichier ni sortir du dossier.
 - **Automatiques** : le serveur se demande toutes les 15 minutes (et dès son
@@ -980,8 +980,15 @@ faite sur un moteur se restaure sur l'autre.
   campagne existe, ou si l'historique contient une modification plus récente
   que la dernière sauvegarde et que celle-ci a au moins 6 heures (sans délai à
   la fermeture). Les 10 plus récentes sont gardées.
-- **Manuelles** et **avant restauration** : gardées jusqu'à ce que le MJ les
-  supprime.
+- **Avant mise à jour** : quand une nouvelle version du programme va mettre à
+  jour le schéma d'une base SQLite, une copie de la base telle qu'elle était
+  est faite d'abord (`VACUUM INTO`), inscrite à l'historique du serveur. Si
+  elle échoue, la base n'est pas touchée et le serveur ne démarre pas. Elle
+  permet de revenir à la version précédente du programme, qui ne sait pas
+  ouvrir une base mise à jour. Pas encore faite sous PostgreSQL : faire une
+  sauvegarde avant de mettre le serveur à jour.
+- **Manuelles**, **avant restauration** et **avant mise à jour** : gardées
+  jusqu'à ce que le MJ les supprime.
 
 ### Restauration
 

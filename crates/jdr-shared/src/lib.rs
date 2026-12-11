@@ -1276,10 +1276,18 @@ pub enum BackupKind {
     Manual,
     /// Faite juste avant une restauration, pour pouvoir l'annuler.
     BeforeRestore,
+    /// Faite au démarrage d'une nouvelle version du programme, juste avant la
+    /// mise à jour du schéma de la base, pour pouvoir revenir en arrière.
+    BeforeUpgrade,
 }
 
 impl BackupKind {
-    pub const ALL: [Self; 3] = [Self::Automatic, Self::Manual, Self::BeforeRestore];
+    pub const ALL: [Self; 4] = [
+        Self::Automatic,
+        Self::Manual,
+        Self::BeforeRestore,
+        Self::BeforeUpgrade,
+    ];
 
     /// Code écrit dans le nom du fichier.
     pub const fn code(self) -> &'static str {
@@ -1287,6 +1295,7 @@ impl BackupKind {
             Self::Automatic => "auto",
             Self::Manual => "manuelle",
             Self::BeforeRestore => "avant-restauration",
+            Self::BeforeUpgrade => "avant-mise-a-jour",
         }
     }
 
@@ -1299,6 +1308,7 @@ impl BackupKind {
             Self::Automatic => "Automatique",
             Self::Manual => "Manuelle",
             Self::BeforeRestore => "Avant restauration",
+            Self::BeforeUpgrade => "Avant mise à jour",
         }
     }
 }
