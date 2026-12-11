@@ -15,7 +15,7 @@ use jdr_core::{
     FactionMember, FactionRelationChange, LocationId, NpcDetails, RelationTerms,
     SimulationSettings, WorldEventDraft, WorldEventId,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, insert_image};
 use crate::chronicle::{effects_json, events_of, replace_links, schedulable, settings_json};
@@ -24,6 +24,7 @@ use crate::export::{CampaignImages, image_for, imported};
 use crate::society::{
     bonds_of, factions_of, insert_bond, insert_faction, relations_of, write_relation,
 };
+use crate::sql;
 use crate::{DbError, DbResult};
 
 fn places<K: Hash + Eq>(keys: impl IntoIterator<Item = K>) -> HashMap<K, usize> {
@@ -60,7 +61,7 @@ pub(crate) fn exported_role(
 /// désigne un personnage absent ou un modèle est laissé de côté, de même
 /// qu'un effet qui vise une chose disparue.
 pub(crate) async fn society_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     characters: &[CharacterId],
     living: &[bool],
@@ -206,7 +207,7 @@ pub(crate) async fn society_of(
         .collect();
     events.reverse();
 
-    let row: Option<(String, i64, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, i64, Option<String>)> = sql::query_as(
         "SELECT settings, turn, last_tick_at FROM world_simulations WHERE campaign_id = ?",
     )
     .bind(campaign.to_string())
@@ -238,7 +239,7 @@ pub(crate) async fn society_of(
 
 /// Le rôle des personnages importés : genre, modèle, révélé, détails, lieu.
 pub(crate) async fn import_roles(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     roles: &[Option<ExportedRole>],
     characters: &[CharacterId],
     locations: &[LocationId],
@@ -249,7 +250,7 @@ pub(crate) async fn import_roles(
             .location
             .map(|l| imported(locations, l, "export.characters.role.location"))
             .transpose()?;
-        sqlx::query(
+        sql::query(
             "UPDATE characters SET kind = ?, template = ?, revealed = ?, location_id = ?, \
              npc = ? WHERE id = ?",
         )
@@ -280,7 +281,7 @@ fn ordered(effect: Effect) -> Effect {
 /// **validé**. Les effets des événements appliqués ne sont pas rejoués : l'état
 /// du monde exporté les contient déjà ; ils gardent de quoi être annulés.
 pub(crate) async fn import_society(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     society: &ExportedSociety,
     images: &HashMap<String, NewImage>,
@@ -319,7 +320,7 @@ pub(crate) async fn import_society(
         let id = insert_faction(conn, campaign, &draft).await?;
         if let Some(key) = &faction.emblem {
             let asset = insert_image(conn, campaign, image_for(images, key)?).await?;
-            sqlx::query("UPDATE factions SET emblem_id = ? WHERE id = ?")
+            sql::query("UPDATE factions SET emblem_id = ? WHERE id = ?")
                 .bind(asset.to_string())
                 .bind(id.to_string())
                 .execute(&mut *conn)
@@ -388,7 +389,7 @@ pub(crate) async fn import_society(
             })
             .collect::<DbResult<Vec<_>>>()?;
         let id = WorldEventId::new();
-        sqlx::query(
+        sql::query(
             "INSERT INTO world_events \
              (id, campaign_id, kind, title, description, date, public, effects, status, origin, \
               rule, turn, created_at, updated_at) \
@@ -438,7 +439,7 @@ pub(crate) async fn import_society(
 
     if let Some(simulation) = &society.simulation {
         // Les tours automatiques repartent de l'import.
-        sqlx::query(
+        sql::query(
             "INSERT INTO world_simulations \
              (campaign_id, settings, turn, scheduled_since, last_tick_at, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?)",

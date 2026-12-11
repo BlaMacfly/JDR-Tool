@@ -105,8 +105,13 @@ impl AppState {
 pub struct ServerConfig {
     /// Adresse d'écoute. Le port `0` laisse le système en choisir un libre.
     pub bind: SocketAddr,
-    /// Dossier où sont stockées la base de données et les fichiers importés.
+    /// Dossier où sont stockées la base de données SQLite, les sauvegardes et
+    /// les réglages.
     pub data_dir: PathBuf,
+    /// Base PostgreSQL (`postgres://utilisateur:mot-de-passe@hôte/base`) à la
+    /// place du fichier SQLite du dossier de données. Pour un serveur installé
+    /// sur une machine distante ; `None` pour l'usage local.
+    pub database_url: Option<String>,
     /// Le MJ peut se connecter sans mot de passe depuis la machine qui exécute
     /// le serveur. Vrai pour l'application de bureau ; à désactiver pour un
     /// serveur placé derrière un relais inverse (nginx, Caddy…) installé sur la
@@ -116,6 +121,22 @@ pub struct ServerConfig {
     /// [`network`]) : [`SHARE_ON_ALL_INTERFACES`] en temps normal. Les tests
     /// utilisent la machine locale, pour ne rien ouvrir au réseau.
     pub share_ip: IpAddr,
+}
+
+/// Ouvre la base du serveur : PostgreSQL si une adresse est donnée, sinon le
+/// fichier SQLite du dossier de données.
+pub async fn open_database(
+    data_dir: &std::path::Path,
+    database_url: Option<&str>,
+) -> Result<Database, jdr_db::DbError> {
+    match database_url {
+        Some(url) => {
+            let db = Database::connect(url).await?;
+            tracing::info!("base de données : PostgreSQL");
+            Ok(db)
+        }
+        None => Database::open(&data_dir.join(DATABASE_FILE)).await,
+    }
 }
 
 /// Partage ouvert sur toutes les cartes réseau.
@@ -279,7 +300,7 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         path: config.data_dir.clone(),
         source,
     })?;
-    let db = Database::open(&config.data_dir.join(DATABASE_FILE)).await?;
+    let db = open_database(&config.data_dir, config.database_url.as_deref()).await?;
     let gm = db.ensure_gm_account().await?;
     let purged = db.purge_expired_sessions().await?;
     if purged > 0 {

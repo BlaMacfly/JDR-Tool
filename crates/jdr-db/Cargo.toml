@@ -19,7 +19,8 @@ tokio.workspace = true
 tracing.workspace = true
 rand = "0.10"
 base64 = "0.22"
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "any", "sqlite", "postgres", "migrate", "macros"] }
 
 [dev-dependencies]
 tempfile = "3"

@@ -8,6 +8,7 @@ use crate::characters::release_characters_of;
 use crate::convert::{
     corrupt, format_timestamp, now, parse_id, parse_optional_timestamp, parse_timestamp,
 };
+use crate::sql;
 use crate::users::UserRow;
 use crate::{Database, DbError, DbResult};
 
@@ -77,7 +78,7 @@ impl Database {
         campaign: CampaignId,
         user: UserId,
     ) -> DbResult<Option<MembershipStatus>> {
-        let status: Option<String> = sqlx::query_scalar(
+        let status: Option<String> = sql::query_scalar(
             "SELECT status FROM campaign_members \
              WHERE campaign_id = ? AND user_id = ? AND role = 'player'",
         )
@@ -101,7 +102,7 @@ impl Database {
     ) -> DbResult<MembershipStatus> {
         let now = now();
         let decided_at = (status == MembershipStatus::Approved).then(|| now.clone());
-        sqlx::query(
+        sql::query(
             "INSERT INTO campaign_members \
              (campaign_id, user_id, role, status, requested_at, decided_at) \
              VALUES (?, ?, 'player', ?, ?, ?) \
@@ -126,7 +127,7 @@ impl Database {
     /// Les joueurs d'une campagne (sans son MJ) : demandes en attente d'abord,
     /// puis joueurs acceptés, refusés et exclus, par ordre d'arrivée.
     pub async fn members(&self, campaign: CampaignId) -> DbResult<Vec<Member>> {
-        let rows: Vec<MemberRow> = sqlx::query_as(concat!(
+        let rows: Vec<MemberRow> = sql::query_as(concat!(
             "SELECT ",
             member_columns!(),
             " FROM campaign_members m JOIN users u ON u.id = m.user_id \
@@ -143,7 +144,7 @@ impl Database {
 
     /// Un joueur de la campagne.
     pub async fn member(&self, campaign: CampaignId, user: UserId) -> DbResult<Member> {
-        let row: Option<MemberRow> = sqlx::query_as(concat!(
+        let row: Option<MemberRow> = sql::query_as(concat!(
             "SELECT ",
             member_columns!(),
             " FROM campaign_members m JOIN users u ON u.id = m.user_id \
@@ -166,7 +167,7 @@ impl Database {
         to: MembershipStatus,
     ) -> DbResult<Member> {
         let mut tx = self.pool.begin().await?;
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE campaign_members SET status = ?, decided_at = ? \
              WHERE campaign_id = ? AND user_id = ? AND role = 'player' AND status = ?",
         )
@@ -192,7 +193,7 @@ impl Database {
     /// Il pourra redemander à la rejoindre.
     pub async fn remove_member(&self, campaign: CampaignId, user: UserId) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
-        let result = sqlx::query(
+        let result = sql::query(
             "DELETE FROM campaign_members \
              WHERE campaign_id = ? AND user_id = ? AND role = 'player'",
         )
@@ -211,7 +212,7 @@ impl Database {
     /// Joueurs acceptés de la campagne : identifiant et nom, par ordre
     /// alphabétique.
     pub async fn approved_players(&self, campaign: CampaignId) -> DbResult<Vec<(UserId, String)>> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
+        let rows: Vec<(String, String)> = sql::query_as(
             "SELECT u.id, u.display_name FROM campaign_members m JOIN users u ON u.id = m.user_id \
              WHERE m.campaign_id = ? AND m.role = 'player' AND m.status = 'approved' \
              ORDER BY u.display_name, u.id",
@@ -227,7 +228,7 @@ impl Database {
     /// Les campagnes d'un joueur, hors exclusions, la plus récemment modifiée
     /// en premier.
     pub async fn player_campaigns(&self, user: UserId) -> DbResult<Vec<PlayerCampaign>> {
-        let rows: Vec<PlayerCampaignRow> = sqlx::query_as(concat!(
+        let rows: Vec<PlayerCampaignRow> = sql::query_as(concat!(
             "SELECT ",
             campaign_columns!(),
             ", m.status AS member_status \
@@ -250,7 +251,7 @@ impl Database {
 
     /// Le maître du jeu de la campagne.
     pub async fn campaign_gm(&self, campaign: CampaignId) -> DbResult<User> {
-        let row: Option<UserRow> = sqlx::query_as(
+        let row: Option<UserRow> = sql::query_as(
             "SELECT u.id, u.display_name, u.role, u.created_at \
              FROM campaign_members m JOIN users u ON u.id = m.user_id \
              WHERE m.campaign_id = ? AND m.role = 'gm' \
@@ -265,7 +266,7 @@ impl Database {
     /// Note la visite d'un joueur (au plus une écriture par minute).
     pub async fn touch_membership(&self, campaign: CampaignId, user: UserId) -> DbResult<()> {
         let now = Utc::now();
-        sqlx::query(
+        sql::query(
             "UPDATE campaign_members SET last_seen_at = ? \
              WHERE campaign_id = ? AND user_id = ? AND role = 'player' \
                AND (last_seen_at IS NULL OR last_seen_at < ?)",
@@ -285,10 +286,10 @@ impl Database {
         &self,
         gm: UserId,
     ) -> DbResult<Vec<(CampaignId, PlayerCounts)>> {
-        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        let rows: Vec<(String, i64, i64)> = sql::query_as(
             "SELECT p.campaign_id, \
-                    SUM(CASE WHEN p.status = 'pending' THEN 1 ELSE 0 END), \
-                    SUM(CASE WHEN p.status = 'approved' THEN 1 ELSE 0 END) \
+                    COUNT(CASE WHEN p.status = 'pending' THEN 1 END), \
+                    COUNT(CASE WHEN p.status = 'approved' THEN 1 END) \
              FROM campaign_members p \
              JOIN campaign_members g ON g.campaign_id = p.campaign_id \
                                     AND g.user_id = ? AND g.role = 'gm' \

@@ -40,8 +40,9 @@ d'abonnement, pas de serveur central.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Jeu en temps réel |
-| Compte du MJ, identités de joueurs sans mot de passe | PostgreSQL pour les serveurs à nombreux joueurs |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Échanges chiffrés (HTTPS) pour un serveur distant |
+| Compte du MJ, identités de joueurs sans mot de passe ; base SQLite en local ou PostgreSQL sur un serveur | |
+| Temps réel : chaque écran suit les changements des autres sans recharger, reconnexion automatique, notifications du MJ ; fiche modifiée à plusieurs sans rien écraser | |
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | |
 | Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores et musiques d'ambiance par genre, choisies par le MJ, réglages du son sur chaque appareil | |

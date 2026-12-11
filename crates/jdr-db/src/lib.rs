@@ -29,6 +29,7 @@ mod packs;
 mod rules;
 mod sessions;
 mod society;
+mod sql;
 mod states;
 mod stats;
 mod users;
@@ -43,6 +44,7 @@ pub use history::{CHANGE_TEXT_MAX_CHARS, NewChange};
 pub use journal::{JournalReader, NewJournalEntry};
 pub use members::PlayerCampaign;
 pub use packs::CAMPAIGN_PACKS_MAX;
+pub use sql::Backend;
 pub use stats::StatUsage;
 pub use users::{DEFAULT_GM_NAME, LOGIN_CODE_LIFETIME};
 
@@ -50,14 +52,22 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
+use sqlx::any::{AnyConnectOptions, AnyPoolOptions};
 use sqlx::migrate::{MigrateError, Migrator};
-use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
-};
-use sqlx::{ConnectOptions, Connection, SqlitePool};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqliteSynchronous};
+use sqlx::{AnyConnection, AnyPool, ConnectOptions, Connection, Executor};
 
-/// Migrations du schéma, embarquées dans le programme.
+/// Migrations du schéma SQLite, embarquées dans le programme.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// Migrations du schéma PostgreSQL. Le premier fichier porte le numéro de la
+/// dernière migration SQLite qu'il reprend : les suivantes avancent ensemble.
+static POSTGRES_MIGRATOR: Migrator = sqlx::migrate!("./migrations-postgres");
+
+/// Variable d'environnement qui fait tourner les tests sur PostgreSQL : chaque
+/// [`Database::in_memory`] y crée alors un schéma neuf. Réservée à une base de
+/// test jetable.
+pub const TEST_POSTGRES_URL: &str = "JDR_TEST_POSTGRES_URL";
 
 /// Erreur d'accès aux données.
 #[derive(Debug, thiserror::Error)]
@@ -88,34 +98,134 @@ pub type DbResult<T> = Result<T, DbError>;
 /// Point d'accès à la base de données. Peu coûteux à cloner.
 #[derive(Debug, Clone)]
 pub struct Database {
-    pool: SqlitePool,
+    pool: AnyPool,
+    backend: Backend,
 }
 
 impl Database {
-    /// Ouvre (ou crée) la base stockée dans le fichier donné et met le schéma à
-    /// jour.
+    /// Ouvre (ou crée) la base SQLite stockée dans le fichier donné et met le
+    /// schéma à jour.
     ///
     /// Plusieurs ouvertures simultanées du même fichier, même neuf, sont sans
     /// risque : chacune attend son tour pour le préparer.
     pub async fn open(path: &Path) -> DbResult<Self> {
+        sqlx::any::install_default_drivers();
         let options = tuned(
             SqliteConnectOptions::new()
                 .filename(path)
                 .create_if_missing(true),
         );
         prepare(&options, &MIGRATOR).await?;
-        let pool = pool(options, 8).await?;
-        Ok(Self { pool })
+        let pool = sqlite_pool(sqlite_file_options(path)?, 8, true).await?;
+        Ok(Self {
+            pool,
+            backend: Backend::Sqlite,
+        })
     }
 
-    /// Base en mémoire, détruite à la fermeture. Destinée aux tests.
+    /// Se connecte à une base PostgreSQL (`postgres://utilisateur:mot-de-passe@hôte/base`)
+    /// et met le schéma à jour.
+    ///
+    /// Plusieurs serveurs qui démarrent ensemble sur la même base sont sans
+    /// risque : la mise à jour du schéma est protégée par un verrou.
+    pub async fn connect(url: &str) -> DbResult<Self> {
+        sqlx::any::install_default_drivers();
+        let options = AnyConnectOptions::from_str(url)?;
+        Self::connect_postgres(options, 16).await
+    }
+
+    async fn connect_postgres(options: AnyConnectOptions, max_connections: u32) -> DbResult<Self> {
+        let pool = AnyPoolOptions::new()
+            .max_connections(max_connections)
+            .min_connections(0)
+            .acquire_timeout(Duration::from_secs(30))
+            .connect_with(options)
+            .await?;
+        if !pool
+            .acquire()
+            .await?
+            .backend_name()
+            .eq_ignore_ascii_case("PostgreSQL")
+        {
+            return Err(DbError::Sqlx(sqlx::Error::Configuration(
+                "l'adresse doit désigner une base PostgreSQL (postgres://…)".into(),
+            )));
+        }
+        POSTGRES_MIGRATOR.run(&pool).await?;
+        tracing::debug!("schéma PostgreSQL à jour");
+        Ok(Self {
+            pool,
+            backend: Backend::Postgres,
+        })
+    }
+
+    /// Base vide détruite à la fermeture. Destinée aux tests.
+    ///
+    /// SQLite en mémoire, ou un schéma neuf dans la base PostgreSQL désignée par
+    /// [`TEST_POSTGRES_URL`] si cette variable est définie.
     pub async fn in_memory() -> DbResult<Self> {
-        let options = tuned(SqliteConnectOptions::from_str("sqlite::memory:")?);
+        sqlx::any::install_default_drivers();
+        if let Ok(url) = std::env::var(TEST_POSTGRES_URL) {
+            return Self::postgres_scratch(&url).await;
+        }
+        let options = AnyConnectOptions::from_str("sqlite::memory:")?;
         // Une base en mémoire n'existe que dans sa connexion : on n'en ouvre
         // qu'une, et c'est elle qui reçoit le schéma.
-        let pool = pool(options, 1).await?;
+        let pool = sqlite_pool(options, 1, false).await?;
         MIGRATOR.run(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            backend: Backend::Sqlite,
+        })
+    }
+
+    /// Schéma PostgreSQL neuf, propre à un test.
+    async fn postgres_scratch(url: &str) -> DbResult<Self> {
+        let options = AnyConnectOptions::from_str(&Self::test_schema(url).await?)?;
+        // Peu de connexions : les tests tournent par centaines en parallèle.
+        Self::connect_postgres(options, 2).await
+    }
+
+    /// Crée un schéma vide dans la base PostgreSQL `url` et rend l'adresse qui
+    /// y mène. Destiné aux tests : chacun travaille ainsi dans sa propre base.
+    pub async fn test_schema(url: &str) -> DbResult<String> {
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        sqlx::any::install_default_drivers();
+        let schema = format!(
+            "jdr_test_{}_{}_{}",
+            std::process::id(),
+            COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            rand::random_range(0..1_000_000u32)
+        );
+        let mut options = AnyConnectOptions::from_str(url)?;
+        let mut conn = AnyConnection::connect_with(&options).await?;
+        sql::query(&format!("CREATE SCHEMA {schema}"))
+            .execute(&mut conn)
+            .await?;
+        conn.close().await?;
+        options
+            .database_url
+            .query_pairs_mut()
+            .append_pair("options", &format!("-c search_path={schema}"));
+        Ok(options.database_url.to_string())
+    }
+
+    /// Moteur de cette base.
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    /// Transaction destinée à lire puis écrire : sous SQLite, elle prend le
+    /// verrou d'écriture dès le début, pour que deux transactions ne lisent pas
+    /// le même état avant d'écrire. Sous PostgreSQL, la lecture doit verrouiller
+    /// ses lignes elle-même (`FOR UPDATE`).
+    pub(crate) async fn begin_write(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Any>, sqlx::Error> {
+        match self.backend {
+            Backend::Sqlite => self.pool.begin_with("BEGIN IMMEDIATE").await,
+            Backend::Postgres => self.pool.begin().await,
+        }
     }
 
     /// Ferme proprement les connexions (vide le journal WAL dans le fichier).
@@ -192,8 +302,37 @@ fn is_busy(error: &sqlx::Error) -> bool {
         .is_some_and(|code| code & 0xFF == 5)
 }
 
-async fn pool(options: SqliteConnectOptions, max_connections: u32) -> DbResult<SqlitePool> {
-    let pool = SqlitePoolOptions::new()
+/// Options du pilote commun pour un fichier SQLite existant.
+///
+/// sqlx ne sait pas toujours écrire l'adresse d'un chemin Windows
+/// (`C:\…`) : on l'écrit ici, chemin encodé en entier.
+pub(crate) fn sqlite_file_options(path: &Path) -> DbResult<AnyConnectOptions> {
+    let text = path.to_str().ok_or_else(|| DbError::Corrupt {
+        context: "chemin de la base",
+        detail: format!("chemin non représentable en UTF-8 : {}", path.display()),
+    })?;
+    let mut encoded = String::with_capacity(text.len() * 2);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~/".contains(&byte) {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(AnyConnectOptions::from_str(&format!(
+        "sqlite:{encoded}?mode=rw"
+    ))?)
+}
+
+/// Pool de connexions SQLite. Les clés étrangères et le délai d'attente d'un
+/// verrou sont ceux de sqlx par défaut (activées, 5 s) ; le mode WAL est déjà
+/// inscrit dans le fichier par [`prepare`].
+async fn sqlite_pool(
+    options: AnyConnectOptions,
+    max_connections: u32,
+    file: bool,
+) -> DbResult<AnyPool> {
+    let pool = AnyPoolOptions::new()
         .max_connections(max_connections)
         // Pas de connexion minimale : le pool en ouvrirait une dans une tâche
         // de fond, parfois en même temps que la première.
@@ -202,6 +341,14 @@ async fn pool(options: SqliteConnectOptions, max_connections: u32) -> DbResult<S
         // la sienne.
         .idle_timeout(None)
         .max_lifetime(None)
+        .after_connect(move |conn, _| {
+            Box::pin(async move {
+                if file {
+                    conn.execute("PRAGMA synchronous = NORMAL").await?;
+                }
+                Ok(())
+            })
+        })
         .connect_with(options)
         .await?;
     Ok(pool)

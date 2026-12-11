@@ -126,11 +126,16 @@ impl TestServer {
 
     pub async fn with_local_login(enabled: bool) -> Self {
         // Une vraie base sur disque, comme en service : les sauvegardes en
-        // dépendent.
+        // dépendent. Ou, si la variable `JDR_TEST_POSTGRES_URL` est définie, un
+        // schéma neuf dans cette base PostgreSQL.
         let dir = Scratch::new();
-        let db = Database::open(&dir.path().join("jdr-tool.db"))
-            .await
-            .unwrap();
+        let db = if std::env::var(jdr_db::TEST_POSTGRES_URL).is_ok() {
+            Database::in_memory().await.unwrap()
+        } else {
+            Database::open(&dir.path().join("jdr-tool.db"))
+                .await
+                .unwrap()
+        };
         db.ensure_gm_account().await.unwrap();
         let backups = Backups::new(dir.path().join("sauvegardes"));
         let network = Network::new(

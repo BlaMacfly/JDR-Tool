@@ -7,13 +7,22 @@
 //!   mise au schéma actuel ; son contenu remplace ensuite celui de la base, table
 //!   par table, dans **une seule transaction** : en cas d'échec rien ne change,
 //!   et le serveur n'a pas à s'arrêter.
+//!
+//! Une sauvegarde est toujours un fichier SQLite, quel que soit le moteur de la
+//! base. Sous PostgreSQL, la sauvegarde recopie chaque table dans un fichier
+//! SQLite neuf, lu dans un instantané cohérent de la base ; la restauration fait
+//! le chemin inverse. Une sauvegarde d'une installation locale se restaure donc
+//! aussi sur un serveur PostgreSQL.
 
 use std::path::{Path, PathBuf};
 
+use futures_util::TryStreamExt;
+use sqlx::any::{AnyRow, AnyTypeInfoKind};
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{AssertSqlSafe, ConnectOptions, Connection, SqliteConnection};
+use sqlx::{AnyConnection, ConnectOptions, Connection, Row, ValueRef};
 
-use crate::{Database, DbError, DbResult, MIGRATOR, prepare, tuned};
+use crate::sql::{self, Backend, Flag};
+use crate::{Database, DbError, DbResult, MIGRATOR, prepare, sqlite_file_options, tuned};
 
 /// Tables gardées telles quelles lors d'une restauration : les connexions en
 /// cours. Seules celles des personnes présentes dans la sauvegarde survivent.
@@ -125,7 +134,10 @@ async fn check_backup_file(path: &Path) -> DbResult<Result<(), BackupProblem>> {
 impl Database {
     /// Écrit une copie cohérente de la base dans `path`, qui ne doit pas exister.
     pub async fn backup_into(&self, path: &Path) -> DbResult<()> {
-        sqlx::query("VACUUM INTO ?")
+        if self.backend == Backend::Postgres {
+            return self.backup_postgres_into(path).await;
+        }
+        sql::query("VACUUM INTO ?")
             .bind(path_text(path)?)
             .execute(&self.pool)
             .await?;
@@ -166,6 +178,7 @@ impl Database {
         remove_database_file(scratch);
         let copied = std::fs::copy(path, scratch).map(|_| ());
         let result = match copied {
+            Ok(()) if self.backend == Backend::Postgres => self.restore_postgres(scratch).await,
             Ok(()) => self.restore_copy(scratch).await,
             Err(error) => Err(DbError::Io(error)),
         };
@@ -179,12 +192,12 @@ impl Database {
         prepare(&options, &MIGRATOR).await?;
 
         let mut conn = self.pool.acquire().await?;
-        sqlx::query("ATTACH DATABASE ? AS restored")
+        sql::query("ATTACH DATABASE ? AS restored")
             .bind(path_text(scratch)?)
             .execute(&mut *conn)
             .await?;
         let copied = copy_attached(&mut conn).await;
-        let detached = sqlx::query("DETACH DATABASE restored")
+        let detached = sql::query("DETACH DATABASE restored")
             .execute(&mut *conn)
             .await;
         if detached.is_err() {
@@ -199,8 +212,8 @@ impl Database {
 }
 
 /// Copie le contenu de la base attachée `restored` dans la base principale.
-async fn copy_attached(conn: &mut SqliteConnection) -> DbResult<()> {
-    let tables: Vec<String> = sqlx::query_scalar(
+async fn copy_attached(conn: &mut AnyConnection) -> DbResult<()> {
+    let tables: Vec<String> = sql::query_scalar(
         "SELECT name FROM main.sqlite_schema \
          WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
          AND name <> '_sqlx_migrations' ORDER BY name",
@@ -211,24 +224,24 @@ async fn copy_attached(conn: &mut SqliteConnection) -> DbResult<()> {
     let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
     // Les clés étrangères ne sont vérifiées qu'à la validation : l'ordre des
     // copies n'a pas d'importance, et un contenu incohérent fait tout échouer.
-    sqlx::query("PRAGMA defer_foreign_keys = ON")
+    sql::query("PRAGMA defer_foreign_keys = ON")
         .execute(&mut *tx)
         .await?;
 
     // Les connexions en cours sont mises de côté : effacer les personnes les
     // effacerait en cascade.
     for table in KEPT_ON_RESTORE {
-        sqlx::query(AssertSqlSafe(format!(
+        sql::query(&format!(
             "CREATE TEMP TABLE {} AS SELECT * FROM main.{}",
             quoted(&format!("kept_{table}")),
             quoted(table)
-        )))
+        ))
         .execute(&mut *tx)
         .await?;
     }
 
     for table in &tables {
-        sqlx::query(AssertSqlSafe(format!("DELETE FROM main.{}", quoted(table))))
+        sql::query(&format!("DELETE FROM main.{}", quoted(table)))
             .execute(&mut *tx)
             .await?;
     }
@@ -240,7 +253,7 @@ async fn copy_attached(conn: &mut SqliteConnection) -> DbResult<()> {
         .partition(|table| KEPT_ON_RESTORE.contains(&table.as_str()));
     for table in restored.into_iter().chain(kept) {
         let columns: Vec<String> =
-            sqlx::query_scalar("SELECT name FROM pragma_table_info(?1, 'main') ORDER BY cid")
+            sql::query_scalar("SELECT name FROM pragma_table_info(?1, 'main') ORDER BY cid")
                 .bind(table)
                 .fetch_all(&mut *tx)
                 .await?;
@@ -258,25 +271,299 @@ async fn copy_attached(conn: &mut SqliteConnection) -> DbResult<()> {
         } else {
             format!("restored.{}", quoted(table))
         };
-        sqlx::query(AssertSqlSafe(format!(
+        sql::query(&format!(
             "INSERT INTO main.{} ({columns}) SELECT {columns} FROM {source}",
             quoted(table)
-        )))
+        ))
         .execute(&mut *tx)
         .await?;
     }
 
     for table in KEPT_ON_RESTORE {
-        sqlx::query(AssertSqlSafe(format!(
+        sql::query(&format!(
             "DROP TABLE temp.{}",
             quoted(&format!("kept_{table}"))
-        )))
+        ))
         .execute(&mut *tx)
         .await?;
     }
 
     tx.commit().await?;
     Ok(())
+}
+
+/// Une valeur lue dans une table, quel que soit le moteur.
+enum Cell {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
+}
+
+/// Type d'une colonne de la table où l'on écrit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Column {
+    /// SQLite : la valeur garde son type ; un booléen devient 0/1.
+    Untyped,
+    Bool,
+    Int,
+    Real,
+    Text,
+    Blob,
+}
+
+impl Column {
+    /// Type PostgreSQL tel que l'écrit `information_schema.columns.data_type`.
+    fn postgres(data_type: &str) -> DbResult<Self> {
+        Ok(match data_type {
+            "boolean" => Self::Bool,
+            "smallint" | "integer" | "bigint" => Self::Int,
+            "real" | "double precision" => Self::Real,
+            "text" | "character varying" => Self::Text,
+            "bytea" => Self::Blob,
+            other => {
+                return Err(DbError::Corrupt {
+                    context: "copie de table",
+                    detail: format!("type de colonne inattendu : {other}"),
+                });
+            }
+        })
+    }
+}
+
+fn read_cell(row: &AnyRow, index: usize) -> DbResult<Cell> {
+    let raw = row.try_get_raw(index)?;
+    if raw.is_null() {
+        return Ok(Cell::Null);
+    }
+    Ok(match raw.type_info().kind() {
+        AnyTypeInfoKind::Bool => Cell::Bool(row.try_get(index)?),
+        kind if kind.is_integer() => Cell::Int(row.try_get(index)?),
+        AnyTypeInfoKind::Real | AnyTypeInfoKind::Double => Cell::Real(row.try_get(index)?),
+        AnyTypeInfoKind::Blob => Cell::Blob(row.try_get(index)?),
+        _ => Cell::Text(row.try_get(index)?),
+    })
+}
+
+/// Lie `cell` au paramètre suivant, converti au type de la colonne visée.
+fn bind_cell<'q>(
+    query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments>,
+    cell: Cell,
+    column: Column,
+) -> DbResult<sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments>> {
+    let mismatch = || DbError::Corrupt {
+        context: "copie de table",
+        detail: format!("valeur incompatible avec une colonne {column:?}"),
+    };
+    Ok(match (column, cell) {
+        (Column::Untyped, Cell::Null) => query.bind(None::<String>),
+        (Column::Untyped | Column::Int, Cell::Bool(b)) => query.bind(i64::from(b)),
+        (Column::Untyped | Column::Int, Cell::Int(n)) => query.bind(n),
+        (Column::Untyped | Column::Real, Cell::Real(x)) => query.bind(x),
+        (Column::Untyped | Column::Text, Cell::Text(t)) => query.bind(t),
+        (Column::Untyped | Column::Blob, Cell::Blob(b)) => query.bind(b),
+        (Column::Bool, Cell::Null) => query.bind(None::<bool>),
+        (Column::Int, Cell::Null) => query.bind(None::<i64>),
+        (Column::Real, Cell::Null) => query.bind(None::<f64>),
+        (Column::Text, Cell::Null) => query.bind(None::<String>),
+        (Column::Blob, Cell::Null) => query.bind(None::<Vec<u8>>),
+        (Column::Bool, Cell::Bool(b)) => query.bind(b),
+        (Column::Bool, Cell::Int(n)) => query.bind(Flag(n != 0).0),
+        (Column::Real, Cell::Int(n)) => query.bind(n as f64),
+        _ => return Err(mismatch()),
+    })
+}
+
+/// Tables de JDR Tool, d'après le schéma d'une base SQLite.
+async fn sqlite_tables(conn: &mut AnyConnection) -> DbResult<Vec<String>> {
+    Ok(sql::query_scalar(
+        "SELECT name FROM sqlite_schema \
+         WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+         AND name <> '_sqlx_migrations' ORDER BY name",
+    )
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+async fn sqlite_columns(conn: &mut AnyConnection, table: &str) -> DbResult<Vec<String>> {
+    Ok(
+        sql::query_scalar("SELECT name FROM pragma_table_info(?1) ORDER BY cid")
+            .bind(table.to_owned())
+            .fetch_all(&mut *conn)
+            .await?,
+    )
+}
+
+/// Recopie les lignes d'une table d'une connexion à l'autre.
+async fn copy_rows(
+    from: &mut AnyConnection,
+    to: &mut AnyConnection,
+    table: &str,
+    columns: &[(String, Column)],
+) -> DbResult<()> {
+    let names = columns
+        .iter()
+        .map(|(name, _)| quoted(name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let slots = (1..=columns.len())
+        .map(|n| format!("${n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let insert = format!("INSERT INTO {} ({names}) VALUES ({slots})", quoted(table));
+    let select = format!("SELECT {names} FROM {}", quoted(table));
+    let mut rows = sql::query(&select).fetch(&mut *from);
+    while let Some(row) = rows.try_next().await? {
+        let mut query = sql::query(&insert);
+        for (index, (_, column)) in columns.iter().enumerate() {
+            query = bind_cell(query, read_cell(&row, index)?, *column)?;
+        }
+        query.execute(&mut *to).await?;
+    }
+    Ok(())
+}
+
+/// Connexion directe à un fichier SQLite, par le pilote commun.
+async fn sqlite_file(path: &Path) -> DbResult<AnyConnection> {
+    Ok(AnyConnection::connect_with(&sqlite_file_options(path)?).await?)
+}
+
+impl Database {
+    /// Sauvegarde d'une base PostgreSQL : un fichier SQLite neuf, au schéma
+    /// actuel, qui reçoit le contenu de chaque table lu dans un même instantané.
+    async fn backup_postgres_into(&self, path: &Path) -> DbResult<()> {
+        if path.exists() {
+            return Err(DbError::Io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} existe déjà", path.display()),
+            )));
+        }
+        let written = async {
+            let options = tuned(
+                SqliteConnectOptions::new()
+                    .filename(path)
+                    .create_if_missing(true),
+            );
+            prepare(&options, &MIGRATOR).await?;
+
+            let mut target = sqlite_file(path).await?;
+            let copied = async {
+                // Chaque ligne vient d'une base cohérente : l'ordre des copies
+                // n'importe pas.
+                sql::query("PRAGMA foreign_keys = OFF")
+                    .execute(&mut target)
+                    .await?;
+                let tables = sqlite_tables(&mut target).await?;
+                let mut source = self
+                    .pool
+                    .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    .await?;
+                let mut tx = target.begin().await?;
+                for table in &tables {
+                    let columns = sqlite_columns(&mut tx, table).await?;
+                    let columns: Vec<_> = columns
+                        .into_iter()
+                        .map(|name| (name, Column::Untyped))
+                        .collect();
+                    copy_rows(&mut source, &mut tx, table, &columns).await?;
+                }
+                tx.commit().await?;
+                source.commit().await?;
+                DbResult::Ok(())
+            }
+            .await;
+            let _ = target.close().await;
+            copied
+        }
+        .await;
+        if written.is_err() {
+            remove_database_file(path);
+        }
+        written
+    }
+
+    /// Restauration dans une base PostgreSQL depuis la copie de travail, déjà
+    /// vérifiée et mise au schéma actuel.
+    async fn restore_postgres(&self, scratch: &Path) -> DbResult<()> {
+        let options = tuned(SqliteConnectOptions::new().filename(scratch));
+        prepare(&options, &MIGRATOR).await?;
+        let mut source = sqlite_file(scratch).await?;
+        let copied = self.copy_into_postgres(&mut source).await;
+        let _ = source.close().await;
+        copied
+    }
+
+    async fn copy_into_postgres(&self, source: &mut AnyConnection) -> DbResult<()> {
+        let tables = sqlite_tables(source).await?;
+        let mut tx = self.pool.begin().await?;
+        // Les clés étrangères ne sont vérifiées qu'à la validation : l'ordre des
+        // copies n'a pas d'importance, et un contenu incohérent fait tout échouer.
+        sql::query("SET CONSTRAINTS ALL DEFERRED")
+            .execute(&mut *tx)
+            .await?;
+        // Les connexions en cours sont mises de côté avant de tout vider.
+        for table in KEPT_ON_RESTORE {
+            sql::query(&format!(
+                "CREATE TEMP TABLE {} ON COMMIT DROP AS SELECT * FROM {}",
+                quoted(&format!("kept_{table}")),
+                quoted(table)
+            ))
+            .execute(&mut *tx)
+            .await?;
+        }
+        let all = tables
+            .iter()
+            .map(|t| quoted(t))
+            .collect::<Vec<_>>()
+            .join(", ");
+        sql::query(&format!("TRUNCATE {all}"))
+            .execute(&mut *tx)
+            .await?;
+
+        for table in &tables {
+            let names = sqlite_columns(source, table).await?;
+            let types: Vec<(String, String)> = sql::query_as(
+                "SELECT CAST(column_name AS TEXT), CAST(data_type AS TEXT) \
+                 FROM information_schema.columns \
+                 WHERE table_schema = current_schema() AND table_name = ?1",
+            )
+            .bind(table.clone())
+            .fetch_all(&mut *tx)
+            .await?;
+            let mut columns = Vec::with_capacity(names.len());
+            for name in names {
+                let data_type = types
+                    .iter()
+                    .find(|(column, _)| *column == name)
+                    .map(|(_, data_type)| data_type.as_str())
+                    .ok_or_else(|| DbError::Corrupt {
+                        context: "copie de table",
+                        detail: format!("colonne {table}.{name} absente de PostgreSQL"),
+                    })?;
+                columns.push((name, Column::postgres(data_type)?));
+            }
+            if KEPT_ON_RESTORE.contains(&table.as_str()) {
+                continue;
+            }
+            copy_rows(source, &mut tx, table, &columns).await?;
+        }
+
+        // Les connexions gardées en dernier : elles ne survivent que pour les
+        // personnes que la sauvegarde connaît.
+        for table in KEPT_ON_RESTORE {
+            sql::query(&format!(
+                "INSERT INTO {} SELECT * FROM {} WHERE user_id IN (SELECT id FROM users)",
+                quoted(table),
+                quoted(&format!("kept_{table}"))
+            ))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

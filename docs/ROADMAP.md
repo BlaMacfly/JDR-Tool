@@ -85,7 +85,7 @@ multiplateforme — est à venir, dans l'ordre des phases ci-dessous.
 - **Une seule instance à la fois** est le cas prévu ; lancer deux fois
   l'application ouvre deux fenêtres sur la même base, sans risque pour les
   données mais sans intérêt.
-- **PostgreSQL** n'est pas encore pris en charge.
+- **PostgreSQL** n'est pas encore pris en charge (fait en phase 7).
 - **Interface en français uniquement.**
 - **Plateformes** : voir le tableau ci-dessous.
 
@@ -345,7 +345,18 @@ internes).
   niveau changé par le MJ et santé par le joueur gardés tous deux, conflit
   sur la santé signalé des deux côtés puis tranché, formulaire non modifié
   mis à jour tout seul.
-- ⬜ Hébergement par le MJ et sur serveur distant, PostgreSQL
+- ✅ **PostgreSQL** : le même serveur ouvre un fichier SQLite (par défaut) ou
+  une base PostgreSQL (`--database-url`, `JDR_DATABASE_URL`), schéma créé et
+  mis à jour au démarrage ; sauvegardes en fichiers SQLite quel que soit le
+  moteur, restaurables de l'un à l'autre (une installation locale passe ainsi
+  sur un serveur). *Vérifié* : toute la suite de `jdr-db` et de `jdr-server`
+  passe sur SQLite et sur PostgreSQL 18.4 (base en français) ; serveur lancé
+  sur PostgreSQL et essayé dans le navigateur : campagne, personnage, lancer,
+  journal, carte, historique, sauvegarde lue depuis l'extérieur, restauration
+  après suppression de la campagne (0,6 s, MJ resté connecté). *Pas encore* :
+  sur un vrai serveur distant ; tests PostgreSQL dans l'intégration continue.
+- ⬜ Hébergement sur serveur distant : chiffrement des échanges (HTTPS),
+  installation sur un VPS
 - ✅ **Connexion sans redirection de port** (crate `jdr-net`, iroh) : code
   d'invitation, percement de NAT avec UPnP/NAT-PMP/PCP, relais public ou
   auto-hébergé quand la connexion directe échoue, reconnexion automatique,

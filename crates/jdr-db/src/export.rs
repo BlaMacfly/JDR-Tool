@@ -28,7 +28,7 @@ use jdr_core::{
     StatSheet, User,
 };
 use jdr_core::{SchoolId, SpellId, StateId};
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::abilities::{abilities_of, character_abilities_of};
 use crate::assets::{NewImage, insert_image, parse_format};
@@ -53,6 +53,7 @@ use crate::magic::{
 use crate::maps::{
     elements_of, fog_of, insert_element, insert_map, insert_tile, layers_of, maps_of, tiles_of,
 };
+use crate::sql::{self, Flag};
 use crate::states::{
     character_states_of, insert_state, seed_default_states, states_of, write_character_states,
 };
@@ -78,7 +79,9 @@ struct CharacterExportRow {
     sheet: String,
     created_at: String,
     kind: String,
+    #[sqlx(try_from = "Flag")]
     template: bool,
+    #[sqlx(try_from = "Flag")]
     revealed: bool,
     location_id: Option<String>,
     npc: String,
@@ -208,14 +211,14 @@ fn in_file_order<K: PartialEq, T>(
 
 /// Écrit les règles d'un export dans la campagne `campaign`.
 async fn import_rules(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     rules: &ExportedRules,
     images: &HashMap<String, NewImage>,
 ) -> DbResult<ImportedRules> {
     let dice = serde_json::to_string(&rules.dice)
         .map_err(|e| corrupt("campaigns.dice_rules", e.to_string()))?;
-    sqlx::query("UPDATE campaigns SET internal_values = ?, dice_rules = ? WHERE id = ?")
+    sql::query("UPDATE campaigns SET internal_values = ?, dice_rules = ? WHERE id = ?")
         .bind(rules.internal_values)
         .bind(dice)
         .bind(campaign.to_string())
@@ -255,7 +258,7 @@ async fn import_rules(
 
     for (position, stat) in rules.stats.iter().enumerate() {
         let id = StatId::new();
-        sqlx::query(
+        sql::query(
             "INSERT INTO stat_definitions \
              (id, campaign_id, scale_id, position, name, description) \
              VALUES (?, ?, ?, ?, ?, ?)",
@@ -275,7 +278,7 @@ async fn import_rules(
     for ability in &rules.abilities {
         let id = AbilityId::new();
         let scale = ability.scale.map(scale_id).transpose()?;
-        sqlx::query(
+        sql::query(
             "INSERT INTO ability_definitions \
                  (id, campaign_id, kind, name, description, scale_id, open_to_players, \
                   created_at, updated_at) \
@@ -337,7 +340,7 @@ async fn import_rules(
         insert_item(conn, campaign, id, &draft).await?;
         if let Some(key) = &item.image {
             let asset = insert_image(conn, campaign, image_for(images, key)?).await?;
-            sqlx::query("UPDATE item_definitions SET image_id = ? WHERE id = ?")
+            sql::query("UPDATE item_definitions SET image_id = ? WHERE id = ?")
                 .bind(asset.to_string())
                 .bind(id.to_string())
                 .execute(&mut *conn)
@@ -449,7 +452,7 @@ async fn import_rules(
     for (school, id) in rules.schools.iter().flatten().zip(&done.schools) {
         if let Some(access) = &school.access {
             let access = condition(access, "export.rules.schools.access")?;
-            sqlx::query("UPDATE magic_schools SET access = ? WHERE id = ?")
+            sql::query("UPDATE magic_schools SET access = ? WHERE id = ?")
                 .bind(store_rule(Some(&access)))
                 .bind(id.to_string())
                 .execute(&mut *conn)
@@ -508,7 +511,7 @@ async fn import_rules(
         for (rank, id) in scale.ranks.iter().zip(ranks) {
             if let Some(placed) = &rank.condition {
                 let rule = condition(placed, "export.rules.scales.ranks.condition")?;
-                sqlx::query("UPDATE ranks SET condition = ? WHERE id = ?")
+                sql::query("UPDATE ranks SET condition = ? WHERE id = ?")
                     .bind(store_rule(Some(&rule)))
                     .bind(id.to_string())
                     .execute(&mut *conn)
@@ -530,7 +533,7 @@ async fn import_rules(
 /// Écrit la fiche (statistiques, capacités, inventaire) d'un personnage
 /// importé.
 async fn import_sheet(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
     source: &ExportedCharacter,
@@ -555,7 +558,7 @@ async fn import_sheet(
         let scale = rules
             .and_then(|rules| rules.stats.get(entry.stat))
             .map(|stat| stat.scale);
-        sqlx::query(
+        sql::query(
             "INSERT INTO character_stats (character_id, stat_id, rank_id, value, updated_at) \
              VALUES (?, ?, ?, ?, ?)",
         )
@@ -572,7 +575,7 @@ async fn import_sheet(
         let scale = rules
             .and_then(|rules| rules.abilities.get(entry.ability))
             .and_then(|ability| ability.scale);
-        sqlx::query(
+        sql::query(
             "INSERT INTO character_abilities \
                  (character_id, ability_id, rank_id, value, note, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?)",
@@ -599,7 +602,7 @@ async fn import_sheet(
             .slot
             .map(|place| imported(&done.slots, place, "export.characters.inventory.slot"))
             .transpose()?;
-        sqlx::query(
+        sql::query(
             "INSERT INTO inventory_entries \
                  (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -657,7 +660,7 @@ impl Database {
         generator: &str,
     ) -> DbResult<CampaignExport> {
         let mut tx = self.pool.begin().await?;
-        let campaign: Campaign = sqlx::query_as::<_, CampaignRow>(concat!(
+        let campaign: Campaign = sql::query_as::<CampaignRow>(concat!(
             "SELECT ",
             campaign_columns!(),
             " FROM campaigns c WHERE c.id = ?"
@@ -668,7 +671,7 @@ impl Database {
         .ok_or(DbError::NotFound)?
         .try_into()?;
 
-        let image_rows: Vec<ImageExportRow> = sqlx::query_as(
+        let image_rows: Vec<ImageExportRow> = sql::query_as(
             "SELECT a.id, a.sha256, a.format, b.data FROM assets a \
              JOIN asset_blobs b ON b.sha256 = a.sha256 WHERE a.campaign_id = ?",
         )
@@ -886,7 +889,7 @@ impl Database {
             states: Some(exported_states),
         };
 
-        let character_rows: Vec<CharacterExportRow> = sqlx::query_as(
+        let character_rows: Vec<CharacterExportRow> = sql::query_as(
             "SELECT c.id, c.name, c.concept, c.description, c.gm_notes, c.portrait_id, \
              u.display_name AS owner_name, c.sheet, c.created_at, c.kind, c.template, \
              c.revealed, c.location_id, c.npc \
@@ -1006,7 +1009,7 @@ impl Database {
         }
         let character_at = places(character_ids.iter().copied());
 
-        let session_rows: Vec<SessionExportRow> = sqlx::query_as(
+        let session_rows: Vec<SessionExportRow> = sql::query_as(
             "SELECT number, title, status, scheduled_for, opened_at, closed_at, created_at \
              FROM game_sessions WHERE campaign_id = ? ORDER BY number",
         )
@@ -1069,13 +1072,12 @@ impl Database {
             });
         }
 
-        let change_rows: Vec<ChangeExportRow> = sqlx::query_as(
+        let change_rows: Vec<ChangeExportRow> = sql::query_as(&format!(
             "SELECT actor_name, action, subject, detail, created_at \
-             FROM change_log WHERE campaign_id = ? \
-             AND action IN (SELECT value FROM json_each(?)) ORDER BY id",
-        )
+             FROM change_log WHERE campaign_id = ? AND action IN {} ORDER BY id",
+            known_actions()
+        ))
         .bind(id.to_string())
-        .bind(known_actions())
         .fetch_all(&mut *tx)
         .await?;
         let history = change_rows
@@ -1170,7 +1172,7 @@ impl Database {
 
         let mut inserted = false;
         for _ in 0..ACCESS_CODE_ATTEMPTS {
-            let result = sqlx::query(
+            let result = sql::query(
                 "INSERT INTO campaigns \
                  (id, name, description, public_description, universe, access_code, status, \
                   join_policy, players_see_party, players_choose_characters, \
@@ -1206,7 +1208,7 @@ impl Database {
             return Err(DbError::AccessCodeExhausted);
         }
 
-        sqlx::query(
+        sql::query(
             "INSERT INTO campaign_members \
              (campaign_id, user_id, role, status, requested_at, decided_at) \
              VALUES (?, ?, 'gm', 'approved', ?, ?)",
@@ -1220,7 +1222,7 @@ impl Database {
 
         if let Some(key) = &source.illustration {
             let asset = insert_image(&mut tx, id, image_for(images, key)?).await?;
-            sqlx::query("UPDATE campaigns SET illustration_id = ? WHERE id = ?")
+            sql::query("UPDATE campaigns SET illustration_id = ? WHERE id = ?")
                 .bind(asset.to_string())
                 .bind(id.to_string())
                 .execute(&mut *tx)
@@ -1244,7 +1246,7 @@ impl Database {
                 None => None,
             };
             let character_id = CharacterId::new();
-            sqlx::query(
+            sql::query(
                 "INSERT INTO characters \
                  (id, campaign_id, name, concept, description, gm_notes, portrait_id, \
                   sheet, created_at, updated_at) \
@@ -1292,7 +1294,7 @@ impl Database {
         }
 
         for session in &export.sessions {
-            sqlx::query(
+            sql::query(
                 "INSERT INTO game_sessions \
                  (id, campaign_id, number, title, status, scheduled_for, opened_at, closed_at, \
                   created_at) \
@@ -1319,7 +1321,7 @@ impl Database {
                 .character
                 .map(|place| imported(&character_ids, place, "export.journal.character"))
                 .transpose()?;
-            sqlx::query(
+            sql::query(
                 "INSERT INTO journal_entries \
                      (id, campaign_id, character_id, author_id, author_name, by_game_master, \
                       category, title, body, visibility, status, created_at, updated_at) \
@@ -1366,7 +1368,7 @@ impl Database {
 
 /// Univers et cartes de la campagne, chaque élément désigné par sa place.
 async fn world_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     characters: &[CharacterId],
     images: &mut CampaignImages,
@@ -1490,7 +1492,7 @@ async fn world_of(
 /// Recrée l'univers et les cartes d'un export validé. `characters` : les
 /// personnages créés, dans l'ordre du fichier.
 async fn import_world(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     world: &ExportedWorld,
     images: &HashMap<String, NewImage>,
@@ -1525,7 +1527,7 @@ async fn import_world(
         insert_location(conn, campaign, id, &draft).await?;
         if let Some(key) = &location.image {
             let asset = insert_image(conn, campaign, image_for(images, key)?).await?;
-            sqlx::query("UPDATE locations SET image_id = ? WHERE id = ?")
+            sql::query("UPDATE locations SET image_id = ? WHERE id = ?")
                 .bind(asset.to_string())
                 .bind(id.to_string())
                 .execute(&mut *conn)
@@ -1589,13 +1591,13 @@ async fn import_world(
             .await?;
         }
         if !map.tiles.is_empty() {
-            sqlx::query("UPDATE maps SET background = 'ready' WHERE id = ?")
+            sql::query("UPDATE maps SET background = 'ready' WHERE id = ?")
                 .bind(map_id.to_string())
                 .execute(&mut *conn)
                 .await?;
         }
         if let Some(group) = &map.fog_group {
-            sqlx::query("UPDATE maps SET fog_group = ? WHERE id = ?")
+            sql::query("UPDATE maps SET fog_group = ? WHERE id = ?")
                 .bind(group.to_bytes())
                 .bind(map_id.to_string())
                 .execute(&mut *conn)
@@ -1644,7 +1646,7 @@ pub(crate) fn image_for<'a>(
 }
 
 async fn record_import(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     gm: &User,
     name: &str,

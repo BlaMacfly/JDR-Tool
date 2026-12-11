@@ -42,8 +42,8 @@ dans [TECHNICAL_DECISIONS.md](TECHNICAL_DECISIONS.md), le modèle de données da
    ┌───────────▼────────────┐      ┌─────────────────────────┐
    │ Persistance            │      │ Protocole               │
    │ crates/jdr-db · SQLx   │      │ crates/jdr-shared       │
-   │ SQLite (PostgreSQL     │      │ types échangés entre    │
-   │ prévu)                 │      │ serveur et interface    │
+   │ SQLite ou PostgreSQL   │      │ types échangés entre    │
+   │ (pilote commun)        │      │ serveur et interface    │
    └───────────┬────────────┘      └────────────┬────────────┘
                │                                │
                └────────────┬───────────────────┘
@@ -100,7 +100,8 @@ de protocole casse la compilation de l'interface au lieu de casser à l'exécuti
 | **Serveur distant** *(phases 2 et 7)* | `jdr-server` sur un VPS | Internet | serveur du MJ |
 
 Dans les trois cas le MJ garde ses données : il n'y a aucun service central, et
-la base est un simple fichier SQLite (PostgreSQL en option pour un serveur).
+la base est un simple fichier SQLite (PostgreSQL en option pour un serveur :
+`--database-url`, voir [DATABASE.md](DATABASE.md)).
 
 Le serveur écoute par défaut sur la machine locale. Ouvert au réseau
 (`--bind 0.0.0.0:7878`), il exige une identité pour toute route qui n'est pas

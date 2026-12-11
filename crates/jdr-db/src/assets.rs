@@ -7,9 +7,10 @@
 //! disparaît quand plus rien ne s'en sert.
 
 use jdr_core::{AssetId, CampaignId, ImageFormat, ImageInfo};
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::convert::{corrupt, now, parse_id};
+use crate::sql;
 use crate::{Database, DbError, DbResult};
 
 /// Image validée, prête à être enregistrée.
@@ -88,11 +89,11 @@ fn to_i64(value: u64) -> i64 {
 
 /// Enregistre une image pour une campagne et renvoie son identifiant.
 pub(crate) async fn insert_image(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     image: &NewImage,
 ) -> DbResult<AssetId> {
-    sqlx::query(
+    sql::query(
         "INSERT INTO asset_blobs (sha256, data) VALUES (?, ?) ON CONFLICT (sha256) DO NOTHING",
     )
     .bind(&image.sha256)
@@ -101,7 +102,7 @@ pub(crate) async fn insert_image(
     .await?;
 
     let id = AssetId::new();
-    sqlx::query(
+    sql::query(
         "INSERT INTO assets \
          (id, campaign_id, sha256, format, byte_size, width, height, created_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -120,8 +121,8 @@ pub(crate) async fn insert_image(
 }
 
 /// Supprime une image, et son contenu si plus rien ne s'en sert.
-pub(crate) async fn delete_image(conn: &mut SqliteConnection, id: AssetId) -> DbResult<()> {
-    sqlx::query("DELETE FROM assets WHERE id = ?")
+pub(crate) async fn delete_image(conn: &mut AnyConnection, id: AssetId) -> DbResult<()> {
+    sql::query("DELETE FROM assets WHERE id = ?")
         .bind(id.to_string())
         .execute(&mut *conn)
         .await?;
@@ -129,8 +130,8 @@ pub(crate) async fn delete_image(conn: &mut SqliteConnection, id: AssetId) -> Db
 }
 
 /// Supprime les contenus d'images que plus aucune image n'utilise.
-pub(crate) async fn release_unused_blobs(conn: &mut SqliteConnection) -> DbResult<()> {
-    sqlx::query(
+pub(crate) async fn release_unused_blobs(conn: &mut AnyConnection) -> DbResult<()> {
+    sql::query(
         "DELETE FROM asset_blobs \
          WHERE NOT EXISTS (SELECT 1 FROM assets a WHERE a.sha256 = asset_blobs.sha256)",
     )
@@ -150,7 +151,7 @@ pub(crate) fn parse_asset_id(
 impl Database {
     /// Une image par son identifiant (sans son contenu).
     pub async fn image(&self, id: AssetId) -> DbResult<StoredImage> {
-        let row: Option<ImageRow> = sqlx::query_as(
+        let row: Option<ImageRow> = sql::query_as(
             "SELECT id, campaign_id, sha256, format, byte_size, width, height \
              FROM assets WHERE id = ?",
         )
@@ -163,7 +164,7 @@ impl Database {
     /// Contenu d'une image.
     pub async fn image_data(&self, image: &StoredImage) -> DbResult<Vec<u8>> {
         let data: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT data FROM asset_blobs WHERE sha256 = ?")
+            sql::query_scalar("SELECT data FROM asset_blobs WHERE sha256 = ?")
                 .bind(&image.sha256)
                 .fetch_optional(&self.pool)
                 .await?;
@@ -172,7 +173,7 @@ impl Database {
 
     /// Nombre de contenus d'images stockés (pour les tests et le diagnostic).
     pub async fn stored_image_blobs(&self) -> DbResult<u64> {
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM asset_blobs")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM asset_blobs")
             .fetch_one(&self.pool)
             .await?;
         Ok(u64::try_from(count).unwrap_or_default())

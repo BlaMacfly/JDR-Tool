@@ -8,10 +8,11 @@ use jdr_core::{
     FactionDetails, FactionDraft, FactionId, FactionKind, FactionMember, FactionRelation,
     FactionRelationChange, LocationId, RelationTerms, Secrecy, Standing,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{corrupt, now, parse_id};
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 #[derive(sqlx::FromRow)]
@@ -24,6 +25,7 @@ struct FactionRow {
     leader_id: Option<String>,
     power: i64,
     stability: i64,
+    #[sqlx(try_from = "Flag")]
     revealed: bool,
 }
 
@@ -63,17 +65,17 @@ fn details_json(details: &FactionDetails) -> DbResult<String> {
 
 /// Les factions d'une campagne, par nom, avec membres et territoire.
 pub(crate) async fn factions_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<Faction>> {
-    let rows: Vec<FactionRow> = sqlx::query_as(
+    let rows: Vec<FactionRow> = sql::query_as(
         "SELECT id, name, kind, emblem_id, details, leader_id, power, stability, revealed \
          FROM factions WHERE campaign_id = ? ORDER BY name, id",
     )
     .bind(campaign.to_string())
     .fetch_all(&mut *conn)
     .await?;
-    let members: Vec<(String, String, String)> = sqlx::query_as(
+    let members: Vec<(String, String, String)> = sql::query_as(
         "SELECT fm.faction_id, fm.character_id, fm.role FROM faction_members fm \
          JOIN factions f ON f.id = fm.faction_id \
          WHERE f.campaign_id = ? ORDER BY fm.faction_id, fm.position",
@@ -88,7 +90,7 @@ pub(crate) async fn factions_of(
             role,
         });
     }
-    let lands: Vec<(String, String)> = sqlx::query_as(
+    let lands: Vec<(String, String)> = sql::query_as(
         "SELECT ft.faction_id, ft.location_id FROM faction_territories ft \
          JOIN factions f ON f.id = ft.faction_id \
          JOIN locations l ON l.id = ft.location_id \
@@ -131,10 +133,10 @@ pub(crate) async fn factions_of(
 
 /// Les relations entre factions d'une campagne, avec qui en connaît la vérité.
 pub(crate) async fn relations_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<FactionRelation>> {
-    let rows: Vec<RelationRow> = sqlx::query_as(
+    let rows: Vec<RelationRow> = sql::query_as(
         "SELECT r.faction_a, r.faction_b, r.standing, r.official, r.value, r.secrecy, r.note \
          FROM faction_relations r JOIN factions f ON f.id = r.faction_a \
          WHERE f.campaign_id = ? ORDER BY r.faction_a, r.faction_b",
@@ -142,7 +144,7 @@ pub(crate) async fn relations_of(
     .bind(campaign.to_string())
     .fetch_all(&mut *conn)
     .await?;
-    let witnesses: Vec<(String, String, String)> = sqlx::query_as(
+    let witnesses: Vec<(String, String, String)> = sql::query_as(
         "SELECT w.faction_a, w.faction_b, w.character_id \
          FROM faction_relation_witnesses w JOIN factions f ON f.id = w.faction_a \
          WHERE f.campaign_id = ? ORDER BY w.character_id",
@@ -191,10 +193,10 @@ pub(crate) async fn relations_of(
 
 /// Les liens entre personnages d'une campagne.
 pub(crate) async fn bonds_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<Bond>> {
-    let rows: Vec<BondRow> = sqlx::query_as(
+    let rows: Vec<BondRow> = sql::query_as(
         "SELECT id, from_id, to_id, kind, intensity, secrecy, note FROM character_bonds \
          WHERE campaign_id = ? ORDER BY created_at, id",
     )
@@ -222,13 +224,13 @@ pub(crate) async fn bonds_of(
 
 /// Inscrit une faction ; saisie **déjà validée**, références vérifiées.
 pub(crate) async fn insert_faction(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &FactionDraft,
 ) -> DbResult<FactionId> {
     let id = FactionId::new();
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO factions \
          (id, campaign_id, name, kind, details, leader_id, power, stability, revealed, \
           created_at, updated_at) \
@@ -254,16 +256,16 @@ pub(crate) async fn insert_faction(
 /// Remplace membres et territoire. Un lieu pris à une autre faction change de
 /// maître.
 async fn replace_members_and_lands(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     id: FactionId,
     draft: &FactionDraft,
 ) -> DbResult<()> {
-    sqlx::query("DELETE FROM faction_members WHERE faction_id = ?")
+    sql::query("DELETE FROM faction_members WHERE faction_id = ?")
         .bind(id.to_string())
         .execute(&mut *conn)
         .await?;
     for (position, member) in draft.members.iter().enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO faction_members (faction_id, character_id, position, role) \
              VALUES (?, ?, ?, ?)",
         )
@@ -274,7 +276,7 @@ async fn replace_members_and_lands(
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query("DELETE FROM faction_territories WHERE faction_id = ?")
+    sql::query("DELETE FROM faction_territories WHERE faction_id = ?")
         .bind(id.to_string())
         .execute(&mut *conn)
         .await?;
@@ -286,13 +288,13 @@ async fn replace_members_and_lands(
 
 /// Donne un lieu à une faction, ou le rend indépendant.
 pub(crate) async fn set_territory(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     location: LocationId,
     faction: Option<FactionId>,
 ) -> DbResult<()> {
     match faction {
         Some(faction) => {
-            sqlx::query(
+            sql::query(
                 "INSERT INTO faction_territories (location_id, faction_id) VALUES (?, ?) \
                  ON CONFLICT (location_id) DO UPDATE SET faction_id = excluded.faction_id",
             )
@@ -302,7 +304,7 @@ pub(crate) async fn set_territory(
             .await?;
         }
         None => {
-            sqlx::query("DELETE FROM faction_territories WHERE location_id = ?")
+            sql::query("DELETE FROM faction_territories WHERE location_id = ?")
                 .bind(location.to_string())
                 .execute(&mut *conn)
                 .await?;
@@ -314,19 +316,19 @@ pub(crate) async fn set_territory(
 /// Fixe (ou retire) une relation ; changement **déjà validé**, paire
 /// rangée, personnages de la campagne.
 pub(crate) async fn write_relation(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     change: &FactionRelationChange,
 ) -> DbResult<()> {
     let (a, b) = (change.a.to_string(), change.b.to_string());
     let Some(terms) = &change.terms else {
-        sqlx::query("DELETE FROM faction_relations WHERE faction_a = ? AND faction_b = ?")
+        sql::query("DELETE FROM faction_relations WHERE faction_a = ? AND faction_b = ?")
             .bind(&a)
             .bind(&b)
             .execute(&mut *conn)
             .await?;
         return Ok(());
     };
-    sqlx::query(
+    sql::query(
         "INSERT INTO faction_relations \
          (faction_a, faction_b, standing, official, value, secrecy, note, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
@@ -345,13 +347,13 @@ pub(crate) async fn write_relation(
     .bind(now())
     .execute(&mut *conn)
     .await?;
-    sqlx::query("DELETE FROM faction_relation_witnesses WHERE faction_a = ? AND faction_b = ?")
+    sql::query("DELETE FROM faction_relation_witnesses WHERE faction_a = ? AND faction_b = ?")
         .bind(&a)
         .bind(&b)
         .execute(&mut *conn)
         .await?;
     for character in &terms.known_by {
-        sqlx::query(
+        sql::query(
             "INSERT INTO faction_relation_witnesses (faction_a, faction_b, character_id) \
              VALUES (?, ?, ?)",
         )
@@ -367,13 +369,13 @@ pub(crate) async fn write_relation(
 /// Inscrit un lien ; saisie **déjà validée**. `Conflict` si la paire a déjà
 /// un lien de ce genre.
 pub(crate) async fn insert_bond(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &BondDraft,
 ) -> DbResult<BondId> {
     let id = BondId::new();
     let now = now();
-    let result = sqlx::query(
+    let result = sql::query(
         "INSERT INTO character_bonds \
          (id, campaign_id, from_id, to_id, kind, intensity, secrecy, note, created_at, \
           updated_at) \
@@ -413,7 +415,7 @@ impl Database {
     }
 
     pub async fn faction_ids(&self, campaign: CampaignId) -> DbResult<HashSet<FactionId>> {
-        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM factions WHERE campaign_id = ?")
+        let ids: Vec<String> = sql::query_scalar("SELECT id FROM factions WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_all(&self.pool)
             .await?;
@@ -426,11 +428,12 @@ impl Database {
         &self,
         campaign: CampaignId,
     ) -> DbResult<HashSet<CharacterId>> {
-        let ids: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM characters WHERE campaign_id = ? AND template = 0")
-                .bind(campaign.to_string())
-                .fetch_all(&self.pool)
-                .await?;
+        let ids: Vec<String> = sql::query_scalar(
+            "SELECT id FROM characters WHERE campaign_id = ? AND template = FALSE",
+        )
+        .bind(campaign.to_string())
+        .fetch_all(&self.pool)
+        .await?;
         ids.iter().map(|id| parse_id("characters.id", id)).collect()
     }
 
@@ -442,7 +445,7 @@ impl Database {
         draft: &FactionDraft,
     ) -> DbResult<Faction> {
         let mut tx = self.pool.begin().await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM factions WHERE campaign_id = ?")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM factions WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_one(&mut *tx)
             .await?;
@@ -462,7 +465,7 @@ impl Database {
         draft: &FactionDraft,
     ) -> DbResult<Faction> {
         let mut tx = self.pool.begin().await?;
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE factions SET name = ?, kind = ?, details = ?, leader_id = ?, power = ?, \
                  stability = ?, revealed = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
@@ -491,13 +494,13 @@ impl Database {
     pub async fn delete_faction(&self, campaign: CampaignId, id: FactionId) -> DbResult<String> {
         let mut tx = self.pool.begin().await?;
         let row: Option<(String, Option<String>)> =
-            sqlx::query_as("SELECT name, emblem_id FROM factions WHERE id = ? AND campaign_id = ?")
+            sql::query_as("SELECT name, emblem_id FROM factions WHERE id = ? AND campaign_id = ?")
                 .bind(id.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *tx)
                 .await?;
         let (name, emblem) = row.ok_or(DbError::NotFound)?;
-        sqlx::query("DELETE FROM factions WHERE id = ?")
+        sql::query("DELETE FROM factions WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await?;
@@ -517,7 +520,7 @@ impl Database {
     ) -> DbResult<Faction> {
         let mut tx = self.pool.begin().await?;
         let old: Option<Option<String>> =
-            sqlx::query_scalar("SELECT emblem_id FROM factions WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT emblem_id FROM factions WHERE id = ? AND campaign_id = ?")
                 .bind(id.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *tx)
@@ -527,7 +530,7 @@ impl Database {
             Some(image) => Some(insert_image(&mut tx, campaign, image).await?),
             None => None,
         };
-        sqlx::query("UPDATE factions SET emblem_id = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE factions SET emblem_id = ?, updated_at = ? WHERE id = ?")
             .bind(new.map(|asset| asset.to_string()))
             .bind(now())
             .bind(id.to_string())
@@ -553,7 +556,7 @@ impl Database {
         change: &FactionRelationChange,
     ) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
-        let found: i64 = sqlx::query_scalar(
+        let found: i64 = sql::query_scalar(
             "SELECT COUNT(*) FROM factions WHERE campaign_id = ? AND id IN (?, ?)",
         )
         .bind(campaign.to_string())
@@ -580,7 +583,7 @@ impl Database {
     pub async fn create_bond(&self, campaign: CampaignId, draft: &BondDraft) -> DbResult<Bond> {
         let mut tx = self.pool.begin().await?;
         let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM character_bonds WHERE campaign_id = ?")
+            sql::query_scalar("SELECT COUNT(*) FROM character_bonds WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_one(&mut *tx)
                 .await?;
@@ -603,7 +606,7 @@ impl Database {
         id: BondId,
         draft: &BondDraft,
     ) -> DbResult<Bond> {
-        let clash: Option<String> = sqlx::query_scalar(
+        let clash: Option<String> = sql::query_scalar(
             "SELECT id FROM character_bonds WHERE from_id = ? AND to_id = ? AND kind = ? \
                AND id <> ?",
         )
@@ -616,7 +619,7 @@ impl Database {
         if clash.is_some() {
             return Err(DbError::Conflict);
         }
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE character_bonds SET from_id = ?, to_id = ?, kind = ?, intensity = ?, \
                  secrecy = ?, note = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
@@ -642,7 +645,7 @@ impl Database {
     }
 
     pub async fn delete_bond(&self, campaign: CampaignId, id: BondId) -> DbResult<()> {
-        let result = sqlx::query("DELETE FROM character_bonds WHERE id = ? AND campaign_id = ?")
+        let result = sql::query("DELETE FROM character_bonds WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
             .execute(&self.pool)

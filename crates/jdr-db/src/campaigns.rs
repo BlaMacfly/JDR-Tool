@@ -10,6 +10,7 @@ use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id, releas
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::inventory::seed_default_slots;
 use crate::magic::seed_default_schools;
+use crate::sql::{self, Flag};
 use crate::states::seed_default_states;
 use crate::stats::seed_default_sheet;
 use crate::world::seed_default_location_types;
@@ -43,8 +44,11 @@ pub(crate) struct CampaignRow {
     access_code: String,
     status: String,
     join_policy: String,
+    #[sqlx(try_from = "Flag")]
     players_see_party: bool,
+    #[sqlx(try_from = "Flag")]
     players_choose_characters: bool,
+    #[sqlx(try_from = "Flag")]
     players_edit_characters: bool,
     player_fields: String,
     illustration_id: Option<String>,
@@ -108,7 +112,7 @@ impl Database {
 
         let mut inserted = false;
         for _ in 0..ACCESS_CODE_ATTEMPTS {
-            let result = sqlx::query(
+            let result = sql::query(
                 "INSERT INTO campaigns \
                  (id, name, description, universe, access_code, status, created_at, updated_at) \
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -137,7 +141,7 @@ impl Database {
             return Err(DbError::AccessCodeExhausted);
         }
 
-        sqlx::query(
+        sql::query(
             "INSERT INTO campaign_members \
              (campaign_id, user_id, role, status, requested_at, decided_at) \
              VALUES (?, ?, 'gm', 'approved', ?, ?)",
@@ -160,7 +164,7 @@ impl Database {
 
     /// Toutes les campagnes du serveur, la plus récemment modifiée en premier.
     pub async fn campaigns(&self) -> DbResult<Vec<Campaign>> {
-        let rows: Vec<CampaignRow> = sqlx::query_as(concat!(
+        let rows: Vec<CampaignRow> = sql::query_as(concat!(
             "SELECT ",
             campaign_columns!(),
             " FROM campaigns c ORDER BY c.updated_at DESC, c.id DESC"
@@ -174,7 +178,7 @@ impl Database {
     /// Les campagnes dont `gm` est le maître du jeu, la plus récemment modifiée
     /// en premier.
     pub async fn campaigns_of_gm(&self, gm: UserId) -> DbResult<Vec<Campaign>> {
-        let rows: Vec<CampaignRow> = sqlx::query_as(concat!(
+        let rows: Vec<CampaignRow> = sql::query_as(concat!(
             "SELECT ",
             campaign_columns!(),
             " FROM campaigns c \
@@ -191,7 +195,7 @@ impl Database {
 
     /// Vrai si `user` est le maître du jeu de la campagne.
     pub async fn is_campaign_gm(&self, campaign: CampaignId, user: UserId) -> DbResult<bool> {
-        let found: Option<i64> = sqlx::query_scalar(
+        let found: Option<i64> = sql::query_scalar(
             "SELECT 1 FROM campaign_members \
              WHERE campaign_id = ? AND user_id = ? AND role = 'gm'",
         )
@@ -204,7 +208,7 @@ impl Database {
 
     /// Une campagne par son identifiant.
     pub async fn campaign(&self, id: CampaignId) -> DbResult<Campaign> {
-        let row: Option<CampaignRow> = sqlx::query_as(concat!(
+        let row: Option<CampaignRow> = sql::query_as(concat!(
             "SELECT ",
             campaign_columns!(),
             " FROM campaigns c WHERE c.id = ?"
@@ -218,7 +222,7 @@ impl Database {
 
     /// Une campagne par son code d'accès.
     pub async fn campaign_by_access_code(&self, code: &AccessCode) -> DbResult<Campaign> {
-        let row: Option<CampaignRow> = sqlx::query_as(concat!(
+        let row: Option<CampaignRow> = sql::query_as(concat!(
             "SELECT ",
             campaign_columns!(),
             " FROM campaigns c WHERE c.access_code = ?"
@@ -236,7 +240,7 @@ impl Database {
         id: CampaignId,
         update: &CampaignUpdate,
     ) -> DbResult<Campaign> {
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE campaigns \
              SET name = ?, description = ?, public_description = ?, universe = ?, status = ?, \
                  updated_at = ? \
@@ -264,7 +268,7 @@ impl Database {
         id: CampaignId,
         access: &CampaignAccess,
     ) -> DbResult<Campaign> {
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE campaigns \
              SET join_policy = ?, players_see_party = ?, players_choose_characters = ?, \
                  players_edit_characters = ?, player_fields = ?, updated_at = ? \
@@ -291,7 +295,7 @@ impl Database {
     pub async fn regenerate_access_code(&self, id: CampaignId) -> DbResult<Campaign> {
         for _ in 0..ACCESS_CODE_ATTEMPTS {
             let result =
-                sqlx::query("UPDATE campaigns SET access_code = ?, updated_at = ? WHERE id = ?")
+                sql::query("UPDATE campaigns SET access_code = ?, updated_at = ? WHERE id = ?")
                     .bind(random_access_code().as_str())
                     .bind(now())
                     .bind(id.to_string())
@@ -316,7 +320,7 @@ impl Database {
     ) -> DbResult<Campaign> {
         let mut tx = self.pool.begin().await?;
         let previous: Option<Option<String>> =
-            sqlx::query_scalar("SELECT illustration_id FROM campaigns WHERE id = ?")
+            sql::query_scalar("SELECT illustration_id FROM campaigns WHERE id = ?")
                 .bind(id.to_string())
                 .fetch_optional(&mut *tx)
                 .await?;
@@ -328,7 +332,7 @@ impl Database {
             Some(image) => Some(insert_image(&mut tx, id, image).await?),
             None => None,
         };
-        sqlx::query("UPDATE campaigns SET illustration_id = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE campaigns SET illustration_id = ?, updated_at = ? WHERE id = ?")
             .bind(illustration.map(|id| id.to_string()))
             .bind(now())
             .bind(id.to_string())
@@ -345,7 +349,7 @@ impl Database {
     /// (joueurs, séances, personnages, images).
     pub async fn delete_campaign(&self, id: CampaignId) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
-        let result = sqlx::query("DELETE FROM campaigns WHERE id = ?")
+        let result = sql::query("DELETE FROM campaigns WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await?;

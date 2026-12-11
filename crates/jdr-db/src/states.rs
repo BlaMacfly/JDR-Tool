@@ -8,9 +8,10 @@ use jdr_core::states::{
     CharacterState, DEFAULT_STATES, STATES_MAX, StateDefinition, StateDraft, StateKind,
 };
 use jdr_core::{CampaignId, CharacterId, StateId};
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::convert::{corrupt, now, parse_id};
+use crate::sql;
 use crate::stats::character_of_campaign;
 use crate::{Database, DbError, DbResult};
 
@@ -27,17 +28,17 @@ struct StateRow {
 
 /// Les états de la campagne, par genre puis par nom, avec leurs effets.
 pub(crate) async fn states_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<StateDefinition>> {
-    let rows: Vec<StateRow> = sqlx::query_as(
+    let rows: Vec<StateRow> = sql::query_as(
         "SELECT id, kind, name, icon, color, description, duration FROM state_definitions \
          WHERE campaign_id = ? ORDER BY lower(name), id",
     )
     .bind(campaign.to_string())
     .fetch_all(&mut *conn)
     .await?;
-    let modifiers: Vec<(String, String, i32, i32)> = sqlx::query_as(
+    let modifiers: Vec<(String, String, i32, i32)> = sql::query_as(
         "SELECT m.state_id, m.stat_id, m.ranks, m.value FROM state_modifiers m \
          JOIN state_definitions s ON s.id = m.state_id \
          WHERE s.campaign_id = ? ORDER BY m.position",
@@ -75,11 +76,11 @@ pub(crate) async fn states_of(
 
 /// Les états d'un personnage, dans l'ordre où ils ont été posés.
 pub(crate) async fn character_states_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
 ) -> DbResult<Vec<CharacterState>> {
-    let rows: Vec<(String, String)> = sqlx::query_as(
+    let rows: Vec<(String, String)> = sql::query_as(
         "SELECT cs.state_id, cs.note FROM character_states cs \
          JOIN state_definitions s ON s.id = cs.state_id \
          WHERE cs.character_id = ? AND s.campaign_id = ? ORDER BY cs.position",
@@ -99,18 +100,18 @@ pub(crate) async fn character_states_of(
 }
 
 async fn write_modifiers(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     state: StateId,
     modifiers: &[StatModifier],
 ) -> DbResult<()> {
-    sqlx::query("DELETE FROM state_modifiers WHERE state_id = ?")
+    sql::query("DELETE FROM state_modifiers WHERE state_id = ?")
         .bind(state.to_string())
         .execute(&mut *conn)
         .await?;
     for (position, modifier) in modifiers.iter().enumerate() {
         // Une statistique supprimée entre-temps : l'effet est abandonné.
-        sqlx::query(
+        sql::query(
             "INSERT INTO state_modifiers (state_id, stat_id, position, ranks, value) \
              SELECT ?, id, ?, ?, ? FROM stat_definitions WHERE id = ? AND campaign_id = ?",
         )
@@ -128,12 +129,12 @@ async fn write_modifiers(
 
 /// Ajoute un état **déjà validé**, sous son identifiant.
 pub(crate) async fn insert_state(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     state: &StateDefinition,
 ) -> DbResult<()> {
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO state_definitions \
              (id, campaign_id, kind, name, icon, color, description, duration, created_at, \
               updated_at) \
@@ -156,18 +157,18 @@ pub(crate) async fn insert_state(
 
 /// Écrit les états d'un personnage (déjà validés), à la place des anciens.
 pub(crate) async fn write_character_states(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
     states: &[CharacterState],
 ) -> DbResult<()> {
     let now = now();
-    sqlx::query("DELETE FROM character_states WHERE character_id = ?")
+    sql::query("DELETE FROM character_states WHERE character_id = ?")
         .bind(character.to_string())
         .execute(&mut *conn)
         .await?;
     for (position, entry) in states.iter().enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO character_states (character_id, state_id, position, note, updated_at) \
              SELECT ?, id, ?, ?, ? FROM state_definitions WHERE id = ? AND campaign_id = ?",
         )
@@ -186,11 +187,11 @@ pub(crate) async fn write_character_states(
 /// Les états proposés à la création d'une campagne, sans effets chiffrés
 /// (le MJ les ajoute selon ses règles). Rien si la campagne en a déjà.
 pub(crate) async fn seed_default_states(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<usize> {
     let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM state_definitions WHERE campaign_id = ?")
+        sql::query_scalar("SELECT COUNT(*) FROM state_definitions WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_one(&mut *conn)
             .await?;
@@ -216,20 +217,26 @@ pub(crate) async fn seed_default_states(
 /// Reporte les états d'un personnage transféré vers ceux de même nom de la
 /// campagne d'arrivée ; le reste est abandonné.
 pub(crate) async fn carry_states_over(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     character: CharacterId,
     from: CampaignId,
     to: CampaignId,
 ) -> DbResult<()> {
-    sqlx::query(
+    sql::query(
+        // Deux états d'origine peuvent mener au même état d'arrivée : le premier
+        // de la liste du personnage l'emporte.
         "INSERT INTO character_states (character_id, state_id, position, note, updated_at) \
-         SELECT cs.character_id, target.id, cs.position, cs.note, ?1 \
-         FROM character_states cs \
-         JOIN state_definitions source ON source.id = cs.state_id AND source.campaign_id = ?2 \
-         JOIN state_definitions target ON target.campaign_id = ?3 \
-                                      AND lower(target.name) = lower(source.name) \
-         WHERE cs.character_id = ?4 \
-         GROUP BY target.id",
+         SELECT character_id, state_id, position, note, ?1 FROM ( \
+           SELECT cs.character_id AS character_id, target.id AS state_id, \
+                  cs.position AS position, cs.note AS note, \
+                  ROW_NUMBER() OVER (PARTITION BY target.id \
+                                     ORDER BY cs.position, cs.state_id) AS rank_in_target \
+           FROM character_states cs \
+           JOIN state_definitions source ON source.id = cs.state_id AND source.campaign_id = ?2 \
+           JOIN state_definitions target ON target.campaign_id = ?3 \
+                                        AND lower(target.name) = lower(source.name) \
+           WHERE cs.character_id = ?4 \
+         ) found WHERE rank_in_target = 1",
     )
     .bind(now())
     .bind(from.to_string())
@@ -237,7 +244,7 @@ pub(crate) async fn carry_states_over(
     .bind(character.to_string())
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
+    sql::query(
         "DELETE FROM character_states WHERE character_id = ? \
          AND state_id IN (SELECT id FROM state_definitions WHERE campaign_id = ?)",
     )
@@ -257,7 +264,7 @@ impl Database {
 
     /// Nombre de personnages qui portent chaque état.
     pub async fn state_usage(&self, campaign: CampaignId) -> DbResult<HashMap<StateId, u32>> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+        let rows: Vec<(String, i64)> = sql::query_as(
             "SELECT cs.state_id, COUNT(*) FROM character_states cs \
              JOIN state_definitions s ON s.id = cs.state_id \
              WHERE s.campaign_id = ? GROUP BY cs.state_id",
@@ -292,7 +299,7 @@ impl Database {
     ) -> DbResult<StateDefinition> {
         let mut tx = self.pool.begin().await?;
         let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM state_definitions WHERE campaign_id = ?")
+            sql::query_scalar("SELECT COUNT(*) FROM state_definitions WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_one(&mut *tx)
                 .await?;
@@ -313,7 +320,7 @@ impl Database {
         draft: &StateDraft,
     ) -> DbResult<StateDefinition> {
         let mut tx = self.pool.begin().await?;
-        let done = sqlx::query(
+        let done = sql::query(
             "UPDATE state_definitions SET kind = ?, name = ?, icon = ?, color = ?, \
                  description = ?, duration = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
@@ -345,7 +352,7 @@ impl Database {
         id: StateId,
     ) -> DbResult<StateDefinition> {
         let state = self.state(campaign, id).await?;
-        sqlx::query("DELETE FROM state_definitions WHERE id = ? AND campaign_id = ?")
+        sql::query("DELETE FROM state_definitions WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
             .execute(&self.pool)
@@ -382,7 +389,7 @@ impl Database {
         let mut tx = self.pool.begin().await?;
         character_of_campaign(&mut tx, campaign, character).await?;
         write_character_states(&mut tx, campaign, character, states).await?;
-        sqlx::query("UPDATE characters SET updated_at = ? WHERE id = ?")
+        sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
             .bind(now())
             .bind(character.to_string())
             .execute(&mut *tx)

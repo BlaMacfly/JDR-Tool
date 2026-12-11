@@ -10,7 +10,6 @@ use jdr_core::ValidationErrors;
 use jdr_core::user::check_new_password;
 use jdr_db::{Database, DbError};
 
-use crate::DATABASE_FILE;
 use crate::auth::hash_password_blocking;
 use crate::error::AppError;
 
@@ -29,19 +28,26 @@ pub enum AdminError {
     Internal(String),
 }
 
-async fn open(data_dir: &Path) -> Result<Database, AdminError> {
+async fn open(data_dir: &Path, database_url: Option<&str>) -> Result<Database, AdminError> {
     std::fs::create_dir_all(data_dir).map_err(|source| AdminError::DataDir {
         path: data_dir.display().to_string(),
         source,
     })?;
-    Ok(Database::open(&data_dir.join(DATABASE_FILE)).await?)
+    Ok(crate::open_database(data_dir, database_url).await?)
 }
 
 /// Définit (avec `Some`) ou supprime (avec `None`) le mot de passe du MJ.
 ///
 /// Toutes les sessions du MJ sont fermées : si le mot de passe a été changé
 /// parce qu'il avait fuité, plus personne n'en profite.
-pub async fn set_gm_password(data_dir: &Path, password: Option<&str>) -> Result<(), AdminError> {
+///
+/// `database_url` : base PostgreSQL du serveur, s'il en emploie une (voir
+/// [`ServerConfig::database_url`](crate::ServerConfig::database_url)).
+pub async fn set_gm_password(
+    data_dir: &Path,
+    database_url: Option<&str>,
+    password: Option<&str>,
+) -> Result<(), AdminError> {
     let hash = match password {
         Some(password) => {
             check_new_password("password", password).map_err(AdminError::Invalid)?;
@@ -58,7 +64,7 @@ pub async fn set_gm_password(data_dir: &Path, password: Option<&str>) -> Result<
         None => None,
     };
 
-    let db = open(data_dir).await?;
+    let db = open(data_dir, database_url).await?;
     let result = async {
         let gm = db.ensure_gm_account().await?;
         db.set_password_hash(gm.id, hash.as_deref()).await?;

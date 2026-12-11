@@ -4,11 +4,38 @@
 
 | Moteur | Usage | État |
 |---|---|---|
-| **SQLite** | mode local, hébergement par le MJ, petites campagnes | pris en charge |
-| **PostgreSQL** | serveur distant, campagnes à nombreux joueurs | prévu (phase 7) |
+| **SQLite** | mode local, hébergement par le MJ, petites campagnes | pris en charge, par défaut |
+| **PostgreSQL** | serveur distant, campagnes à nombreux joueurs | pris en charge (`--database-url`) |
 
 Toute la persistance passe par la crate `jdr-db` ; le reste du logiciel ne voit
-que des types de `jdr-core`. Ajouter PostgreSQL ne touchera donc que cette crate.
+que des types de `jdr-core`. Le même programme parle aux deux moteurs, par le
+pilote commun de sqlx (voir TECHNICAL_DECISIONS.md, décision 28).
+
+### Choisir PostgreSQL
+
+```
+jdr-server --database-url postgres://jdr:mot-de-passe@localhost:5432/jdr
+```
+
+ou la variable d'environnement `JDR_DATABASE_URL` (préférable : une adresse sur
+la ligne de commande est visible des autres utilisateurs de la machine). La base
+doit exister et l'utilisateur pouvoir y créer des tables : le schéma est créé ou
+mis à jour au démarrage, sous un verrou, si bien que plusieurs serveurs qui
+démarrent ensemble ne se gênent pas. Le dossier de données (`--data-dir`) garde
+les sauvegardes et les réglages ; il ne contient plus de base. La commande
+`set-gm-password` accepte la même option.
+
+Pour passer d'une installation locale à un serveur PostgreSQL : faire une
+sauvegarde sur l'installation locale, copier le fichier dans le dossier
+`sauvegardes` du serveur, puis le restaurer depuis la page « Sauvegardes ».
+
+### Réglages PostgreSQL
+
+- 16 connexions au plus par serveur.
+- Clés étrangères `DEFERRABLE` (vérifiées immédiatement en temps normal) : une
+  restauration recopie les tables dans n'importe quel ordre et ne les vérifie
+  qu'à la fin.
+- L'ordre alphabétique suit la collation de la base.
 
 ### Réglages SQLite
 
@@ -36,15 +63,16 @@ instant, le second attend, puis trouve le schéma déjà en place.
 
 ## Conventions du schéma
 
-Elles n'emploient que du SQL commun à SQLite et PostgreSQL, pour que les mêmes
-migrations servent aux deux.
+Elles n'emploient que du SQL commun à SQLite et PostgreSQL : seuls les types
+de colonnes diffèrent d'un moteur à l'autre. Les requêtes, elles, sont les
+mêmes pour les deux.
 
 | Sujet | Convention | Pourquoi |
 |---|---|---|
 | Identifiants | UUID v7, colonne `TEXT`, générés par le serveur | triables dans le temps, uniques entre serveurs (import/export, fusion), jamais devinables par incrément |
 | Dates | `TEXT`, RFC 3339 en UTC, précision fixe à la milliseconde | lisibles, portables, l'ordre alphabétique est l'ordre chronologique |
 | Énumérations | codes `TEXT` stables (`'active'`), contraints par `CHECK` | lisibles en base ; les libellés affichés vivent dans le code |
-| Booléens | `INTEGER` 0/1 avec `CHECK` | commun aux deux moteurs |
+| Booléens | SQLite : `INTEGER` 0/1 avec `CHECK` ; PostgreSQL : `BOOLEAN`. Dans les requêtes, `TRUE` / `FALSE` | chaque moteur a son type ; les mots `TRUE` et `FALSE` valent pour les deux |
 | Données configurables par le MJ | réglages en colonnes `TEXT` contenant du JSON validé par `jdr-core` (règles de dés) ; ce que les personnages référencent (rangs, statistiques) en tables | pas de migration pour un nouveau réglage ; des références garanties par la base (TECHNICAL_DECISIONS.md, décision 16) |
 | Suppression | `ON DELETE CASCADE` depuis `campaigns` | supprimer une campagne supprime tout ce qui lui appartient |
 | Nommage | tables au pluriel, `snake_case`, clé `id`, clés étrangères `<table>_id` | cohérence |
@@ -54,7 +82,12 @@ contraintes SQL sont un second filet, pas le mécanisme principal.
 
 ## Migrations
 
-- Fichiers numérotés dans `crates/jdr-db/migrations/`, appliqués
+- SQLite : `crates/jdr-db/migrations/` ; PostgreSQL :
+  `crates/jdr-db/migrations-postgres/`, dont le premier fichier (`0018_schema.sql`)
+  équivaut aux 18 premières migrations SQLite. **À partir de 0019, chaque
+  migration existe dans les deux dossiers**, sous le même numéro, chacune dans
+  le dialecte de son moteur.
+- Fichiers numérotés, appliqués
   automatiquement et dans l'ordre à l'ouverture de la base (`sqlx::migrate!`),
   tous dans une même transaction : une mise à jour qui échoue laisse la base
   dans l'état où elle était.
@@ -922,18 +955,21 @@ Messages courts du MJ à la table ou à un joueur (migration
 
 ## Sauvegardes
 
-La base est un fichier unique (`jdr-tool.db`, plus ses fichiers `-wal` et
-`-shm` pendant l'exécution) qui contient tout, images comprises. Les
-sauvegardes sont des copies complètes de ce fichier, rangées dans le dossier
+La base contient tout, images comprises. Les sauvegardes sont des **fichiers
+SQLite complets**, quel que soit le moteur, rangés dans le dossier
 `sauvegardes` du dossier de données ; la page « Sauvegardes » de l'espace MJ les
-liste, les crée, les télécharge, les restaure et les supprime.
+liste, les crée, les télécharge, les restaure et les supprime. Une sauvegarde
+faite sur un moteur se restaure sur l'autre.
 
 ### Création
 
-- **À chaud**, par `VACUUM INTO` : une copie cohérente et compacte, faite
-  pendant que le serveur tourne. Les écritures attendent la fin de la copie, les
-  lectures continuent. Le fichier n'est annoncé qu'après avoir vérifié qu'il
-  existe et n'est pas vide.
+- **À chaud**, par `VACUUM INTO` sous SQLite : une copie cohérente et
+  compacte, faite pendant que le serveur tourne. Les écritures attendent la fin
+  de la copie, les lectures continuent. Le fichier n'est annoncé qu'après avoir
+  vérifié qu'il existe et n'est pas vide.
+- Sous PostgreSQL : un fichier SQLite neuf, au schéma actuel, reçoit chaque
+  table, lue dans un même instantané (`REPEATABLE READ`) ; les écritures
+  continuent pendant la copie. En cas d'échec, le fichier commencé est effacé.
 - **Nom** : `jdr-tool-AAAAMMJJ-HHMMSS-mmm-<origine>.db` (date UTC), origine
   `auto`, `manuelle` ou `avant-restauration`. Seuls les noms de cette forme
   exacte sont listés et acceptés par l'API : un nom ne peut pas désigner un
@@ -957,10 +993,13 @@ liste, les crée, les télécharge, les restaure et les supprime.
    restauration peut être annulée en la restaurant à son tour.
 3. Le fichier est recopié à part (`.restauration-en-cours.db`) et mis au schéma
    actuel : une sauvegarde d'une version plus ancienne se restaure.
-4. Cette copie est attachée (`ATTACH`) et son contenu remplace celui de la
-   base, table par table, dans **une seule transaction** (`defer_foreign_keys`
-   pendant la copie) : en cas d'échec, rien ne change. Le serveur n'a pas à
-   s'arrêter.
+4. Son contenu remplace celui de la base, table par table, dans **une seule
+   transaction** : en cas d'échec, rien ne change. Le serveur n'a pas à
+   s'arrêter. Sous SQLite, la copie est attachée (`ATTACH`), clés étrangères
+   vérifiées à la fin (`defer_foreign_keys`) ; sous PostgreSQL, les tables sont
+   vidées (`TRUNCATE`) puis remplies ligne par ligne, chaque valeur convertie au
+   type de sa colonne, clés étrangères vérifiées à la fin (`SET CONSTRAINTS ALL
+   DEFERRED`).
 5. Les connexions en cours (`auth_sessions`, `login_codes`) sont gardées pour
    les personnes présentes dans la sauvegarde : le MJ qui restaure reste
    connecté.

@@ -33,8 +33,9 @@ Sommaire :
 25. [Monde vivant : des personnages d'un autre genre, des effets réversibles, une simulation pure](#25-monde-vivant--des-personnages-dun-autre-genre-des-effets-réversibles-une-simulation-pure)
 26. [Moteur de règles : des conditions et des formules en données](#26-moteur-de-règles--des-conditions-et-des-formules-en-données)
 27. [Temps réel : des avis, pas des données](#27-temps-réel--des-avis-pas-des-données)
-28. [Décisions ouvertes](#28-décisions-ouvertes)
-29. [Risques techniques identifiés](#29-risques-techniques-identifiés)
+28. [PostgreSQL : un seul code, deux moteurs](#28-postgresql--un-seul-code-deux-moteurs)
+29. [Décisions ouvertes](#29-décisions-ouvertes)
+30. [Risques techniques identifiés](#30-risques-techniques-identifiés)
 
 ---
 
@@ -133,7 +134,9 @@ en mémoire.
 
 - *Le pilote générique `sqlx::Any`* : il réduit les types au plus petit
   dénominateur commun et masque les différences entre moteurs. Mieux vaut deux
-  mises en œuvre explicites derrière la même interface Rust.
+  mises en œuvre explicites derrière la même interface Rust. **Revu en phase 7**
+  (§28) : avec 425 requêtes écrites, deux mises en œuvre auraient doublé
+  `jdr-db` ; le pilote commun a été retenu, ses défauts compensés.
 - *Les macros `query!`* : elles exigent une base accessible (ou des métadonnées
   régénérées) à chaque compilation, ce qui alourdit la construction sur quatre
   plateformes. Chaque requête est en contrepartie couverte par un test sur une
@@ -1200,7 +1203,7 @@ la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
   le destinataire seulement, et reste lisible ensuite.
 
 **Pourquoi pas des événements chargés de données**, avec un journal numéroté
-où le client demande ce qu'il a manqué (piste d'origine, §28) ? Il aurait fallu,
+où le client demande ce qu'il a manqué (piste d'origine, §29) ? Il aurait fallu,
 pour chaque type de changement, une version des données par lecteur (MJ,
 joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
 visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
@@ -1240,7 +1243,78 @@ crée pas de faux conflit sur sa fiche.
 - Le canal n'a été essayé que sur la machine du serveur et par les tests ;
   pas encore à travers le tunnel iroh entre deux réseaux.
 
-## 28. Décisions ouvertes
+## 28. PostgreSQL : un seul code, deux moteurs
+
+**Décision.**
+
+- `jdr-db` parle aux deux moteurs par le pilote commun de sqlx (`Any`) : le
+  même programme ouvre un fichier SQLite (usage local, par défaut) ou une base
+  PostgreSQL (`jdr-server --database-url postgres://…`, ou la variable
+  `JDR_DATABASE_URL`), sans recompilation.
+- Les requêtes restent écrites avec les paramètres de SQLite (`?`, `?2`) ;
+  avant l'envoi, `sql::numbered` les réécrit en `$1`, `$2`… — la seule forme
+  que PostgreSQL connaisse, et que SQLite comprend aussi. Les deux moteurs
+  reçoivent donc le même texte, et toute la suite de tests sous SQLite vérifie
+  la réécriture. La réécriture laisse de côté chaînes, identifiants entre
+  guillemets et commentaires ; le résultat est gardé en mémoire.
+- Le SQL est écrit dans le dialecte commun : `IS [NOT] DISTINCT FROM` au lieu
+  de `IS ?`, `TRUE`/`FALSE`, `CASE` au lieu du `MIN(a, b)` de SQLite,
+  `ROW_NUMBER()` au lieu des colonnes libres d'un `GROUP BY`, liste des actions
+  connues en `IN (…)` au lieu de `json_each`.
+- Schéma PostgreSQL à part (`migrations-postgres/`), traduit du schéma SQLite :
+  vrais `BOOLEAN`, `BIGINT`, `BYTEA`, clés étrangères `DEFERRABLE`. Le premier
+  fichier porte le numéro 0018 et équivaut aux 18 migrations SQLite ; les
+  suivantes iront par paires.
+- Les booléens se lisent par `Flag`, qui accepte un entier 0/1 (SQLite) ou un
+  booléen (PostgreSQL).
+- Une **sauvegarde reste un fichier SQLite**, quel que soit le moteur. Sous
+  PostgreSQL, elle recopie chaque table dans un fichier neuf, depuis un
+  instantané cohérent (`REPEATABLE READ`) ; la restauration vide les tables
+  (`TRUNCATE`) et recopie la sauvegarde dans une seule transaction, clés
+  étrangères vérifiées à la fin. Conséquence voulue : une sauvegarde d'une
+  installation locale se restaure sur un serveur PostgreSQL, et inversement.
+- Les tests tournent sur PostgreSQL quand `JDR_TEST_POSTGRES_URL` désigne une
+  base jetable : chaque base de test y devient un schéma neuf. Toute la suite
+  de `jdr-db` et de `jdr-server` passe sur les deux moteurs.
+
+**Pourquoi.**
+
+- Le cahier des charges demande SQLite en local et PostgreSQL sur un serveur,
+  pour le même logiciel. Un choix à l'exécution évite deux versions du
+  serveur.
+- Deux mises en œuvre (piste de la décision 4) auraient doublé les 12 000
+  lignes de `jdr-db`, et chaque correction aurait dû être faite deux fois.
+- Les défauts reprochés au pilote commun sont restés limités : les données de
+  JDR Tool n'emploient que du texte, des entiers, des réels, des booléens et
+  des octets, que les deux moteurs connaissent.
+
+**Écarté.**
+
+- *Réécrire les `?` dans le code source* : plusieurs conditions sont des
+  fragments réutilisés dans des requêtes différentes (`approved_player!()`),
+  où leur numéro change ; la réécriture au dernier moment voit la requête
+  entière, comme SQLite.
+- *Un programme compilé pour un seul moteur* (option de compilation) : deux
+  binaires à publier, et les sauvegardes n'auraient pas pu passer de l'un à
+  l'autre.
+- *`pg_dump` pour les sauvegardes sous PostgreSQL* : outil externe à
+  installer, format illisible par une installation locale.
+
+**Ce que ça coûte.**
+
+- Une requête qui n'existe que dans un moteur n'est détectée que par les tests
+  sur ce moteur : les tests sous PostgreSQL demandent un serveur PostgreSQL,
+  absent de l'intégration continue pour l'instant.
+- Sous PostgreSQL, l'ordre alphabétique suit la collation de la base (en
+  général la langue du système : les accents sont bien rangés) ; sous SQLite,
+  l'ordre des octets. Les tests passent avec une base en français.
+- Une lecture suivie d'une écriture n'est protégée que là où le code le
+  demande (`begin_write`, `FOR UPDATE`) : la fusion des fiches l'est ;
+  ailleurs, sous PostgreSQL, le dernier qui écrit l'emporte, comme sous SQLite.
+- Les sauvegardes d'une grosse base PostgreSQL passent ligne par ligne : plus
+  lentes qu'un `VACUUM INTO`, sans importance aux tailles d'une campagne.
+
+## 29. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1285,7 +1359,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 29. Risques techniques identifiés
+## 30. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

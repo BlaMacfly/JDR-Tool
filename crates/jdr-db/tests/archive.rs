@@ -9,7 +9,7 @@ use jdr_core::{
     CampaignDraft, CampaignId, ChangeAction, CharacterDraft, CharacterProfile, GameSessionDraft,
     GameSessionStatus, ImageFormat, ImageInfo, MembershipStatus, User,
 };
-use jdr_db::{BackupProblem, Database, DbError, NewChange, NewImage};
+use jdr_db::{Backend, BackupProblem, Database, DbError, NewChange, NewImage};
 use sqlx::{ConnectOptions, Connection};
 
 const LIFETIME: chrono::TimeDelta = chrono::TimeDelta::hours(1);
@@ -62,12 +62,93 @@ fn character(name: &str) -> CharacterDraft {
 
 #[tokio::test]
 async fn a_backup_is_only_reported_when_written() {
-    // Une base en mémoire ne sait pas écrire de copie sur le disque : l'échec
-    // doit se voir.
     let dir = tempfile::tempdir().unwrap();
     let db = Database::in_memory().await.unwrap();
     let path = dir.path().join("copie.db");
-    assert!(matches!(db.backup_into(&path).await, Err(DbError::Io(_))));
+    let written = db.backup_into(&path).await;
+    match db.backend() {
+        // Une base SQLite en mémoire ne sait pas écrire de copie sur le
+        // disque : l'échec doit se voir.
+        Backend::Sqlite => assert!(matches!(written, Err(DbError::Io(_)))),
+        // Une base PostgreSQL, elle, s'écrit dans un fichier SQLite neuf, qui
+        // ne s'écrit pas par-dessus un fichier existant.
+        Backend::Postgres => {
+            written.unwrap();
+            assert!(Database::check_backup(&path).await.unwrap().is_ok());
+            assert!(db.backup_into(&path).await.is_err());
+        }
+    }
+}
+
+/// Une sauvegarde passe d'un moteur à l'autre : celle d'une installation
+/// locale (fichier SQLite) se restaure dans la base des tests, et, sous
+/// PostgreSQL, la sauvegarde de cette base se restaure dans un fichier SQLite.
+#[tokio::test]
+async fn a_backup_moves_between_database_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = Database::open(&dir.path().join("locale.db")).await.unwrap();
+    let gm = local.ensure_gm_account().await.unwrap();
+    let id = campaign(&local, &gm, "Voyageuse").await;
+    local
+        .set_campaign_illustration(id, Some(&image(b"carte du monde")))
+        .await
+        .unwrap();
+    let elara = local
+        .create_character(id, &character("Elara"))
+        .await
+        .unwrap();
+    let alice = local.create_player("Alice").await.unwrap();
+    local
+        .request_membership(id, alice.id, MembershipStatus::Approved)
+        .await
+        .unwrap();
+    let backup = dir.path().join("sauvegarde-locale.db");
+    local.backup_into(&backup).await.unwrap();
+    local.close().await;
+
+    let check = |db: Database| async move {
+        let campaigns = db.campaigns().await.unwrap();
+        assert_eq!(campaigns.len(), 1);
+        assert_eq!(campaigns[0].id, id);
+        assert_eq!(
+            db.character(id, elara.id).await.unwrap().gm_notes,
+            "Elle trahira le groupe."
+        );
+        let illustration = db.image(campaigns[0].illustration.unwrap()).await.unwrap();
+        assert_eq!(
+            db.image_data(&illustration).await.unwrap(),
+            b"carte du monde".to_vec()
+        );
+        assert_eq!(db.approved_players(id).await.unwrap().len(), 1);
+        db
+    };
+
+    // Sous SQLite, la base des tests vit en mémoire, où une restauration n'a
+    // pas de sens : un fichier la remplace, comme dans une vraie installation.
+    let tests_db = match Database::in_memory().await.unwrap() {
+        db if db.backend() == Backend::Postgres => db,
+        _ => Database::open(&dir.path().join("serveur.db"))
+            .await
+            .unwrap(),
+    };
+    tests_db
+        .restore_from(&backup, &dir.path().join("travail.db"))
+        .await
+        .unwrap()
+        .unwrap();
+    let tests_db = check(tests_db).await;
+
+    if tests_db.backend() == Backend::Postgres {
+        let back = dir.path().join("sauvegarde-serveur.db");
+        tests_db.backup_into(&back).await.unwrap();
+        let copy = Database::open(&dir.path().join("copie.db")).await.unwrap();
+        copy.restore_from(&back, &dir.path().join("travail-2.db"))
+            .await
+            .unwrap()
+            .unwrap();
+        check(copy).await.close().await;
+    }
+    tests_db.close().await;
 }
 
 #[tokio::test]

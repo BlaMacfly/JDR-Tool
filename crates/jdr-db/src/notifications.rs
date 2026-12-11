@@ -4,6 +4,7 @@ use jdr_core::notification::NOTIFICATIONS_KEPT;
 use jdr_core::{CampaignId, Notification, NotificationId, User, UserId};
 
 use crate::convert::{now, parse_id, parse_timestamp};
+use crate::sql;
 use crate::{Database, DbError, DbResult};
 
 #[derive(sqlx::FromRow)]
@@ -53,7 +54,7 @@ impl Database {
     ) -> DbResult<Notification> {
         let id = NotificationId::new();
         let mut tx = self.pool.begin().await?;
-        sqlx::query(
+        sql::query(
             "INSERT INTO notifications (id, campaign_id, recipient_id, recipient_name, text, \
              created_at) VALUES (?, ?, ?, ?, ?, ?)",
         )
@@ -65,7 +66,7 @@ impl Database {
         .bind(now())
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
+        sql::query(
             "DELETE FROM notifications WHERE campaign_id = ?1 AND id NOT IN \
              (SELECT id FROM notifications WHERE campaign_id = ?1 ORDER BY id DESC LIMIT ?2)",
         )
@@ -74,7 +75,7 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let row: NotificationRow = sqlx::query_as(concat!(
+        let row: NotificationRow = sql::query_as(concat!(
             "SELECT ",
             columns!(),
             " FROM notifications WHERE id = ?"
@@ -94,7 +95,7 @@ impl Database {
         reader: Option<UserId>,
         limit: u32,
     ) -> DbResult<Vec<Notification>> {
-        let rows: Vec<NotificationRow> = sqlx::query_as(concat!(
+        let rows: Vec<NotificationRow> = sql::query_as(concat!(
             "SELECT ",
             columns!(),
             " FROM notifications WHERE campaign_id = ?1 \

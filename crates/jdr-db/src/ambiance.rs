@@ -3,13 +3,14 @@
 use jdr_core::{Ambiance, CampaignId};
 
 use crate::convert::{now, parse_timestamp};
+use crate::sql;
 use crate::{Database, DbResult};
 
 impl Database {
     /// La musique que diffuse la campagne, s'il y en a une.
     pub async fn ambiance(&self, campaign: CampaignId) -> DbResult<Option<Ambiance>> {
         let row: Option<(String, String)> =
-            sqlx::query_as("SELECT track, started_at FROM campaign_ambiance WHERE campaign_id = ?")
+            sql::query_as("SELECT track, started_at FROM campaign_ambiance WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_optional(&self.pool)
                 .await?;
@@ -32,7 +33,7 @@ impl Database {
     ) -> DbResult<Option<Ambiance>> {
         match track {
             Some(track) => {
-                sqlx::query(
+                sql::query(
                     "INSERT INTO campaign_ambiance (campaign_id, track, started_at) \
                      VALUES (?, ?, ?) \
                      ON CONFLICT (campaign_id) DO UPDATE \
@@ -45,7 +46,7 @@ impl Database {
                 .await?;
             }
             None => {
-                sqlx::query("DELETE FROM campaign_ambiance WHERE campaign_id = ?")
+                sql::query("DELETE FROM campaign_ambiance WHERE campaign_id = ?")
                     .bind(campaign.to_string())
                     .execute(&self.pool)
                     .await?;

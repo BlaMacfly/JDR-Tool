@@ -48,10 +48,31 @@ fn session_cookie(response: &str) -> String {
 
 #[tokio::test]
 async fn serves_over_tcp_and_persists_across_restarts() {
+    persists_across_restarts(None).await;
+}
+
+/// Le même service sur une base PostgreSQL, si `JDR_TEST_POSTGRES_URL` en
+/// désigne une ; sans elle, le test n'a rien à vérifier.
+#[tokio::test]
+async fn serves_from_postgres_and_persists_across_restarts() {
+    let Ok(url) = std::env::var(jdr_db::TEST_POSTGRES_URL) else {
+        eprintln!(
+            "{} non définie : test sans objet",
+            jdr_db::TEST_POSTGRES_URL
+        );
+        return;
+    };
+    let url = jdr_db::Database::test_schema(&url).await.unwrap();
+    persists_across_restarts(Some(url)).await;
+}
+
+async fn persists_across_restarts(database_url: Option<String>) {
     let dir = tempfile::tempdir().unwrap();
+    let on_postgres = database_url.is_some();
     let config = ServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: dir.path().join("donnees"),
+        database_url,
         local_gm_login: true,
         share_ip: LOCAL,
     };
@@ -109,6 +130,11 @@ async fn serves_over_tcp_and_persists_across_restarts() {
     server.stop().await;
     // Rien n'a changé depuis : pas de nouvelle sauvegarde.
     assert_eq!(backups(), saved);
+    // Sous PostgreSQL, le dossier de données ne contient pas de base SQLite.
+    assert_eq!(
+        dir.path().join("donnees").join("jdr-tool.db").exists(),
+        !on_postgres
+    );
 }
 
 #[tokio::test]
@@ -125,6 +151,7 @@ async fn network_listener_keeps_gm_routes_closed() {
     let server = jdr_server::start(ServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: dir.path().to_path_buf(),
+        database_url: None,
         local_gm_login: false,
         share_ip: LOCAL,
     })
@@ -150,16 +177,17 @@ async fn network_listener_keeps_gm_routes_closed() {
 #[tokio::test]
 async fn gm_password_can_be_set_from_the_command_line() {
     let dir = tempfile::tempdir().unwrap();
-    jdr_server::admin::set_gm_password(dir.path(), Some("court"))
+    jdr_server::admin::set_gm_password(dir.path(), None, Some("court"))
         .await
         .unwrap_err();
-    jdr_server::admin::set_gm_password(dir.path(), Some("la tour sombre veille"))
+    jdr_server::admin::set_gm_password(dir.path(), None, Some("la tour sombre veille"))
         .await
         .unwrap();
 
     let server = jdr_server::start(ServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: dir.path().to_path_buf(),
+        database_url: None,
         local_gm_login: false,
         share_ip: LOCAL,
     })
@@ -190,7 +218,7 @@ async fn gm_password_can_be_set_from_the_command_line() {
     server.stop().await;
 
     // Suppression : la connexion par mot de passe redevient impossible.
-    jdr_server::admin::set_gm_password(dir.path(), None)
+    jdr_server::admin::set_gm_password(dir.path(), None, None)
         .await
         .unwrap();
 }
@@ -253,6 +281,7 @@ async fn the_desktop_server_can_be_shared_on_the_network() {
     let config = ServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: dir.path().to_path_buf(),
+        database_url: None,
         local_gm_login: true,
         share_ip: LOCAL,
     };
@@ -322,6 +351,7 @@ async fn sharing_problems_are_explained() {
     let config = ServerConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
         data_dir: dir.path().to_path_buf(),
+        database_url: None,
         local_gm_login: true,
         share_ip: LOCAL,
     };

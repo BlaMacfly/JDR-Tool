@@ -25,6 +25,13 @@ struct Cli {
     #[arg(long, env = "JDR_DATA_DIR", global = true)]
     data_dir: Option<PathBuf>,
 
+    /// Base PostgreSQL à employer à la place du fichier SQLite du dossier de
+    /// données : `postgres://utilisateur:mot-de-passe@hôte:5432/base`. Pour un
+    /// serveur installé sur une machine distante. Le dossier de données garde
+    /// les sauvegardes et les réglages.
+    #[arg(long, env = "JDR_DATABASE_URL", global = true, hide_env_values = true)]
+    database_url: Option<String>,
+
     /// Connexion du MJ sans mot de passe depuis cette machine. Par défaut :
     /// activée si le serveur n'écoute que localement. À laisser désactivée
     /// derrière un relais inverse (nginx, Caddy…) installé sur la même machine.
@@ -98,7 +105,13 @@ async fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            return match jdr_server::admin::set_gm_password(&data_dir, Some(&password)).await {
+            return match jdr_server::admin::set_gm_password(
+                &data_dir,
+                cli.database_url.as_deref(),
+                Some(&password),
+            )
+            .await
+            {
                 Ok(()) => {
                     println!(
                         "Mot de passe du MJ enregistré. Les sessions du MJ ouvertes sur \
@@ -113,7 +126,13 @@ async fn main() -> ExitCode {
             };
         }
         Some(Command::ClearGmPassword) => {
-            return match jdr_server::admin::set_gm_password(&data_dir, None).await {
+            return match jdr_server::admin::set_gm_password(
+                &data_dir,
+                cli.database_url.as_deref(),
+                None,
+            )
+            .await
+            {
                 Ok(()) => {
                     println!("Mot de passe du MJ supprimé.");
                     ExitCode::SUCCESS
@@ -130,6 +149,7 @@ async fn main() -> ExitCode {
     let server = match jdr_server::start(ServerConfig {
         bind: cli.bind,
         data_dir,
+        database_url: cli.database_url,
         local_gm_login: cli
             .local_gm_login
             .unwrap_or_else(|| cli.bind.ip().is_loopback()),

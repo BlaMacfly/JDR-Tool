@@ -6,10 +6,11 @@ use jdr_core::{
     GameMap, LayerKind, LayersDraft, MapDraft, MapElement, MapElementId, MapFog, MapId, MapLayer,
     MapLayerId, MapPoint, MapTile, PlayerFog, UserId,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, insert_image, release_unused_blobs};
 use crate::convert::{corrupt, now, parse_id};
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 #[derive(sqlx::FromRow)]
@@ -23,7 +24,9 @@ struct MapRow {
     background_color: String,
     grid: String,
     scale: String,
+    #[sqlx(try_from = "Flag")]
     shown_to_players: bool,
+    #[sqlx(try_from = "Flag")]
     fog: bool,
 }
 
@@ -70,8 +73,11 @@ struct LayerRow {
     id: String,
     kind: String,
     name: String,
+    #[sqlx(try_from = "Flag")]
     visible: bool,
+    #[sqlx(try_from = "Flag")]
     locked: bool,
+    #[sqlx(try_from = "Flag")]
     shown_to_players: bool,
 }
 
@@ -106,6 +112,7 @@ struct ElementRow {
     location_id: Option<String>,
     target_map_id: Option<String>,
     character_id: Option<String>,
+    #[sqlx(try_from = "Flag")]
     secret: bool,
 }
 
@@ -157,10 +164,10 @@ fn json<T: serde::Serialize>(context: &'static str, value: &T) -> DbResult<Strin
 }
 
 pub(crate) async fn maps_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<GameMap>> {
-    let rows: Vec<MapRow> = sqlx::query_as(concat!(
+    let rows: Vec<MapRow> = sql::query_as(concat!(
         "SELECT ",
         map_columns!(),
         " FROM maps WHERE campaign_id = ? ORDER BY lower(name), id"
@@ -172,11 +179,11 @@ pub(crate) async fn maps_of(
 }
 
 pub(crate) async fn map_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     id: MapId,
 ) -> DbResult<GameMap> {
-    let row: Option<MapRow> = sqlx::query_as(concat!(
+    let row: Option<MapRow> = sql::query_as(concat!(
         "SELECT ",
         map_columns!(),
         " FROM maps WHERE id = ? AND campaign_id = ?"
@@ -188,8 +195,8 @@ pub(crate) async fn map_of(
     row.ok_or(DbError::NotFound)?.try_into()
 }
 
-pub(crate) async fn layers_of(conn: &mut SqliteConnection, map: MapId) -> DbResult<Vec<MapLayer>> {
-    let rows: Vec<LayerRow> = sqlx::query_as(
+pub(crate) async fn layers_of(conn: &mut AnyConnection, map: MapId) -> DbResult<Vec<MapLayer>> {
+    let rows: Vec<LayerRow> = sql::query_as(
         "SELECT id, kind, name, visible, locked, shown_to_players FROM map_layers \
          WHERE map_id = ? ORDER BY position, id",
     )
@@ -201,11 +208,8 @@ pub(crate) async fn layers_of(conn: &mut SqliteConnection, map: MapId) -> DbResu
 
 /// Les éléments, dans l'ordre d'affichage (calque par calque, puis ordre de
 /// création).
-pub(crate) async fn elements_of(
-    conn: &mut SqliteConnection,
-    map: MapId,
-) -> DbResult<Vec<MapElement>> {
-    let rows: Vec<ElementRow> = sqlx::query_as(concat!(
+pub(crate) async fn elements_of(conn: &mut AnyConnection, map: MapId) -> DbResult<Vec<MapElement>> {
+    let rows: Vec<ElementRow> = sql::query_as(concat!(
         "SELECT ",
         element_columns!(),
         " FROM map_elements e JOIN map_layers l ON l.id = e.layer_id \
@@ -217,8 +221,8 @@ pub(crate) async fn elements_of(
     rows.into_iter().map(MapElement::try_from).collect()
 }
 
-pub(crate) async fn tiles_of(conn: &mut SqliteConnection, map: MapId) -> DbResult<Vec<MapTile>> {
-    let rows: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+pub(crate) async fn tiles_of(conn: &mut AnyConnection, map: MapId) -> DbResult<Vec<MapTile>> {
+    let rows: Vec<(i64, i64, i64, String)> = sql::query_as(
         "SELECT level, x, y, asset_id FROM map_tiles WHERE map_id = ? ORDER BY level, y, x",
     )
     .bind(map.to_string())
@@ -245,13 +249,13 @@ fn mask(context: &'static str, len: usize, bytes: &[u8]) -> DbResult<FogMask> {
         .ok_or_else(|| corrupt(context, format!("{} octets", bytes.len())))
 }
 
-pub(crate) async fn fog_of(conn: &mut SqliteConnection, map: &GameMap) -> DbResult<MapFog> {
+pub(crate) async fn fog_of(conn: &mut AnyConnection, map: &GameMap) -> DbResult<MapFog> {
     let grid = FogGrid::of(map.width, map.height);
-    let group: Vec<u8> = sqlx::query_scalar("SELECT fog_group FROM maps WHERE id = ?")
+    let group: Vec<u8> = sql::query_scalar("SELECT fog_group FROM maps WHERE id = ?")
         .bind(map.id.to_string())
         .fetch_one(&mut *conn)
         .await?;
-    let rows: Vec<(String, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+    let rows: Vec<(String, Vec<u8>, Vec<u8>)> = sql::query_as(
         "SELECT user_id, revealed, hidden FROM map_fog_players WHERE map_id = ? ORDER BY user_id",
     )
     .bind(map.id.to_string())
@@ -273,22 +277,18 @@ pub(crate) async fn fog_of(conn: &mut SqliteConnection, map: &GameMap) -> DbResu
     })
 }
 
-pub(crate) async fn write_fog(
-    conn: &mut SqliteConnection,
-    map: MapId,
-    fog: &MapFog,
-) -> DbResult<()> {
-    sqlx::query("UPDATE maps SET fog_group = ? WHERE id = ?")
+pub(crate) async fn write_fog(conn: &mut AnyConnection, map: MapId, fog: &MapFog) -> DbResult<()> {
+    sql::query("UPDATE maps SET fog_group = ? WHERE id = ?")
         .bind(fog.group.to_bytes())
         .bind(map.to_string())
         .execute(&mut *conn)
         .await?;
-    sqlx::query("DELETE FROM map_fog_players WHERE map_id = ?")
+    sql::query("DELETE FROM map_fog_players WHERE map_id = ?")
         .bind(map.to_string())
         .execute(&mut *conn)
         .await?;
     for player in &fog.players {
-        sqlx::query(
+        sql::query(
             "INSERT INTO map_fog_players (map_id, user_id, revealed, hidden) VALUES (?, ?, ?, ?)",
         )
         .bind(map.to_string())
@@ -302,15 +302,15 @@ pub(crate) async fn write_fog(
 }
 
 /// Supprime des cartes et les images de leurs fonds.
-pub(crate) async fn delete_maps(conn: &mut SqliteConnection, maps: &[MapId]) -> DbResult<()> {
+pub(crate) async fn delete_maps(conn: &mut AnyConnection, maps: &[MapId]) -> DbResult<()> {
     for map in maps {
-        sqlx::query(
+        sql::query(
             "DELETE FROM assets WHERE id IN (SELECT asset_id FROM map_tiles WHERE map_id = ?)",
         )
         .bind(map.to_string())
         .execute(&mut *conn)
         .await?;
-        sqlx::query("DELETE FROM maps WHERE id = ?")
+        sql::query("DELETE FROM maps WHERE id = ?")
             .bind(map.to_string())
             .execute(&mut *conn)
             .await?;
@@ -322,12 +322,12 @@ pub(crate) async fn delete_maps(conn: &mut SqliteConnection, maps: &[MapId]) -> 
 }
 
 /// Supprime les tuiles du fond d'une carte et leurs images.
-async fn clear_tiles(conn: &mut SqliteConnection, map: MapId) -> DbResult<()> {
-    sqlx::query("DELETE FROM assets WHERE id IN (SELECT asset_id FROM map_tiles WHERE map_id = ?)")
+async fn clear_tiles(conn: &mut AnyConnection, map: MapId) -> DbResult<()> {
+    sql::query("DELETE FROM assets WHERE id IN (SELECT asset_id FROM map_tiles WHERE map_id = ?)")
         .bind(map.to_string())
         .execute(&mut *conn)
         .await?;
-    sqlx::query("DELETE FROM map_tiles WHERE map_id = ?")
+    sql::query("DELETE FROM map_tiles WHERE map_id = ?")
         .bind(map.to_string())
         .execute(&mut *conn)
         .await?;
@@ -336,7 +336,7 @@ async fn clear_tiles(conn: &mut SqliteConnection, map: MapId) -> DbResult<()> {
 
 /// Insère une carte et ses calques (par défaut si `layers` est vide).
 pub(crate) async fn insert_map(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     id: MapId,
     draft: &MapDraft,
@@ -344,7 +344,7 @@ pub(crate) async fn insert_map(
 ) -> DbResult<Vec<MapLayerId>> {
     let now = now();
     let grid = FogGrid::of(draft.width, draft.height);
-    sqlx::query(
+    sql::query(
         "INSERT INTO maps \
          (id, campaign_id, location_id, name, width, height, background_color, grid, scale, \
           shown_to_players, fog, fog_group, created_at, updated_at) \
@@ -383,13 +383,13 @@ pub(crate) async fn insert_map(
 }
 
 async fn insert_layer(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     map: MapId,
     position: usize,
     id: MapLayerId,
     layer: &jdr_core::LayerDraft,
 ) -> DbResult<()> {
-    sqlx::query(
+    sql::query(
         "INSERT INTO map_layers (id, map_id, position, kind, name, visible, locked, \
              shown_to_players) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
@@ -408,19 +408,19 @@ async fn insert_layer(
 
 /// Écrit un élément déjà validé, en fin d'ordre d'affichage.
 pub(crate) async fn insert_element(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     map: MapId,
     id: MapElementId,
     draft: &ElementDraft,
 ) -> DbResult<()> {
-    let position: i64 = sqlx::query_scalar(
+    let position: i64 = sql::query_scalar(
         "SELECT COALESCE(MAX(position) + 1, 0) FROM map_elements WHERE map_id = ?",
     )
     .bind(map.to_string())
     .fetch_one(&mut *conn)
     .await?;
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO map_elements \
          (id, map_id, layer_id, position, kind, points, label, description, color, size, \
           rotation, opacity, location_id, target_map_id, character_id, secret, created_at, \
@@ -452,14 +452,14 @@ pub(crate) async fn insert_element(
 
 /// Insère une tuile (remplace celle qui occupait la place).
 pub(crate) async fn insert_tile(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     map: MapId,
     tile: (u8, u32, u32),
     image: &NewImage,
 ) -> DbResult<AssetId> {
     let (level, x, y) = tile;
-    let old: Option<String> = sqlx::query_scalar(
+    let old: Option<String> = sql::query_scalar(
         "SELECT asset_id FROM map_tiles WHERE map_id = ? AND level = ? AND x = ? AND y = ?",
     )
     .bind(map.to_string())
@@ -469,7 +469,7 @@ pub(crate) async fn insert_tile(
     .fetch_optional(&mut *conn)
     .await?;
     let asset = insert_image(conn, campaign, image).await?;
-    sqlx::query(
+    sql::query(
         "INSERT INTO map_tiles (map_id, level, x, y, asset_id) VALUES (?, ?, ?, ?, ?) \
          ON CONFLICT (map_id, level, x, y) DO UPDATE SET asset_id = excluded.asset_id",
     )
@@ -481,7 +481,7 @@ pub(crate) async fn insert_tile(
     .execute(&mut *conn)
     .await?;
     if let Some(old) = old {
-        sqlx::query("DELETE FROM assets WHERE id = ?")
+        sql::query("DELETE FROM assets WHERE id = ?")
             .bind(old)
             .execute(&mut *conn)
             .await?;
@@ -492,7 +492,7 @@ pub(crate) async fn insert_tile(
 
 /// Tous les éléments tiennent dans une carte de `width` × `height`.
 async fn elements_fit(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     map: MapId,
     width: u32,
     height: u32,
@@ -506,12 +506,7 @@ async fn elements_fit(
 
 /// Nouvelles dimensions : le brouillard repart à zéro (tout caché), ses
 /// cellules n'ayant plus la même taille.
-async fn resize(
-    conn: &mut SqliteConnection,
-    map: &GameMap,
-    width: u32,
-    height: u32,
-) -> DbResult<()> {
+async fn resize(conn: &mut AnyConnection, map: &GameMap, width: u32, height: u32) -> DbResult<()> {
     if (width, height) == (map.width, map.height) {
         return Ok(());
     }
@@ -519,14 +514,14 @@ async fn resize(
         return Err(DbError::Conflict);
     }
     let grid = FogGrid::of(width, height);
-    sqlx::query("UPDATE maps SET width = ?, height = ?, fog_group = ? WHERE id = ?")
+    sql::query("UPDATE maps SET width = ?, height = ?, fog_group = ? WHERE id = ?")
         .bind(i64::from(width))
         .bind(i64::from(height))
         .bind(FogMask::empty(grid.len()).to_bytes())
         .bind(map.id.to_string())
         .execute(&mut *conn)
         .await?;
-    sqlx::query("DELETE FROM map_fog_players WHERE map_id = ?")
+    sql::query("DELETE FROM map_fog_players WHERE map_id = ?")
         .bind(map.id.to_string())
         .execute(&mut *conn)
         .await?;
@@ -571,7 +566,7 @@ impl Database {
     pub async fn create_map(&self, campaign: CampaignId, draft: &MapDraft) -> DbResult<GameMap> {
         let id = MapId::new();
         let mut tx = self.pool.begin().await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM maps WHERE campaign_id = ?")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM maps WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_one(&mut *tx)
             .await?;
@@ -600,7 +595,7 @@ impl Database {
             return Err(DbError::Conflict);
         }
         resize(&mut tx, &map, draft.width, draft.height).await?;
-        sqlx::query(
+        sql::query(
             "UPDATE maps SET location_id = ?, name = ?, background_color = ?, grid = ?, \
                  scale = ?, shown_to_players = ?, fog = ?, updated_at = ? \
              WHERE id = ?",
@@ -645,7 +640,7 @@ impl Database {
         let map = map_of(&mut tx, campaign, id).await?;
         resize(&mut tx, &map, width, height).await?;
         clear_tiles(&mut tx, id).await?;
-        sqlx::query("UPDATE maps SET background = 'uploading', updated_at = ? WHERE id = ?")
+        sql::query("UPDATE maps SET background = 'uploading', updated_at = ? WHERE id = ?")
             .bind(now())
             .bind(id.to_string())
             .execute(&mut *tx)
@@ -687,14 +682,14 @@ impl Database {
         if map.background != BackgroundState::Uploading {
             return Err(DbError::Conflict);
         }
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM map_tiles WHERE map_id = ?")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM map_tiles WHERE map_id = ?")
             .bind(id.to_string())
             .fetch_one(&mut *tx)
             .await?;
         if count != expected as i64 {
             return Err(DbError::Conflict);
         }
-        sqlx::query("UPDATE maps SET background = 'ready', updated_at = ? WHERE id = ?")
+        sql::query("UPDATE maps SET background = 'ready', updated_at = ? WHERE id = ?")
             .bind(now())
             .bind(id.to_string())
             .execute(&mut *tx)
@@ -713,7 +708,7 @@ impl Database {
         let mut tx = self.pool.begin().await?;
         map_of(&mut tx, campaign, id).await?;
         clear_tiles(&mut tx, id).await?;
-        sqlx::query("UPDATE maps SET background = 'none', updated_at = ? WHERE id = ?")
+        sql::query("UPDATE maps SET background = 'none', updated_at = ? WHERE id = ?")
             .bind(now())
             .bind(id.to_string())
             .execute(&mut *tx)
@@ -729,7 +724,7 @@ impl Database {
         &self,
         asset: AssetId,
     ) -> DbResult<Option<(CampaignId, MapId, MapTile)>> {
-        let row: Option<(String, String, i64, i64, i64)> = sqlx::query_as(
+        let row: Option<(String, String, i64, i64, i64)> = sql::query_as(
             "SELECT m.campaign_id, t.map_id, t.level, t.x, t.y FROM map_tiles t \
              JOIN maps m ON m.id = t.map_id WHERE t.asset_id = ?",
         )
@@ -762,11 +757,10 @@ impl Database {
     ) -> DbResult<Vec<MapLayer>> {
         let mut tx = self.pool.begin().await?;
         map_of(&mut tx, campaign, id).await?;
-        let existing: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM map_layers WHERE map_id = ?")
-                .bind(id.to_string())
-                .fetch_all(&mut *tx)
-                .await?;
+        let existing: Vec<String> = sql::query_scalar("SELECT id FROM map_layers WHERE map_id = ?")
+            .bind(id.to_string())
+            .fetch_all(&mut *tx)
+            .await?;
         let kept: Vec<String> = draft
             .layers
             .iter()
@@ -774,7 +768,7 @@ impl Database {
             .filter(|layer| existing.contains(layer))
             .collect();
         for layer in existing.iter().filter(|layer| !kept.contains(layer)) {
-            sqlx::query("DELETE FROM map_layers WHERE id = ?")
+            sql::query("DELETE FROM map_layers WHERE id = ?")
                 .bind(layer)
                 .execute(&mut *tx)
                 .await?;
@@ -789,7 +783,7 @@ impl Database {
                     // Un calque qui porte des éléments ne devient pas le
                     // brouillard.
                     if layer.kind == LayerKind::Fog {
-                        let used: i64 = sqlx::query_scalar(
+                        let used: i64 = sql::query_scalar(
                             "SELECT COUNT(*) FROM map_elements WHERE layer_id = ?",
                         )
                         .bind(&layer_id)
@@ -799,7 +793,7 @@ impl Database {
                             return Err(DbError::Conflict);
                         }
                     }
-                    sqlx::query(
+                    sql::query(
                         "UPDATE map_layers SET position = ?, kind = ?, name = ?, visible = ?, \
                              locked = ?, shown_to_players = ? WHERE id = ?",
                     )
@@ -816,7 +810,7 @@ impl Database {
                 None => insert_layer(&mut tx, id, position, MapLayerId::new(), layer).await?,
             }
         }
-        sqlx::query("UPDATE maps SET updated_at = ? WHERE id = ?")
+        sql::query("UPDATE maps SET updated_at = ? WHERE id = ?")
             .bind(now())
             .bind(id.to_string())
             .execute(&mut *tx)
@@ -837,7 +831,7 @@ impl Database {
         let id = MapElementId::new();
         let mut tx = self.pool.begin().await?;
         map_of(&mut tx, campaign, map).await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM map_elements WHERE map_id = ?")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM map_elements WHERE map_id = ?")
             .bind(map.to_string())
             .fetch_one(&mut *tx)
             .await?;
@@ -859,7 +853,7 @@ impl Database {
     ) -> DbResult<MapElement> {
         let mut tx = self.pool.begin().await?;
         map_of(&mut tx, campaign, map).await?;
-        let updated = sqlx::query(
+        let updated = sql::query(
             "UPDATE map_elements SET layer_id = ?, kind = ?, points = ?, label = ?, \
                  description = ?, color = ?, size = ?, rotation = ?, opacity = ?, \
                  location_id = ?, target_map_id = ?, character_id = ?, secret = ?, \
@@ -905,7 +899,7 @@ impl Database {
             .into_iter()
             .find(|e| e.id == id)
             .ok_or(DbError::NotFound)?;
-        sqlx::query("DELETE FROM map_elements WHERE id = ?")
+        sql::query("DELETE FROM map_elements WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await?;

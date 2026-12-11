@@ -7,11 +7,12 @@ use jdr_core::{
     AssetId, CampaignId, Location, LocationDetails, LocationDraft, LocationFields, LocationId,
     LocationMove, LocationType, LocationTypeId, LocationTypesDraft, MapId, Neighbor,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, delete_image, insert_image};
 use crate::convert::{corrupt, now, parse_id};
 use crate::maps::delete_maps;
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 #[derive(sqlx::FromRow)]
@@ -29,12 +30,13 @@ struct LocationRow {
     name: String,
     image_id: Option<String>,
     details: String,
+    #[sqlx(try_from = "Flag")]
     revealed: bool,
     player_fields: String,
 }
 
 pub(crate) async fn insert_location_type(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     position: usize,
     name: &str,
@@ -42,7 +44,7 @@ pub(crate) async fn insert_location_type(
 ) -> DbResult<LocationTypeId> {
     let id = LocationTypeId::new();
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO location_types \
          (id, campaign_id, position, name, icon, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -61,7 +63,7 @@ pub(crate) async fn insert_location_type(
 
 /// Les types de lieux du cahier des charges, pour une nouvelle campagne.
 pub(crate) async fn seed_default_location_types(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<()> {
     for (position, kind) in default_location_types().iter().enumerate() {
@@ -71,10 +73,10 @@ pub(crate) async fn seed_default_location_types(
 }
 
 pub(crate) async fn location_types_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<LocationType>> {
-    let rows: Vec<TypeRow> = sqlx::query_as(
+    let rows: Vec<TypeRow> = sql::query_as(
         "SELECT id, name, icon FROM location_types WHERE campaign_id = ? ORDER BY position, id",
     )
     .bind(campaign.to_string())
@@ -93,17 +95,17 @@ pub(crate) async fn location_types_of(
 
 /// Tous les lieux de la campagne, dans l'ordre de l'arbre, voisins compris.
 pub(crate) async fn locations_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<Location>> {
-    let rows: Vec<LocationRow> = sqlx::query_as(
+    let rows: Vec<LocationRow> = sql::query_as(
         "SELECT id, parent_id, type_id, name, image_id, details, revealed, player_fields \
          FROM locations WHERE campaign_id = ? ORDER BY position, id",
     )
     .bind(campaign.to_string())
     .fetch_all(&mut *conn)
     .await?;
-    let links: Vec<(String, String, String)> = sqlx::query_as(
+    let links: Vec<(String, String, String)> = sql::query_as(
         "SELECT n.location_a, n.location_b, n.note FROM location_neighbors n \
          JOIN locations l ON l.id = n.location_a WHERE l.campaign_id = ?",
     )
@@ -159,11 +161,11 @@ pub(crate) async fn locations_of(
 
 /// Chaque lieu de la campagne et son parent.
 pub(crate) async fn location_tree(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<HashMap<LocationId, Option<LocationId>>> {
     let rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT id, parent_id FROM locations WHERE campaign_id = ?")
+        sql::query_as("SELECT id, parent_id FROM locations WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_all(&mut *conn)
             .await?;
@@ -196,13 +198,13 @@ fn pair(a: LocationId, b: LocationId) -> (String, String) {
 
 /// Ajoute un lien de voisinage, s'il n'existe pas déjà (import).
 pub(crate) async fn insert_neighbor(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     a: LocationId,
     b: LocationId,
     note: &str,
 ) -> DbResult<()> {
     let (a, b) = pair(a, b);
-    sqlx::query(
+    sql::query(
         "INSERT INTO location_neighbors (location_a, location_b, note) VALUES (?, ?, ?)          ON CONFLICT (location_a, location_b) DO NOTHING",
     )
     .bind(a)
@@ -215,18 +217,18 @@ pub(crate) async fn insert_neighbor(
 
 /// Remplace les voisins de `id` (déjà validés et de la campagne).
 pub(crate) async fn write_neighbors(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     id: LocationId,
     neighbors: &[Neighbor],
 ) -> DbResult<()> {
-    sqlx::query("DELETE FROM location_neighbors WHERE location_a = ? OR location_b = ?")
+    sql::query("DELETE FROM location_neighbors WHERE location_a = ? OR location_b = ?")
         .bind(id.to_string())
         .bind(id.to_string())
         .execute(&mut *conn)
         .await?;
     for neighbor in neighbors {
         let (a, b) = pair(id, neighbor.location);
-        sqlx::query(
+        sql::query(
             "INSERT INTO location_neighbors (location_a, location_b, note) VALUES (?, ?, ?) \
              ON CONFLICT (location_a, location_b) DO UPDATE SET note = excluded.note",
         )
@@ -241,21 +243,21 @@ pub(crate) async fn write_neighbors(
 
 /// Insère un lieu en dernier parmi ses frères (sans ses voisins).
 pub(crate) async fn insert_location(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     id: LocationId,
     draft: &LocationDraft,
 ) -> DbResult<()> {
-    let position: i64 = sqlx::query_scalar(
+    let position: i64 = sql::query_scalar(
         "SELECT COALESCE(MAX(position) + 1, 0) FROM locations \
-         WHERE campaign_id = ? AND parent_id IS ?",
+         WHERE campaign_id = ? AND parent_id IS NOT DISTINCT FROM ?",
     )
     .bind(campaign.to_string())
     .bind(draft.parent.map(|p| p.to_string()))
     .fetch_one(&mut *conn)
     .await?;
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO locations \
          (id, campaign_id, parent_id, position, type_id, name, details, revealed, \
           player_fields, created_at, updated_at) \
@@ -279,11 +281,11 @@ pub(crate) async fn insert_location(
 
 /// Le lieu et tous ses sous-lieux.
 async fn subtree(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     id: LocationId,
 ) -> DbResult<Vec<String>> {
-    Ok(sqlx::query_scalar(
+    Ok(sql::query_scalar(
         "WITH RECURSIVE below (id) AS ( \
              SELECT id FROM locations WHERE id = ? AND campaign_id = ? \
              UNION SELECT l.id FROM locations l JOIN below b ON l.parent_id = b.id \
@@ -311,7 +313,7 @@ impl Database {
     ) -> DbResult<Vec<LocationType>> {
         let mut tx = self.pool.begin().await?;
         let existing: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM location_types WHERE campaign_id = ?")
+            sql::query_scalar("SELECT id FROM location_types WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_all(&mut *tx)
                 .await?;
@@ -322,7 +324,7 @@ impl Database {
             .filter(|id| existing.contains(id))
             .collect();
         for id in existing.iter().filter(|id| !kept.contains(id)) {
-            sqlx::query("DELETE FROM location_types WHERE id = ?")
+            sql::query("DELETE FROM location_types WHERE id = ?")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -334,7 +336,7 @@ impl Database {
                 .filter(|id| kept.contains(id))
             {
                 Some(id) => {
-                    sqlx::query(
+                    sql::query(
                         "UPDATE location_types SET position = ?, name = ?, icon = ?, \
                              updated_at = ? WHERE id = ?",
                     )
@@ -392,7 +394,7 @@ impl Database {
     ) -> DbResult<Location> {
         let id = LocationId::new();
         let mut tx = self.pool.begin().await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM locations WHERE campaign_id = ?")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM locations WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_one(&mut *tx)
             .await?;
@@ -413,7 +415,7 @@ impl Database {
         draft: &LocationDraft,
     ) -> DbResult<Location> {
         let mut tx = self.pool.begin().await?;
-        let updated = sqlx::query(
+        let updated = sql::query(
             "UPDATE locations SET type_id = ?, name = ?, details = ?, revealed = ?, \
                  player_fields = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
@@ -445,8 +447,8 @@ impl Database {
         place: LocationMove,
     ) -> DbResult<Location> {
         let mut tx = self.pool.begin().await?;
-        let mut siblings: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM locations WHERE campaign_id = ? AND parent_id IS ? AND id <> ? \
+        let mut siblings: Vec<String> = sql::query_scalar(
+            "SELECT id FROM locations WHERE campaign_id = ? AND parent_id IS NOT DISTINCT FROM ? AND id <> ? \
              ORDER BY position, id",
         )
         .bind(campaign.to_string())
@@ -454,7 +456,7 @@ impl Database {
         .bind(id.to_string())
         .fetch_all(&mut *tx)
         .await?;
-        let moved = sqlx::query(
+        let moved = sql::query(
             "UPDATE locations SET parent_id = ?, updated_at = ? WHERE id = ? AND campaign_id = ?",
         )
         .bind(place.parent.map(|p| p.to_string()))
@@ -468,7 +470,7 @@ impl Database {
         }
         siblings.insert(place.index.min(siblings.len()), id.to_string());
         for (position, sibling) in siblings.iter().enumerate() {
-            sqlx::query("UPDATE locations SET position = ? WHERE id = ?")
+            sql::query("UPDATE locations SET position = ? WHERE id = ?")
                 .bind(position as i64)
                 .bind(sibling)
                 .execute(&mut *tx)
@@ -487,7 +489,7 @@ impl Database {
     ) -> DbResult<(String, usize)> {
         let mut tx = self.pool.begin().await?;
         let name: Option<String> =
-            sqlx::query_scalar("SELECT name FROM locations WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT name FROM locations WHERE id = ? AND campaign_id = ?")
                 .bind(id.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *tx)
@@ -498,14 +500,14 @@ impl Database {
         let mut maps: Vec<MapId> = Vec::new();
         for location in &below {
             let image: Option<String> =
-                sqlx::query_scalar("SELECT image_id FROM locations WHERE id = ?")
+                sql::query_scalar("SELECT image_id FROM locations WHERE id = ?")
                     .bind(location)
                     .fetch_one(&mut *tx)
                     .await?;
             if let Some(image) = image {
                 images.push(parse_id("locations.image_id", &image)?);
             }
-            let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM maps WHERE location_id = ?")
+            let ids: Vec<String> = sql::query_scalar("SELECT id FROM maps WHERE location_id = ?")
                 .bind(location)
                 .fetch_all(&mut *tx)
                 .await?;
@@ -514,7 +516,7 @@ impl Database {
             }
         }
         delete_maps(&mut tx, &maps).await?;
-        sqlx::query("DELETE FROM locations WHERE id = ?")
+        sql::query("DELETE FROM locations WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await?;
@@ -534,7 +536,7 @@ impl Database {
     ) -> DbResult<Location> {
         let mut tx = self.pool.begin().await?;
         let old: Option<Option<String>> =
-            sqlx::query_scalar("SELECT image_id FROM locations WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT image_id FROM locations WHERE id = ? AND campaign_id = ?")
                 .bind(id.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *tx)
@@ -544,7 +546,7 @@ impl Database {
             Some(image) => Some(insert_image(&mut tx, campaign, image).await?),
             None => None,
         };
-        sqlx::query("UPDATE locations SET image_id = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE locations SET image_id = ?, updated_at = ? WHERE id = ?")
             .bind(new.map(|asset| asset.to_string()))
             .bind(now())
             .bind(id.to_string())

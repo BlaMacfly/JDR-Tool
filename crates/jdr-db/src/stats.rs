@@ -8,9 +8,10 @@ use jdr_core::{
     CampaignId, CharacterId, CharacterStat, Rank, RankDraft, RankId, RankScale, RankScaleDraft,
     RankScaleId, StatDefinition, StatId, StatSheet, StatsDraft,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::convert::{load_rule, now, parse_id, store_rule};
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 /// Combien de personnages utilisent chaque rang et chaque statistique : de quoi
@@ -55,13 +56,13 @@ struct CharacterStatRow {
 }
 
 async fn insert_rank(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     scale: RankScaleId,
     position: usize,
     id: RankId,
     rank: &RankDraft,
 ) -> DbResult<()> {
-    sqlx::query(
+    sql::query(
         "INSERT INTO ranks \
          (id, scale_id, position, name, description, color, icon, progression, condition, \
           value) \
@@ -85,13 +86,13 @@ async fn insert_rank(
 /// Ajoute une échelle en fin de liste ; renvoie son identifiant et ceux de ses
 /// rangs, du plus bas au plus haut.
 pub(crate) async fn insert_scale(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &RankScaleDraft,
 ) -> DbResult<(RankScaleId, Vec<RankId>)> {
     let id = RankScaleId::new();
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO rank_scales (id, campaign_id, position, name, created_at, updated_at) \
          VALUES (?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM rank_scales \
                         WHERE campaign_id = ?), ?, ?, ?)",
@@ -115,7 +116,7 @@ pub(crate) async fn insert_scale(
 
 /// Donne à une campagne neuve l'échelle et les statistiques par défaut.
 pub(crate) async fn seed_default_sheet(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<()> {
     let (scale, _) = insert_scale(
@@ -128,7 +129,7 @@ pub(crate) async fn seed_default_sheet(
     )
     .await?;
     for (position, (name, description)) in default_stats().enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO stat_definitions \
              (id, campaign_id, scale_id, position, name, description) \
              VALUES (?, ?, ?, ?, ?, ?)",
@@ -149,12 +150,12 @@ pub(crate) async fn seed_default_sheet(
 /// même nom de la campagne d'arrivée, et les rangs vers les rangs de même nom
 /// de leur échelle ; le reste est abandonné.
 pub(crate) async fn carry_stats_over(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     character: CharacterId,
     from: CampaignId,
     to: CampaignId,
 ) -> DbResult<()> {
-    sqlx::query(
+    sql::query(
         "INSERT INTO character_stats (character_id, stat_id, rank_id, value, updated_at) \
          SELECT cs.character_id, target.id, \
                 (SELECT r.id FROM ranks r JOIN ranks old ON old.id = cs.rank_id \
@@ -173,7 +174,7 @@ pub(crate) async fn carry_stats_over(
     .bind(character.to_string())
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
+    sql::query(
         "DELETE FROM character_stats WHERE character_id = ? \
          AND stat_id IN (SELECT id FROM stat_definitions WHERE campaign_id = ?)",
     )
@@ -185,12 +186,12 @@ pub(crate) async fn carry_stats_over(
 }
 
 async fn scale_of_campaign(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     scale: RankScaleId,
 ) -> DbResult<()> {
     let found: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM rank_scales WHERE id = ? AND campaign_id = ?")
+        sql::query_scalar("SELECT 1 FROM rank_scales WHERE id = ? AND campaign_id = ?")
             .bind(scale.to_string())
             .bind(campaign.to_string())
             .fetch_optional(&mut *conn)
@@ -199,12 +200,12 @@ async fn scale_of_campaign(
 }
 
 pub(crate) async fn character_of_campaign(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
 ) -> DbResult<()> {
     let found: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM characters WHERE id = ? AND campaign_id = ?")
+        sql::query_scalar("SELECT 1 FROM characters WHERE id = ? AND campaign_id = ?")
             .bind(character.to_string())
             .bind(campaign.to_string())
             .fetch_optional(&mut *conn)
@@ -223,17 +224,17 @@ where
 /// Les statistiques d'une campagne, lues sur `conn` (dans une transaction,
 /// par exemple).
 pub(crate) async fn stat_sheet_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<StatSheet> {
-    let internal_values: Option<bool> =
-        sqlx::query_scalar("SELECT internal_values FROM campaigns WHERE id = ?")
+    let internal_values: Option<Flag> =
+        sql::query_scalar("SELECT internal_values FROM campaigns WHERE id = ?")
             .bind(campaign.to_string())
             .fetch_optional(&mut *conn)
             .await?;
-    let internal_values = internal_values.ok_or(DbError::NotFound)?;
+    let internal_values = internal_values.ok_or(DbError::NotFound)?.0;
 
-    let scales: Vec<(String, String)> = sqlx::query_as(
+    let scales: Vec<(String, String)> = sql::query_as(
         "SELECT id, name FROM rank_scales WHERE campaign_id = ? ORDER BY position, id",
     )
     .bind(campaign.to_string())
@@ -250,7 +251,7 @@ pub(crate) async fn stat_sheet_of(
         })
         .collect::<DbResult<_>>()?;
 
-    let ranks: Vec<RankRow> = sqlx::query_as(
+    let ranks: Vec<RankRow> = sql::query_as(
         "SELECT r.id, r.scale_id, r.name, r.description, r.color, r.icon, r.progression, \
                     r.condition, r.value \
              FROM ranks r JOIN rank_scales s ON s.id = r.scale_id \
@@ -275,7 +276,7 @@ pub(crate) async fn stat_sheet_of(
         }
     }
 
-    let stats: Vec<StatRow> = sqlx::query_as(
+    let stats: Vec<StatRow> = sql::query_as(
         "SELECT id, name, description, scale_id FROM stat_definitions \
              WHERE campaign_id = ? ORDER BY position, id",
     )
@@ -303,11 +304,11 @@ pub(crate) async fn stat_sheet_of(
 
 /// Rangs et valeurs internes d'un personnage, lus sur `conn`.
 pub(crate) async fn character_stats_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
 ) -> DbResult<Vec<CharacterStat>> {
-    let rows: Vec<CharacterStatRow> = sqlx::query_as(
+    let rows: Vec<CharacterStatRow> = sql::query_as(
         "SELECT cs.stat_id, cs.rank_id, cs.value \
          FROM character_stats cs JOIN stat_definitions sd ON sd.id = cs.stat_id \
          WHERE cs.character_id = ? AND sd.campaign_id = ? ORDER BY sd.position, sd.id",
@@ -341,7 +342,7 @@ impl Database {
 
     /// Nombre de personnages par rang et par statistique.
     pub async fn stat_usage(&self, campaign: CampaignId) -> DbResult<StatUsage> {
-        let ranks: Vec<(String, i64)> = sqlx::query_as(
+        let ranks: Vec<(String, i64)> = sql::query_as(
             "SELECT rank_id, COUNT(*) FROM ( \
                  SELECT cs.rank_id FROM character_stats cs \
                  JOIN stat_definitions sd ON sd.id = cs.stat_id \
@@ -355,14 +356,14 @@ impl Database {
         .bind(campaign.to_string())
         .fetch_all(&self.pool)
         .await?;
-        let ability_scales: Vec<(String, i64)> = sqlx::query_as(
+        let ability_scales: Vec<(String, i64)> = sql::query_as(
             "SELECT scale_id, COUNT(*) FROM ability_definitions \
              WHERE campaign_id = ? AND scale_id IS NOT NULL GROUP BY scale_id",
         )
         .bind(campaign.to_string())
         .fetch_all(&self.pool)
         .await?;
-        let stats: Vec<(String, i64)> = sqlx::query_as(
+        let stats: Vec<(String, i64)> = sql::query_as(
             "SELECT cs.stat_id, COUNT(*) \
              FROM character_stats cs JOIN stat_definitions sd ON sd.id = cs.stat_id \
              WHERE sd.campaign_id = ? GROUP BY cs.stat_id",
@@ -396,7 +397,7 @@ impl Database {
     ) -> DbResult<RankScaleId> {
         let mut tx = self.pool.begin().await?;
         let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM rank_scales WHERE campaign_id = ?")
+            sql::query_scalar("SELECT COUNT(*) FROM rank_scales WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_one(&mut *tx)
                 .await?;
@@ -420,7 +421,7 @@ impl Database {
     ) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
         scale_of_campaign(&mut tx, campaign, scale).await?;
-        let existing: Vec<String> = sqlx::query_scalar("SELECT id FROM ranks WHERE scale_id = ?")
+        let existing: Vec<String> = sql::query_scalar("SELECT id FROM ranks WHERE scale_id = ?")
             .bind(scale.to_string())
             .fetch_all(&mut *tx)
             .await?;
@@ -429,7 +430,7 @@ impl Database {
         for (position, rank) in draft.ranks.iter().enumerate() {
             match rank.id.filter(|id| existing.contains(id)) {
                 Some(id) => {
-                    sqlx::query(
+                    sql::query(
                         "UPDATE ranks SET position = ?, name = ?, description = ?, color = ?, \
                          icon = ?, progression = ?, condition = ?, value = ? WHERE id = ?",
                     )
@@ -450,12 +451,12 @@ impl Database {
             }
         }
         for gone in existing.difference(&kept) {
-            sqlx::query("DELETE FROM ranks WHERE id = ?")
+            sql::query("DELETE FROM ranks WHERE id = ?")
                 .bind(gone.to_string())
                 .execute(&mut *tx)
                 .await?;
         }
-        sqlx::query("UPDATE rank_scales SET name = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE rank_scales SET name = ?, updated_at = ? WHERE id = ?")
             .bind(&draft.name)
             .bind(now())
             .bind(scale.to_string())
@@ -474,7 +475,7 @@ impl Database {
     ) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
         scale_of_campaign(&mut tx, campaign, scale).await?;
-        let used: Option<i64> = sqlx::query_scalar(
+        let used: Option<i64> = sql::query_scalar(
             "SELECT 1 FROM stat_definitions WHERE scale_id = ?1 \
              UNION ALL SELECT 1 FROM ability_definitions WHERE scale_id = ?1 \
              UNION ALL SELECT 1 FROM magic_schools WHERE scale_id = ?1 LIMIT 1",
@@ -485,7 +486,7 @@ impl Database {
         if used.is_some() {
             return Err(DbError::Conflict);
         }
-        sqlx::query("DELETE FROM rank_scales WHERE id = ?")
+        sql::query("DELETE FROM rank_scales WHERE id = ?")
             .bind(scale.to_string())
             .execute(&mut *tx)
             .await?;
@@ -501,7 +502,7 @@ impl Database {
     pub async fn set_stats(&self, campaign: CampaignId, draft: &StatsDraft) -> DbResult<()> {
         let mut tx = self.pool.begin().await?;
         let result =
-            sqlx::query("UPDATE campaigns SET internal_values = ?, updated_at = ? WHERE id = ?")
+            sql::query("UPDATE campaigns SET internal_values = ?, updated_at = ? WHERE id = ?")
                 .bind(draft.internal_values)
                 .bind(now())
                 .bind(campaign.to_string())
@@ -511,7 +512,7 @@ impl Database {
             return Err(DbError::NotFound);
         }
         let scales: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM rank_scales WHERE campaign_id = ?")
+            sql::query_scalar("SELECT id FROM rank_scales WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_all(&mut *tx)
                 .await?;
@@ -520,7 +521,7 @@ impl Database {
             return Err(DbError::Conflict);
         }
         let existing: Vec<(String, String)> =
-            sqlx::query_as("SELECT id, scale_id FROM stat_definitions WHERE campaign_id = ?")
+            sql::query_as("SELECT id, scale_id FROM stat_definitions WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_all(&mut *tx)
                 .await?;
@@ -538,12 +539,12 @@ impl Database {
             match stat.id.filter(|id| existing.contains_key(id)) {
                 Some(id) => {
                     if existing[&id] != stat.scale {
-                        sqlx::query("UPDATE character_stats SET rank_id = NULL WHERE stat_id = ?")
+                        sql::query("UPDATE character_stats SET rank_id = NULL WHERE stat_id = ?")
                             .bind(id.to_string())
                             .execute(&mut *tx)
                             .await?;
                     }
-                    sqlx::query(
+                    sql::query(
                         "UPDATE stat_definitions \
                          SET position = ?, name = ?, description = ?, scale_id = ? WHERE id = ?",
                     )
@@ -557,7 +558,7 @@ impl Database {
                     kept.insert(id);
                 }
                 None => {
-                    sqlx::query(
+                    sql::query(
                         "INSERT INTO stat_definitions \
                          (id, campaign_id, scale_id, position, name, description) \
                          VALUES (?, ?, ?, ?, ?, ?)",
@@ -574,7 +575,7 @@ impl Database {
             }
         }
         for gone in existing.keys().filter(|id| !kept.contains(*id)) {
-            sqlx::query("DELETE FROM stat_definitions WHERE id = ?")
+            sql::query("DELETE FROM stat_definitions WHERE id = ?")
                 .bind(gone.to_string())
                 .execute(&mut *tx)
                 .await?;
@@ -606,12 +607,12 @@ impl Database {
         let now = now();
         let mut tx = self.pool.begin().await?;
         character_of_campaign(&mut tx, campaign, character).await?;
-        sqlx::query("DELETE FROM character_stats WHERE character_id = ?")
+        sql::query("DELETE FROM character_stats WHERE character_id = ?")
             .bind(character.to_string())
             .execute(&mut *tx)
             .await?;
         for value in values {
-            sqlx::query(
+            sql::query(
                 "INSERT INTO character_stats (character_id, stat_id, rank_id, value, updated_at) \
                  VALUES (?, ?, ?, ?, ?)",
             )
@@ -623,7 +624,7 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         }
-        sqlx::query("UPDATE characters SET updated_at = ? WHERE id = ?")
+        sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
             .bind(&now)
             .bind(character.to_string())
             .execute(&mut *tx)

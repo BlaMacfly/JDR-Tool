@@ -7,6 +7,7 @@ use crate::campaigns::is_unique_violation_on;
 use crate::convert::{
     corrupt, format_timestamp, now, parse_id, parse_optional_timestamp, parse_timestamp,
 };
+use crate::sql;
 use crate::{Database, DbError, DbResult};
 
 /// Tentatives d'attribution d'un numéro de séance, si deux séances sont
@@ -80,14 +81,14 @@ impl Database {
     ) -> DbResult<GameSession> {
         for _ in 0..NUMBER_ATTEMPTS {
             let last: Option<i64> =
-                sqlx::query_scalar("SELECT MAX(number) FROM game_sessions WHERE campaign_id = ?")
+                sql::query_scalar("SELECT MAX(number) FROM game_sessions WHERE campaign_id = ?")
                     .bind(campaign.to_string())
                     .fetch_one(&self.pool)
                     .await?;
             let number = u32::try_from(last.unwrap_or(0) + 1)
                 .map_err(|_| corrupt("game_sessions.number", format!("{last:?}")))?;
             let id = GameSessionId::new();
-            let result = sqlx::query(
+            let result = sql::query(
                 "INSERT INTO game_sessions \
                  (id, campaign_id, number, title, status, scheduled_for, created_at) \
                  VALUES (?, ?, ?, ?, 'planned', ?, ?)",
@@ -111,7 +112,7 @@ impl Database {
 
     /// Les séances d'une campagne, dans l'ordre de leurs numéros.
     pub async fn sessions(&self, campaign: CampaignId) -> DbResult<Vec<GameSession>> {
-        let rows: Vec<SessionRow> = sqlx::query_as(concat!(
+        let rows: Vec<SessionRow> = sql::query_as(concat!(
             "SELECT ",
             session_columns!(),
             " FROM game_sessions WHERE campaign_id = ? ORDER BY number"
@@ -124,7 +125,7 @@ impl Database {
 
     /// Une séance de la campagne.
     pub async fn session(&self, campaign: CampaignId, id: GameSessionId) -> DbResult<GameSession> {
-        let row: Option<SessionRow> = sqlx::query_as(concat!(
+        let row: Option<SessionRow> = sql::query_as(concat!(
             "SELECT ",
             session_columns!(),
             " FROM game_sessions WHERE id = ? AND campaign_id = ?"
@@ -144,7 +145,7 @@ impl Database {
         draft: &GameSessionDraft,
     ) -> DbResult<GameSession> {
         let current = self.session(campaign, id).await?;
-        sqlx::query(
+        sql::query(
             "UPDATE game_sessions SET title = ?, scheduled_for = ? \
              WHERE id = ? AND campaign_id = ?",
         )
@@ -170,7 +171,7 @@ impl Database {
         to: GameSessionStatus,
     ) -> DbResult<GameSession> {
         let now = now();
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE game_sessions \
              SET status = ?, \
                  opened_at = CASE WHEN ? = 'open' THEN COALESCE(opened_at, ?) ELSE opened_at END, \
@@ -199,7 +200,7 @@ impl Database {
 
     /// Supprime une séance qui n'est pas commencée (prévue ou terminée).
     pub async fn delete_session(&self, campaign: CampaignId, id: GameSessionId) -> DbResult<()> {
-        let result = sqlx::query(
+        let result = sql::query(
             "DELETE FROM game_sessions \
              WHERE id = ? AND campaign_id = ? AND status NOT IN ('open', 'paused')",
         )
@@ -219,7 +220,7 @@ impl Database {
 
     /// La séance commencée (en cours ou en pause) de la campagne, s'il y en a une.
     pub async fn live_session(&self, campaign: CampaignId) -> DbResult<Option<GameSession>> {
-        let row: Option<SessionRow> = sqlx::query_as(concat!(
+        let row: Option<SessionRow> = sql::query_as(concat!(
             "SELECT ",
             session_columns!(),
             " FROM game_sessions WHERE campaign_id = ? AND status IN ('open', 'paused')"
@@ -233,7 +234,7 @@ impl Database {
     /// La prochaine séance prévue : la plus proche des séances datées, sinon
     /// la première prévue.
     pub async fn next_session(&self, campaign: CampaignId) -> DbResult<Option<GameSession>> {
-        let row: Option<SessionRow> = sqlx::query_as(concat!(
+        let row: Option<SessionRow> = sql::query_as(concat!(
             "SELECT ",
             session_columns!(),
             " FROM game_sessions WHERE campaign_id = ? AND status = 'planned' \

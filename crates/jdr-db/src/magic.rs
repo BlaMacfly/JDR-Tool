@@ -8,10 +8,11 @@ use jdr_core::magic::{
     SPELLS_MAX, SchoolDraft, Spell,
 };
 use jdr_core::{CampaignId, CharacterId, SchoolId, SpellId};
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{load_rule, now, parse_id, store_rule};
+use crate::sql;
 use crate::stats::character_of_campaign;
 use crate::{Database, DbError, DbResult};
 
@@ -119,10 +120,10 @@ macro_rules! spell_columns {
 
 /// Les écoles de la campagne, par famille puis par nom.
 pub(crate) async fn schools_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<MagicSchool>> {
-    let rows: Vec<SchoolRow> = sqlx::query_as(concat!(
+    let rows: Vec<SchoolRow> = sql::query_as(concat!(
         "SELECT ",
         school_columns!(),
         " FROM magic_schools WHERE campaign_id = ? ORDER BY lower(family), lower(name), id"
@@ -135,10 +136,10 @@ pub(crate) async fn schools_of(
 
 /// Les sorts de la campagne, par école, rang requis puis nom.
 pub(crate) async fn spells_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<Spell>> {
-    let rows: Vec<SpellRow> = sqlx::query_as(concat!(
+    let rows: Vec<SpellRow> = sql::query_as(concat!(
         "SELECT ",
         spell_columns!(),
         " FROM spells s JOIN magic_schools m ON m.id = s.school_id \
@@ -155,11 +156,11 @@ pub(crate) async fn spells_of(
 
 /// La magie d'un personnage, lue sur `conn`.
 pub(crate) async fn character_magic_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
 ) -> DbResult<CharacterMagic> {
-    let schools: Vec<(String, Option<String>, Option<i32>)> = sqlx::query_as(
+    let schools: Vec<(String, Option<String>, Option<i32>)> = sql::query_as(
         "SELECT cs.school_id, cs.rank_id, cs.value FROM character_schools cs \
          JOIN magic_schools m ON m.id = cs.school_id \
          WHERE cs.character_id = ? AND m.campaign_id = ? \
@@ -169,7 +170,7 @@ pub(crate) async fn character_magic_of(
     .bind(campaign.to_string())
     .fetch_all(&mut *conn)
     .await?;
-    let spells: Vec<(String, String)> = sqlx::query_as(
+    let spells: Vec<(String, String)> = sql::query_as(
         "SELECT cs.spell_id, cs.note FROM character_spells cs \
          JOIN spells s ON s.id = cs.spell_id \
          WHERE cs.character_id = ? AND s.campaign_id = ? ORDER BY cs.position",
@@ -208,13 +209,13 @@ pub(crate) async fn character_magic_of(
 /// sinon : elles ont pu être supprimées entre la vérification et
 /// l'écriture).
 async fn check_school_refs(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &SchoolDraft,
 ) -> DbResult<()> {
     if let Some(scale) = draft.scale {
         let found: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM rank_scales WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT 1 FROM rank_scales WHERE id = ? AND campaign_id = ?")
                 .bind(scale.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *conn)
@@ -223,7 +224,7 @@ async fn check_school_refs(
     }
     if let Some(stat) = draft.stat {
         let found: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM stat_definitions WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT 1 FROM stat_definitions WHERE id = ? AND campaign_id = ?")
                 .bind(stat.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *conn)
@@ -235,14 +236,14 @@ async fn check_school_refs(
 
 /// Ajoute une école **déjà validée** ; renvoie son identifiant.
 pub(crate) async fn insert_school(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &SchoolDraft,
     image: Option<jdr_core::AssetId>,
 ) -> DbResult<SchoolId> {
     let id = SchoolId::new();
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO magic_schools \
              (id, campaign_id, name, family, description, origin, rules, image_id, scale_id, \
               stat_id, access, access_note, created_at, updated_at) \
@@ -269,12 +270,12 @@ pub(crate) async fn insert_school(
 
 /// Ajoute un sort **déjà validé**, sous son identifiant.
 pub(crate) async fn insert_spell(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     spell: &Spell,
 ) -> DbResult<()> {
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO spells \
              (id, campaign_id, school_id, name, icon, description, rank_id, cost, range_text, \
               duration, casting_time, effect, roll, conditions, restrictions, created_at, \
@@ -307,22 +308,22 @@ pub(crate) async fn insert_spell(
 
 /// Écrit la magie d'un personnage (déjà validée), à la place de l'ancienne.
 pub(crate) async fn write_character_magic(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
     magic: &CharacterMagic,
 ) -> DbResult<()> {
     let now = now();
-    sqlx::query("DELETE FROM character_schools WHERE character_id = ?")
+    sql::query("DELETE FROM character_schools WHERE character_id = ?")
         .bind(character.to_string())
         .execute(&mut *conn)
         .await?;
-    sqlx::query("DELETE FROM character_spells WHERE character_id = ?")
+    sql::query("DELETE FROM character_spells WHERE character_id = ?")
         .bind(character.to_string())
         .execute(&mut *conn)
         .await?;
     for entry in &magic.schools {
-        sqlx::query(
+        sql::query(
             "INSERT INTO character_schools (character_id, school_id, rank_id, value, updated_at) \
              SELECT ?, id, ?, ?, ? FROM magic_schools WHERE id = ? AND campaign_id = ?",
         )
@@ -336,7 +337,7 @@ pub(crate) async fn write_character_magic(
         .await?;
     }
     for (position, entry) in magic.spells.iter().enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO character_spells (character_id, spell_id, position, note, updated_at) \
              SELECT ?, id, ?, ?, ? FROM spells WHERE id = ? AND campaign_id = ?",
         )
@@ -356,10 +357,10 @@ pub(crate) async fn write_character_magic(
 /// statistique de même nom si la campagne en a une. Rien n'est ajouté si la
 /// campagne a déjà des écoles. Renvoie le nombre d'écoles ajoutées.
 pub(crate) async fn seed_default_schools(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<usize> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM magic_schools WHERE campaign_id = ?")
+    let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM magic_schools WHERE campaign_id = ?")
         .bind(campaign.to_string())
         .fetch_one(&mut *conn)
         .await?;
@@ -367,7 +368,7 @@ pub(crate) async fn seed_default_schools(
         return Ok(0);
     }
     let stats: Vec<(String, String)> =
-        sqlx::query_as("SELECT id, name FROM stat_definitions WHERE campaign_id = ?")
+        sql::query_as("SELECT id, name FROM stat_definitions WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_all(&mut *conn)
             .await?;
@@ -379,7 +380,7 @@ pub(crate) async fn seed_default_schools(
             .transpose()
     };
     // L'échelle de maîtrise : la première de la campagne (« Rangs »).
-    let scale: Option<String> = sqlx::query_scalar(
+    let scale: Option<String> = sql::query_scalar(
         "SELECT id FROM rank_scales WHERE campaign_id = ? ORDER BY position LIMIT 1",
     )
     .bind(campaign.to_string())
@@ -407,12 +408,12 @@ pub(crate) async fn seed_default_schools(
 /// même nom de la campagne d'arrivée (maîtrise vers le rang de même nom) ;
 /// le reste est abandonné.
 pub(crate) async fn carry_magic_over(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     character: CharacterId,
     from: CampaignId,
     to: CampaignId,
 ) -> DbResult<()> {
-    sqlx::query(
+    sql::query(
         "INSERT INTO character_schools (character_id, school_id, rank_id, value, updated_at) \
          SELECT cs.character_id, target.id, \
                 (SELECT r.id FROM ranks r JOIN ranks old ON old.id = cs.rank_id \
@@ -431,18 +432,24 @@ pub(crate) async fn carry_magic_over(
     .bind(character.to_string())
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
+    sql::query(
+        // Deux sorts d'origine peuvent mener au même sort d'arrivée : le premier
+        // de la liste du personnage l'emporte.
         "INSERT INTO character_spells (character_id, spell_id, position, note, updated_at) \
-         SELECT cs.character_id, target.id, cs.position, cs.note, ?1 \
-         FROM character_spells cs \
-         JOIN spells source ON source.id = cs.spell_id AND source.campaign_id = ?2 \
-         JOIN magic_schools source_school ON source_school.id = source.school_id \
-         JOIN magic_schools target_school ON target_school.campaign_id = ?3 \
-                                         AND lower(target_school.name) = lower(source_school.name) \
-         JOIN spells target ON target.school_id = target_school.id \
-                           AND lower(target.name) = lower(source.name) \
-         WHERE cs.character_id = ?4 \
-         GROUP BY target.id",
+         SELECT character_id, spell_id, position, note, ?1 FROM ( \
+           SELECT cs.character_id AS character_id, target.id AS spell_id, \
+                  cs.position AS position, cs.note AS note, \
+                  ROW_NUMBER() OVER (PARTITION BY target.id \
+                                     ORDER BY cs.position, cs.spell_id) AS rank_in_target \
+           FROM character_spells cs \
+           JOIN spells source ON source.id = cs.spell_id AND source.campaign_id = ?2 \
+           JOIN magic_schools source_school ON source_school.id = source.school_id \
+           JOIN magic_schools target_school ON target_school.campaign_id = ?3 \
+                                       AND lower(target_school.name) = lower(source_school.name) \
+           JOIN spells target ON target.school_id = target_school.id \
+                             AND lower(target.name) = lower(source.name) \
+           WHERE cs.character_id = ?4 \
+         ) found WHERE rank_in_target = 1",
     )
     .bind(now())
     .bind(from.to_string())
@@ -454,7 +461,7 @@ pub(crate) async fn carry_magic_over(
         "DELETE FROM character_schools WHERE character_id = ?          AND school_id IN (SELECT id FROM magic_schools WHERE campaign_id = ?)",
         "DELETE FROM character_spells WHERE character_id = ?          AND spell_id IN (SELECT id FROM spells WHERE campaign_id = ?)",
     ] {
-        sqlx::query(query)
+        sql::query(query)
             .bind(character.to_string())
             .bind(from.to_string())
             .execute(&mut *conn)
@@ -482,7 +489,7 @@ impl Database {
         &self,
         campaign: CampaignId,
     ) -> DbResult<(HashMap<SchoolId, u32>, HashMap<SpellId, u32>)> {
-        let schools: Vec<(String, i64)> = sqlx::query_as(
+        let schools: Vec<(String, i64)> = sql::query_as(
             "SELECT cs.school_id, COUNT(*) FROM character_schools cs \
              JOIN magic_schools m ON m.id = cs.school_id \
              WHERE m.campaign_id = ? GROUP BY cs.school_id",
@@ -490,7 +497,7 @@ impl Database {
         .bind(campaign.to_string())
         .fetch_all(&self.pool)
         .await?;
-        let spells: Vec<(String, i64)> = sqlx::query_as(
+        let spells: Vec<(String, i64)> = sql::query_as(
             "SELECT cs.spell_id, COUNT(*) FROM character_spells cs \
              JOIN spells s ON s.id = cs.spell_id \
              WHERE s.campaign_id = ? GROUP BY cs.spell_id",
@@ -512,7 +519,7 @@ impl Database {
     }
 
     async fn school(&self, campaign: CampaignId, id: SchoolId) -> DbResult<MagicSchool> {
-        let row: SchoolRow = sqlx::query_as(concat!(
+        let row: SchoolRow = sql::query_as(concat!(
             "SELECT ",
             school_columns!(),
             " FROM magic_schools WHERE id = ? AND campaign_id = ?"
@@ -535,7 +542,7 @@ impl Database {
     ) -> DbResult<MagicSchool> {
         let mut tx = self.pool.begin().await?;
         let count: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM magic_schools WHERE campaign_id = ?")
+            sql::query_scalar("SELECT COUNT(*) FROM magic_schools WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_one(&mut *tx)
                 .await?;
@@ -560,7 +567,7 @@ impl Database {
         draft: &SchoolDraft,
     ) -> DbResult<MagicSchool> {
         let mut tx = self.pool.begin().await?;
-        let previous: Option<Option<String>> = sqlx::query_scalar(
+        let previous: Option<Option<String>> = sql::query_scalar(
             "SELECT scale_id FROM magic_schools WHERE id = ? AND campaign_id = ?",
         )
         .bind(id.to_string())
@@ -569,7 +576,7 @@ impl Database {
         .await?;
         let previous = previous.ok_or(DbError::NotFound)?;
         check_school_refs(&mut tx, campaign, draft).await?;
-        sqlx::query(
+        sql::query(
             "UPDATE magic_schools SET name = ?, family = ?, description = ?, origin = ?, \
                  rules = ?, scale_id = ?, stat_id = ?, access = ?, access_note = ?, \
                  updated_at = ? \
@@ -589,11 +596,11 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         if previous != draft.scale.map(|scale| scale.to_string()) {
-            sqlx::query("UPDATE character_schools SET rank_id = NULL WHERE school_id = ?")
+            sql::query("UPDATE character_schools SET rank_id = NULL WHERE school_id = ?")
                 .bind(id.to_string())
                 .execute(&mut *tx)
                 .await?;
-            sqlx::query("UPDATE spells SET rank_id = NULL WHERE school_id = ?")
+            sql::query("UPDATE spells SET rank_id = NULL WHERE school_id = ?")
                 .bind(id.to_string())
                 .execute(&mut *tx)
                 .await?;
@@ -608,7 +615,7 @@ impl Database {
     pub async fn delete_school(&self, campaign: CampaignId, id: SchoolId) -> DbResult<MagicSchool> {
         let school = self.school(campaign, id).await?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM magic_schools WHERE id = ? AND campaign_id = ?")
+        sql::query("DELETE FROM magic_schools WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
             .execute(&mut *tx)
@@ -628,7 +635,7 @@ impl Database {
         image: Option<&NewImage>,
     ) -> DbResult<MagicSchool> {
         let mut tx = self.pool.begin().await?;
-        let previous: Option<Option<String>> = sqlx::query_scalar(
+        let previous: Option<Option<String>> = sql::query_scalar(
             "SELECT image_id FROM magic_schools WHERE id = ? AND campaign_id = ?",
         )
         .bind(id.to_string())
@@ -642,7 +649,7 @@ impl Database {
             Some(image) => Some(insert_image(&mut tx, campaign, image).await?),
             None => None,
         };
-        sqlx::query("UPDATE magic_schools SET image_id = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE magic_schools SET image_id = ?, updated_at = ? WHERE id = ?")
             .bind(stored.map(|id| id.to_string()))
             .bind(now())
             .bind(id.to_string())
@@ -665,7 +672,7 @@ impl Database {
     }
 
     async fn spell(&self, campaign: CampaignId, id: SpellId) -> DbResult<Spell> {
-        let row: SpellRow = sqlx::query_as(concat!(
+        let row: SpellRow = sql::query_as(concat!(
             "SELECT ",
             spell_columns!(),
             " FROM spells s WHERE s.id = ? AND s.campaign_id = ?"
@@ -683,7 +690,7 @@ impl Database {
     /// été supprimée entre-temps.
     pub async fn create_spell(&self, campaign: CampaignId, spell: &Spell) -> DbResult<Spell> {
         let mut tx = self.pool.begin().await?;
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM spells WHERE campaign_id = ?")
+        let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM spells WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_one(&mut *tx)
             .await?;
@@ -691,7 +698,7 @@ impl Database {
             return Err(DbError::Conflict);
         }
         insert_spell(&mut tx, campaign, spell).await?;
-        let written: Option<i64> = sqlx::query_scalar("SELECT 1 FROM spells WHERE id = ?")
+        let written: Option<i64> = sql::query_scalar("SELECT 1 FROM spells WHERE id = ?")
             .bind(spell.id.to_string())
             .fetch_optional(&mut *tx)
             .await?;
@@ -706,13 +713,13 @@ impl Database {
     pub async fn update_spell(&self, campaign: CampaignId, spell: &Spell) -> DbResult<Spell> {
         let mut tx = self.pool.begin().await?;
         let exists: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM spells WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT 1 FROM spells WHERE id = ? AND campaign_id = ?")
                 .bind(spell.id.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *tx)
                 .await?;
         exists.ok_or(DbError::NotFound)?;
-        let done = sqlx::query(
+        let done = sql::query(
             "UPDATE spells SET school_id = (SELECT id FROM magic_schools \
                                             WHERE id = ? AND campaign_id = ?), \
                  name = ?, icon = ?, description = ?, rank_id = ?, cost = ?, range_text = ?, \
@@ -751,7 +758,7 @@ impl Database {
     /// Supprime un sort, et l'efface des personnages qui le connaissaient.
     pub async fn delete_spell(&self, campaign: CampaignId, id: SpellId) -> DbResult<Spell> {
         let spell = self.spell(campaign, id).await?;
-        sqlx::query("DELETE FROM spells WHERE id = ? AND campaign_id = ?")
+        sql::query("DELETE FROM spells WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
             .execute(&self.pool)
@@ -781,7 +788,7 @@ impl Database {
         let mut tx = self.pool.begin().await?;
         character_of_campaign(&mut tx, campaign, character).await?;
         write_character_magic(&mut tx, campaign, character, magic).await?;
-        sqlx::query("UPDATE characters SET updated_at = ? WHERE id = ?")
+        sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
             .bind(now())
             .bind(character.to_string())
             .execute(&mut *tx)

@@ -9,9 +9,10 @@ use jdr_core::{
     CampaignId, CharacterId, JournalCategory, JournalEntry, JournalEntryDraft, JournalEntryId,
     JournalStatus, JournalVisibility, User, UserId,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 /// Colonnes lues pour construire une [`JournalEntry`], et leur provenance.
@@ -31,6 +32,7 @@ struct JournalRow {
     character_name: Option<String>,
     author_id: Option<String>,
     author_name: String,
+    #[sqlx(try_from = "Flag")]
     by_game_master: bool,
     category: String,
     title: String,
@@ -99,7 +101,7 @@ pub struct NewJournalEntry<'a> {
 /// qu'on y déplace, déjà comptée si elle y est). `NotFound` si le personnage
 /// n'est pas (ou plus) dans la campagne, `Conflict` si le journal est plein.
 async fn check_room(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: Option<CharacterId>,
     except: Option<JournalEntryId>,
@@ -108,7 +110,7 @@ async fn check_room(
     let count: i64 = match character {
         Some(character) => {
             let found: Option<i64> =
-                sqlx::query_scalar("SELECT 1 FROM characters WHERE id = ? AND campaign_id = ?")
+                sql::query_scalar("SELECT 1 FROM characters WHERE id = ? AND campaign_id = ?")
                     .bind(character.to_string())
                     .bind(campaign.to_string())
                     .fetch_optional(&mut *conn)
@@ -116,7 +118,7 @@ async fn check_room(
             if found.is_none() {
                 return Err(DbError::NotFound);
             }
-            sqlx::query_scalar(
+            sql::query_scalar(
                 "SELECT COUNT(*) FROM journal_entries WHERE character_id = ? AND id <> ?",
             )
             .bind(character.to_string())
@@ -125,7 +127,7 @@ async fn check_room(
             .await?
         }
         None => {
-            sqlx::query_scalar(
+            sql::query_scalar(
                 "SELECT COUNT(*) FROM journal_entries \
                  WHERE campaign_id = ? AND character_id IS NULL AND id <> ?",
             )
@@ -149,11 +151,11 @@ async fn check_room(
 /// Le journal d'un personnage transféré le suit dans sa nouvelle campagne
 /// (les deux sont au même MJ).
 pub(crate) async fn carry_journal_over(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     character: CharacterId,
     to: CampaignId,
 ) -> DbResult<()> {
-    sqlx::query("UPDATE journal_entries SET campaign_id = ? WHERE character_id = ?")
+    sql::query("UPDATE journal_entries SET campaign_id = ? WHERE character_id = ?")
         .bind(to.to_string())
         .bind(character.to_string())
         .execute(&mut *conn)
@@ -164,16 +166,16 @@ pub(crate) async fn carry_journal_over(
 /// Ce que `reader` lit du journal de la campagne, du plus récent au plus
 /// ancien, lu sur `conn`.
 pub(crate) async fn journal_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     reader: JournalReader,
 ) -> DbResult<Vec<JournalEntry>> {
     let rows: Vec<JournalRow> = match reader {
         JournalReader::GameMaster => {
-            sqlx::query_as(concat!(
+            sql::query_as(concat!(
                 journal_select!(),
                 "WHERE j.campaign_id = ? \
-                       AND (j.by_game_master = 1 OR j.visibility = 'public') \
+                       AND (j.by_game_master = TRUE OR j.visibility = 'public') \
                      ORDER BY j.id DESC"
             ))
             .bind(campaign.to_string())
@@ -181,12 +183,12 @@ pub(crate) async fn journal_of(
             .await?
         }
         JournalReader::Player(player) => {
-            sqlx::query_as(concat!(
+            sql::query_as(concat!(
                 journal_select!(),
                 "WHERE j.campaign_id = ?1 \
                        AND (j.visibility = 'public' \
                             OR (ch.campaign_id = ?1 AND ch.owner_id = ?2 \
-                                AND (j.by_game_master = 1 OR j.author_id = ?2))) \
+                                AND (j.by_game_master = TRUE OR j.author_id = ?2))) \
                      ORDER BY j.id DESC"
             ))
             .bind(campaign.to_string())
@@ -217,7 +219,7 @@ impl Database {
         campaign: CampaignId,
         id: JournalEntryId,
     ) -> DbResult<JournalEntry> {
-        let row: JournalRow = sqlx::query_as(concat!(
+        let row: JournalRow = sql::query_as(concat!(
             journal_select!(),
             "WHERE j.id = ? AND j.campaign_id = ?"
         ))
@@ -237,7 +239,7 @@ impl Database {
         let draft = new.draft;
         let mut tx = self.pool.begin().await?;
         check_room(&mut tx, new.campaign, draft.character, None).await?;
-        sqlx::query(
+        sql::query(
             "INSERT INTO journal_entries \
                  (id, campaign_id, character_id, author_id, author_name, by_game_master, \
                   category, title, body, visibility, status, created_at, updated_at) \
@@ -273,7 +275,7 @@ impl Database {
     ) -> DbResult<JournalEntry> {
         let mut tx = self.pool.begin().await?;
         check_room(&mut tx, campaign, draft.character, Some(id)).await?;
-        let result = sqlx::query(
+        let result = sql::query(
             "UPDATE journal_entries SET character_id = ?, category = ?, title = ?, body = ?, \
                  visibility = ?, status = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
@@ -302,7 +304,7 @@ impl Database {
         campaign: CampaignId,
         id: JournalEntryId,
     ) -> DbResult<()> {
-        let result = sqlx::query("DELETE FROM journal_entries WHERE id = ? AND campaign_id = ?")
+        let result = sql::query("DELETE FROM journal_entries WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
             .execute(&self.pool)

@@ -9,10 +9,11 @@ use jdr_core::{
     InventoryEntryDraft, InventoryEntryId, ItemCategory, ItemDefinition, ItemDraft, ItemId,
     Measure, Rarity, SlotsDraft, StatId, StatModifier,
 };
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{corrupt, now, parse_id};
+use crate::sql;
 use crate::stats::character_of_campaign;
 use crate::{Database, DbError, DbResult};
 
@@ -121,10 +122,10 @@ impl TryFrom<EntryRow> for InventoryEntry {
 }
 
 pub(crate) async fn slots_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<EquipmentSlot>> {
-    let rows: Vec<SlotRow> = sqlx::query_as(
+    let rows: Vec<SlotRow> = sql::query_as(
         "SELECT id, name, capacity FROM equipment_slots WHERE campaign_id = ? ORDER BY position",
     )
     .bind(campaign.to_string())
@@ -136,10 +137,10 @@ pub(crate) async fn slots_of(
 /// Le catalogue de la campagne, par catégorie puis par nom, avec les
 /// emplacements, effets et capacités de chaque objet.
 pub(crate) async fn items_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<ItemDefinition>> {
-    let rows: Vec<ItemRow> = sqlx::query_as(
+    let rows: Vec<ItemRow> = sql::query_as(
         "SELECT id, category, name, description, image_id, rarity, weight, value, properties, \
                 effects, conditions \
          FROM item_definitions WHERE campaign_id = ?",
@@ -161,7 +162,7 @@ pub(crate) async fn items_of(
         Ok(index.get(&id).copied())
     };
 
-    let slots: Vec<(String, String)> = sqlx::query_as(
+    let slots: Vec<(String, String)> = sql::query_as(
         "SELECT x.item_id, x.slot_id FROM item_slots x \
          JOIN equipment_slots s ON s.id = x.slot_id \
          WHERE s.campaign_id = ? ORDER BY s.position",
@@ -175,7 +176,7 @@ pub(crate) async fn items_of(
         }
     }
 
-    let modifiers: Vec<(String, String, i32, i32)> = sqlx::query_as(
+    let modifiers: Vec<(String, String, i32, i32)> = sql::query_as(
         "SELECT m.item_id, m.stat_id, m.ranks, m.value FROM item_modifiers m \
          JOIN item_definitions d ON d.id = m.item_id \
          WHERE d.campaign_id = ? ORDER BY m.position",
@@ -193,7 +194,7 @@ pub(crate) async fn items_of(
         }
     }
 
-    let grants: Vec<(String, String)> = sqlx::query_as(
+    let grants: Vec<(String, String)> = sql::query_as(
         "SELECT g.item_id, g.ability_id FROM item_grants g \
          JOIN item_definitions d ON d.id = g.item_id \
          WHERE d.campaign_id = ? ORDER BY g.position",
@@ -214,11 +215,11 @@ pub(crate) async fn items_of(
 
 /// L'inventaire d'un personnage, dans son ordre, lu sur `conn`.
 pub(crate) async fn inventory_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
 ) -> DbResult<Vec<InventoryEntry>> {
-    let rows: Vec<EntryRow> = sqlx::query_as(
+    let rows: Vec<EntryRow> = sql::query_as(
         "SELECT e.id, e.item_id, e.quantity, e.note, e.slot_id FROM inventory_entries e \
          JOIN item_definitions d ON d.id = e.item_id \
          WHERE e.character_id = ? AND d.campaign_id = ? \
@@ -232,7 +233,7 @@ pub(crate) async fn inventory_of(
 }
 
 pub(crate) async fn insert_slot(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     position: usize,
     name: &str,
@@ -240,7 +241,7 @@ pub(crate) async fn insert_slot(
 ) -> DbResult<EquipmentSlotId> {
     let id = EquipmentSlotId::new();
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO equipment_slots \
              (id, campaign_id, position, name, capacity, created_at, updated_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -259,7 +260,7 @@ pub(crate) async fn insert_slot(
 
 /// Donne à une campagne neuve les emplacements par défaut.
 pub(crate) async fn seed_default_slots(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<()> {
     for (position, slot) in default_slots().iter().enumerate() {
@@ -271,8 +272,8 @@ pub(crate) async fn seed_default_slots(
 /// Range dans le sac ce qui n'a plus sa place : un objet équipé à un
 /// emplacement qu'il n'accepte plus, ou au-delà de la contenance de
 /// l'emplacement (les premiers de l'inventaire restent équipés).
-async fn release_misplaced(conn: &mut SqliteConnection, campaign: CampaignId) -> DbResult<()> {
-    sqlx::query(
+async fn release_misplaced(conn: &mut AnyConnection, campaign: CampaignId) -> DbResult<()> {
+    sql::query(
         "UPDATE inventory_entries SET slot_id = NULL \
          WHERE slot_id IN (SELECT id FROM equipment_slots WHERE campaign_id = ?1) \
            AND NOT EXISTS (SELECT 1 FROM item_slots x \
@@ -282,7 +283,7 @@ async fn release_misplaced(conn: &mut SqliteConnection, campaign: CampaignId) ->
     .bind(campaign.to_string())
     .execute(&mut *conn)
     .await?;
-    sqlx::query(
+    sql::query(
         "UPDATE inventory_entries SET slot_id = NULL WHERE id IN ( \
              SELECT id FROM ( \
                  SELECT e.id, s.capacity, ROW_NUMBER() OVER ( \
@@ -300,7 +301,7 @@ async fn release_misplaced(conn: &mut SqliteConnection, campaign: CampaignId) ->
 /// Écrit les emplacements, effets et capacités d'un objet. Ce qui n'est pas
 /// (ou plus) de la campagne est ignoré.
 async fn write_item_links(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     item: ItemId,
     draft: &ItemDraft,
@@ -310,13 +311,13 @@ async fn write_item_links(
         "DELETE FROM item_modifiers WHERE item_id = ?",
         "DELETE FROM item_grants WHERE item_id = ?",
     ] {
-        sqlx::query(table)
+        sql::query(table)
             .bind(item.to_string())
             .execute(&mut *conn)
             .await?;
     }
     for slot in &draft.slots {
-        sqlx::query(
+        sql::query(
             "INSERT INTO item_slots (item_id, slot_id) \
              SELECT ?, id FROM equipment_slots WHERE id = ? AND campaign_id = ?",
         )
@@ -327,7 +328,7 @@ async fn write_item_links(
         .await?;
     }
     for (position, modifier) in draft.modifiers.iter().enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO item_modifiers (item_id, stat_id, position, ranks, value) \
              SELECT ?, id, ?, ?, ? FROM stat_definitions WHERE id = ? AND campaign_id = ?",
         )
@@ -341,7 +342,7 @@ async fn write_item_links(
         .await?;
     }
     for (position, ability) in draft.grants.iter().enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO item_grants (item_id, ability_id, position) \
              SELECT ?, id, ? FROM ability_definitions WHERE id = ? AND campaign_id = ?",
         )
@@ -356,7 +357,7 @@ async fn write_item_links(
 }
 
 pub(crate) async fn insert_item(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     id: ItemId,
     draft: &ItemDraft,
@@ -364,7 +365,7 @@ pub(crate) async fn insert_item(
     let now = now();
     let properties = serde_json::to_string(&draft.properties)
         .map_err(|e| corrupt("item_definitions.properties", e.to_string()))?;
-    sqlx::query(
+    sql::query(
         "INSERT INTO item_definitions \
              (id, campaign_id, category, name, description, rarity, weight, value, properties, \
               effects, conditions, created_at, updated_at) \
@@ -388,9 +389,9 @@ pub(crate) async fn insert_item(
     write_item_links(conn, campaign, id, draft).await
 }
 
-async fn count_items(conn: &mut SqliteConnection, campaign: CampaignId) -> DbResult<usize> {
+async fn count_items(conn: &mut AnyConnection, campaign: CampaignId) -> DbResult<usize> {
     let count: i64 =
-        sqlx::query_scalar("SELECT COUNT(*) FROM item_definitions WHERE campaign_id = ?")
+        sql::query_scalar("SELECT COUNT(*) FROM item_definitions WHERE campaign_id = ?")
             .bind(campaign.to_string())
             .fetch_one(&mut *conn)
             .await?;
@@ -400,12 +401,12 @@ async fn count_items(conn: &mut SqliteConnection, campaign: CampaignId) -> DbRes
 /// Correspondances par nom (sans tenir compte de la casse) entre deux
 /// campagnes : `(identifiant de départ, identifiant d'arrivée)`.
 async fn matching(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     query: &'static str,
     from: CampaignId,
     to: CampaignId,
 ) -> DbResult<HashMap<String, String>> {
-    let rows: Vec<(String, String)> = sqlx::query_as(query)
+    let rows: Vec<(String, String)> = sql::query_as(query)
         .bind(from.to_string())
         .bind(to.to_string())
         .fetch_all(&mut *conn)
@@ -420,12 +421,12 @@ async fn matching(
 /// nom l'accepte. Si le catalogue d'arrivée est plein, les objets qui n'y ont
 /// pas d'équivalent sont perdus.
 pub(crate) async fn carry_inventory_over(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     character: CharacterId,
     from: CampaignId,
     to: CampaignId,
 ) -> DbResult<()> {
-    let rows: Vec<EntryRow> = sqlx::query_as(
+    let rows: Vec<EntryRow> = sql::query_as(
         "SELECT id, item_id, quantity, note, slot_id FROM inventory_entries \
          WHERE character_id = ? ORDER BY position",
     )
@@ -516,7 +517,7 @@ pub(crate) async fn carry_inventory_over(
         insert_item(conn, to, id, &draft).await?;
         if let Some(image) = original.image {
             let copy = jdr_core::AssetId::new();
-            sqlx::query(
+            sql::query(
                 "INSERT INTO assets \
                      (id, campaign_id, sha256, format, byte_size, width, height, created_at) \
                  SELECT ?, ?, sha256, format, byte_size, width, height, ? \
@@ -528,7 +529,7 @@ pub(crate) async fn carry_inventory_over(
             .bind(image.to_string())
             .execute(&mut *conn)
             .await?;
-            sqlx::query("UPDATE item_definitions SET image_id = ? WHERE id = ?")
+            sql::query("UPDATE item_definitions SET image_id = ? WHERE id = ?")
                 .bind(copy.to_string())
                 .bind(id.to_string())
                 .execute(&mut *conn)
@@ -567,7 +568,7 @@ pub(crate) async fn carry_inventory_over(
                     .as_ref()
                     .and_then(map_slot)
                     .filter(|slot| allowed.contains(slot));
-                sqlx::query("UPDATE inventory_entries SET item_id = ?, slot_id = ? WHERE id = ?")
+                sql::query("UPDATE inventory_entries SET item_id = ?, slot_id = ? WHERE id = ?")
                     .bind(item.to_string())
                     .bind(slot.map(|slot| slot.to_string()))
                     .bind(entry.id.to_string())
@@ -575,7 +576,7 @@ pub(crate) async fn carry_inventory_over(
                     .await?;
             }
             None => {
-                sqlx::query("DELETE FROM inventory_entries WHERE id = ?")
+                sql::query("DELETE FROM inventory_entries WHERE id = ?")
                     .bind(entry.id.to_string())
                     .execute(&mut *conn)
                     .await?;
@@ -598,7 +599,7 @@ impl Database {
         &self,
         campaign: CampaignId,
     ) -> DbResult<HashMap<EquipmentSlotId, u32>> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+        let rows: Vec<(String, i64)> = sql::query_as(
             "SELECT e.slot_id, COUNT(*) FROM inventory_entries e \
              JOIN equipment_slots s ON s.id = e.slot_id \
              WHERE s.campaign_id = ? GROUP BY e.slot_id",
@@ -626,7 +627,7 @@ impl Database {
     ) -> DbResult<Vec<EquipmentSlot>> {
         let mut tx = self.pool.begin().await?;
         let existing: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM equipment_slots WHERE campaign_id = ?")
+            sql::query_scalar("SELECT id FROM equipment_slots WHERE campaign_id = ?")
                 .bind(campaign.to_string())
                 .fetch_all(&mut *tx)
                 .await?;
@@ -637,7 +638,7 @@ impl Database {
             .filter(|id| existing.contains(id))
             .collect();
         for id in existing.iter().filter(|id| !kept.contains(id)) {
-            sqlx::query("DELETE FROM equipment_slots WHERE id = ?")
+            sql::query("DELETE FROM equipment_slots WHERE id = ?")
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -649,7 +650,7 @@ impl Database {
                 .filter(|id| kept.contains(id))
             {
                 Some(id) => {
-                    sqlx::query(
+                    sql::query(
                         "UPDATE equipment_slots SET position = ?, name = ?, capacity = ?, \
                              updated_at = ? \
                          WHERE id = ?",
@@ -680,7 +681,7 @@ impl Database {
 
     /// Nombre de personnages qui possèdent chaque objet.
     pub async fn item_usage(&self, campaign: CampaignId) -> DbResult<HashMap<ItemId, u32>> {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+        let rows: Vec<(String, i64)> = sql::query_as(
             "SELECT e.item_id, COUNT(DISTINCT e.character_id) FROM inventory_entries e \
              JOIN item_definitions d ON d.id = e.item_id \
              WHERE d.campaign_id = ? GROUP BY e.item_id",
@@ -736,7 +737,7 @@ impl Database {
         let properties = serde_json::to_string(&draft.properties)
             .map_err(|e| corrupt("item_definitions.properties", e.to_string()))?;
         let mut tx = self.pool.begin().await?;
-        let done = sqlx::query(
+        let done = sql::query(
             "UPDATE item_definitions SET category = ?, name = ?, description = ?, rarity = ?, \
                  weight = ?, value = ?, properties = ?, effects = ?, conditions = ?, \
                  updated_at = ? \
@@ -771,7 +772,7 @@ impl Database {
     pub async fn delete_item(&self, campaign: CampaignId, id: ItemId) -> DbResult<ItemDefinition> {
         let item = self.item(campaign, id).await?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM item_definitions WHERE id = ? AND campaign_id = ?")
+        sql::query("DELETE FROM item_definitions WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
             .execute(&mut *tx)
@@ -791,7 +792,7 @@ impl Database {
         image: Option<&NewImage>,
     ) -> DbResult<ItemDefinition> {
         let mut tx = self.pool.begin().await?;
-        let previous: Option<Option<String>> = sqlx::query_scalar(
+        let previous: Option<Option<String>> = sql::query_scalar(
             "SELECT image_id FROM item_definitions WHERE id = ? AND campaign_id = ?",
         )
         .bind(id.to_string())
@@ -805,7 +806,7 @@ impl Database {
             Some(image) => Some(insert_image(&mut tx, campaign, image).await?),
             None => None,
         };
-        sqlx::query("UPDATE item_definitions SET image_id = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE item_definitions SET image_id = ?, updated_at = ? WHERE id = ?")
             .bind(stored.map(|id| id.to_string()))
             .bind(now())
             .bind(id.to_string())
@@ -844,11 +845,11 @@ impl Database {
         let mut tx = self.pool.begin().await?;
         character_of_campaign(&mut tx, campaign, character).await?;
         let existing: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM inventory_entries WHERE character_id = ?")
+            sql::query_scalar("SELECT id FROM inventory_entries WHERE character_id = ?")
                 .bind(character.to_string())
                 .fetch_all(&mut *tx)
                 .await?;
-        sqlx::query("DELETE FROM inventory_entries WHERE character_id = ?")
+        sql::query("DELETE FROM inventory_entries WHERE character_id = ?")
             .bind(character.to_string())
             .execute(&mut *tx)
             .await?;
@@ -857,7 +858,7 @@ impl Database {
                 .id
                 .filter(|id| existing.contains(&id.to_string()))
                 .unwrap_or_else(InventoryEntryId::new);
-            sqlx::query(
+            sql::query(
                 "INSERT INTO inventory_entries \
                      (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
                  SELECT ?, ?, d.id, ?, ?, ?, \
@@ -878,7 +879,7 @@ impl Database {
             .await?;
         }
         release_misplaced(&mut tx, campaign).await?;
-        sqlx::query("UPDATE characters SET updated_at = ? WHERE id = ?")
+        sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
             .bind(&now)
             .bind(character.to_string())
             .execute(&mut *tx)
@@ -902,7 +903,7 @@ impl Database {
         let mut tx = self.pool.begin().await?;
         character_of_campaign(&mut tx, campaign, character).await?;
         let known: Option<i64> =
-            sqlx::query_scalar("SELECT 1 FROM item_definitions WHERE id = ? AND campaign_id = ?")
+            sql::query_scalar("SELECT 1 FROM item_definitions WHERE id = ? AND campaign_id = ?")
                 .bind(item.to_string())
                 .bind(campaign.to_string())
                 .fetch_optional(&mut *tx)
@@ -910,7 +911,7 @@ impl Database {
         if known.is_none() {
             return Err(DbError::NotFound);
         }
-        let stack: Option<String> = sqlx::query_scalar(
+        let stack: Option<String> = sql::query_scalar(
             "SELECT id FROM inventory_entries \
              WHERE character_id = ? AND item_id = ? AND slot_id IS NULL AND note = '' \
              ORDER BY position LIMIT 1",
@@ -921,9 +922,11 @@ impl Database {
         .await?;
         match stack {
             Some(stack) => {
-                sqlx::query(
-                    "UPDATE inventory_entries SET quantity = MIN(quantity + ?, ?), updated_at = ? \
-                     WHERE id = ?",
+                sql::query(
+                    "UPDATE inventory_entries \
+                     SET quantity = CASE WHEN quantity + ?1 < ?2 THEN quantity + ?1 ELSE ?2 END, \
+                         updated_at = ?3 \
+                     WHERE id = ?4",
                 )
                 .bind(i64::from(quantity))
                 .bind(i64::from(QUANTITY_MAX))
@@ -933,7 +936,7 @@ impl Database {
                 .await?;
             }
             None => {
-                let count: i64 = sqlx::query_scalar(
+                let count: i64 = sql::query_scalar(
                     "SELECT COUNT(*) FROM inventory_entries WHERE character_id = ?",
                 )
                 .bind(character.to_string())
@@ -942,7 +945,7 @@ impl Database {
                 if count >= INVENTORY_MAX as i64 {
                     return Err(DbError::Conflict);
                 }
-                sqlx::query(
+                sql::query(
                     "INSERT INTO inventory_entries \
                          (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
                      VALUES (?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) \
@@ -959,7 +962,7 @@ impl Database {
                 .await?;
             }
         }
-        sqlx::query("UPDATE characters SET updated_at = ? WHERE id = ?")
+        sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
             .bind(&now)
             .bind(character.to_string())
             .execute(&mut *tx)

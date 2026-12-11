@@ -7,6 +7,7 @@ use jdr_core::{
 use jdr_dice::Roll;
 
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 macro_rules! roll_columns {
@@ -22,6 +23,7 @@ struct RollRow {
     campaign_id: String,
     roller_id: Option<String>,
     roller_name: String,
+    #[sqlx(try_from = "Flag")]
     by_gm: bool,
     character_id: Option<String>,
     character_name: Option<String>,
@@ -89,14 +91,13 @@ pub enum RollViewer {
 
 /// Règles de lancer d'une campagne, lues sur `conn`.
 pub(crate) async fn dice_rules_of(
-    conn: &mut sqlx::SqliteConnection,
+    conn: &mut sqlx::AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<DiceRules> {
-    let stored: Option<String> =
-        sqlx::query_scalar("SELECT dice_rules FROM campaigns WHERE id = ?")
-            .bind(campaign.to_string())
-            .fetch_optional(&mut *conn)
-            .await?;
+    let stored: Option<String> = sql::query_scalar("SELECT dice_rules FROM campaigns WHERE id = ?")
+        .bind(campaign.to_string())
+        .fetch_optional(&mut *conn)
+        .await?;
     let stored = stored.ok_or(DbError::NotFound)?;
     serde_json::from_str(&stored).map_err(|e| corrupt("campaigns.dice_rules", e.to_string()))
 }
@@ -113,13 +114,12 @@ impl Database {
     pub async fn set_dice_rules(&self, campaign: CampaignId, rules: &DiceRules) -> DbResult<()> {
         let json = serde_json::to_string(rules)
             .map_err(|e| corrupt("campaigns.dice_rules", e.to_string()))?;
-        let result =
-            sqlx::query("UPDATE campaigns SET dice_rules = ?, updated_at = ? WHERE id = ?")
-                .bind(json)
-                .bind(now())
-                .bind(campaign.to_string())
-                .execute(&self.pool)
-                .await?;
+        let result = sql::query("UPDATE campaigns SET dice_rules = ?, updated_at = ? WHERE id = ?")
+            .bind(json)
+            .bind(now())
+            .bind(campaign.to_string())
+            .execute(&self.pool)
+            .await?;
         if result.rows_affected() == 0 {
             return Err(DbError::NotFound);
         }
@@ -133,7 +133,7 @@ impl Database {
         let detail = serde_json::to_string(new.roll)
             .map_err(|e| corrupt("dice_rolls.detail", e.to_string()))?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query(
+        sql::query(
             "INSERT INTO dice_rolls (id, campaign_id, roller_id, roller_name, by_gm, \
              character_id, character_name, label, visibility, expression, total, detail, \
              shown_expression, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -154,7 +154,7 @@ impl Database {
         .bind(now())
         .execute(&mut *tx)
         .await?;
-        sqlx::query(
+        sql::query(
             "DELETE FROM dice_rolls WHERE campaign_id = ?1 AND id NOT IN \
              (SELECT id FROM dice_rolls WHERE campaign_id = ?1 ORDER BY id DESC LIMIT ?2)",
         )
@@ -168,7 +168,7 @@ impl Database {
 
     /// Un lancer d'une campagne.
     pub async fn dice_roll(&self, campaign: CampaignId, id: DiceRollId) -> DbResult<DiceRoll> {
-        let row: Option<RollRow> = sqlx::query_as(concat!(
+        let row: Option<RollRow> = sql::query_as(concat!(
             "SELECT ",
             roll_columns!(),
             " FROM dice_rolls WHERE campaign_id = ? AND id = ?"
@@ -193,7 +193,7 @@ impl Database {
             RollViewer::Gm => None,
             RollViewer::Player(id) => Some(id.to_string()),
         };
-        let rows: Vec<RollRow> = sqlx::query_as(concat!(
+        let rows: Vec<RollRow> = sql::query_as(concat!(
             "SELECT ",
             roll_columns!(),
             " FROM dice_rolls WHERE campaign_id = ?1 AND (?2 IS NULL OR id < ?2) \

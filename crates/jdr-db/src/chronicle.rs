@@ -10,10 +10,11 @@ use jdr_core::{
     EventStatus, FactionId, LocationId, RuleKind, SimulationSettings, SimulationState, Standing,
     WorldEvent, WorldEventDraft, WorldEventId,
 };
-use sqlx::{Acquire, SqliteConnection};
+use sqlx::{Acquire, AnyConnection};
 
 use crate::convert::{corrupt, format_timestamp, now, parse_id, parse_timestamp};
 use crate::society::{insert_bond, set_territory};
+use crate::sql::{self, Flag};
 use crate::{Database, DbError, DbResult};
 
 /// Pourquoi un effet ne peut pas être appliqué ou annulé.
@@ -49,6 +50,7 @@ struct EventRow {
     title: String,
     description: String,
     date: String,
+    #[sqlx(try_from = "Flag")]
     public: bool,
     effects: String,
     status: String,
@@ -99,11 +101,11 @@ pub(crate) fn settings_json(settings: &SimulationSettings) -> DbResult<String> {
 }
 
 async fn links_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     event: Option<WorldEventId>,
 ) -> DbResult<HashMap<String, Links>> {
-    let rows: Vec<LinkRow> = sqlx::query_as(
+    let rows: Vec<LinkRow> = sql::query_as(
         "SELECT k.event_id, k.faction_id, k.location_id, k.character_id \
          FROM world_event_links k JOIN world_events e ON e.id = k.event_id \
          WHERE e.campaign_id = ? AND (? IS NULL OR e.id = ?) \
@@ -176,10 +178,10 @@ macro_rules! event_columns {
 
 /// Les événements d'une campagne, du plus récent au plus ancien.
 pub(crate) async fn events_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<WorldEvent>> {
-    let rows: Vec<EventRow> = sqlx::query_as(concat!(
+    let rows: Vec<EventRow> = sql::query_as(concat!(
         "SELECT ",
         event_columns!(),
         " FROM world_events WHERE campaign_id = ? ORDER BY created_at DESC, id DESC"
@@ -197,11 +199,11 @@ pub(crate) async fn events_of(
 }
 
 async fn event_of(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     id: WorldEventId,
 ) -> DbResult<WorldEvent> {
-    let row: Option<EventRow> = sqlx::query_as(concat!(
+    let row: Option<EventRow> = sql::query_as(concat!(
         "SELECT ",
         event_columns!(),
         " FROM world_events WHERE id = ? AND campaign_id = ?"
@@ -217,11 +219,11 @@ async fn event_of(
 }
 
 pub(crate) async fn replace_links(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     id: WorldEventId,
     draft: &WorldEventDraft,
 ) -> DbResult<()> {
-    sqlx::query("DELETE FROM world_event_links WHERE event_id = ?")
+    sql::query("DELETE FROM world_event_links WHERE event_id = ?")
         .bind(id.to_string())
         .execute(&mut *conn)
         .await?;
@@ -242,7 +244,7 @@ pub(crate) async fn replace_links(
                 .map(|c| (None, None, Some(c.to_string()))),
         );
     for (position, (faction, location, character)) in rows.enumerate() {
-        sqlx::query(
+        sql::query(
             "INSERT INTO world_event_links \
              (event_id, position, faction_id, location_id, character_id) \
              VALUES (?, ?, ?, ?, ?)",
@@ -259,12 +261,12 @@ pub(crate) async fn replace_links(
 }
 
 async fn exists(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     query: &'static str,
     id: String,
     campaign: &str,
 ) -> DbResult<bool> {
-    let found: Option<i64> = sqlx::query_scalar(query)
+    let found: Option<i64> = sql::query_scalar(query)
         .bind(id)
         .bind(campaign)
         .fetch_optional(&mut *conn)
@@ -273,7 +275,7 @@ async fn exists(
 }
 
 async fn faction_exists(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: &str,
     faction: FactionId,
 ) -> DbResult<bool> {
@@ -287,13 +289,13 @@ async fn faction_exists(
 }
 
 async fn character_exists(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: &str,
     character: CharacterId,
 ) -> DbResult<bool> {
     exists(
         conn,
-        "SELECT 1 FROM characters WHERE id = ? AND campaign_id = ? AND template = 0",
+        "SELECT 1 FROM characters WHERE id = ? AND campaign_id = ? AND template = FALSE",
         character.to_string(),
         campaign,
     )
@@ -302,7 +304,7 @@ async fn character_exists(
 
 /// Tout ce que nomme l'événement existe encore dans la campagne.
 async fn refs_exist(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &WorldEventDraft,
 ) -> DbResult<bool> {
@@ -335,7 +337,7 @@ async fn refs_exist(
 /// L'état actuel de ce que vise un effet, sous la forme d'un effet ; `None`
 /// si une chose qu'il nomme n'existe plus.
 async fn current(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     effect: &Effect,
 ) -> DbResult<Option<Effect>> {
@@ -348,7 +350,7 @@ async fn current(
             {
                 return Ok(None);
             }
-            let code: Option<String> = sqlx::query_scalar(
+            let code: Option<String> = sql::query_scalar(
                 "SELECT standing FROM faction_relations WHERE faction_a = ? AND faction_b = ?",
             )
             .bind(a.to_string())
@@ -379,7 +381,7 @@ async fn current(
             {
                 return Ok(None);
             }
-            let owner: Option<String> = sqlx::query_scalar(
+            let owner: Option<String> = sql::query_scalar(
                 "SELECT faction_id FROM faction_territories WHERE location_id = ?",
             )
             .bind(location.to_string())
@@ -398,7 +400,7 @@ async fn current(
             {
                 return Ok(None);
             }
-            let row: Option<Option<String>> = sqlx::query_scalar(
+            let row: Option<Option<String>> = sql::query_scalar(
                 "SELECT leader_id FROM factions WHERE id = ? AND campaign_id = ?",
             )
             .bind(faction.to_string())
@@ -416,7 +418,7 @@ async fn current(
             }
         }
         Effect::Power { faction, .. } | Effect::Stability { faction, .. } => {
-            let row: Option<(i64, i64)> = sqlx::query_as(
+            let row: Option<(i64, i64)> = sql::query_as(
                 "SELECT power, stability FROM factions WHERE id = ? AND campaign_id = ?",
             )
             .bind(faction.to_string())
@@ -444,7 +446,7 @@ async fn current(
             {
                 return Ok(None);
             }
-            let intensity: Option<i64> = sqlx::query_scalar(
+            let intensity: Option<i64> = sql::query_scalar(
                 "SELECT intensity FROM character_bonds WHERE from_id = ? AND to_id = ? \
                    AND kind = ?",
             )
@@ -470,14 +472,14 @@ async fn current(
 }
 
 /// Met le monde dans l'état que décrit un effet.
-async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effect) -> DbResult<()> {
+async fn write(conn: &mut AnyConnection, campaign: CampaignId, effect: &Effect) -> DbResult<()> {
     let now = now();
     match *effect {
         Effect::Standing { a, b, standing } => {
             let (a, b) = pair(a, b);
             match standing {
                 Some(standing) => {
-                    sqlx::query(
+                    sql::query(
                         "INSERT INTO faction_relations (faction_a, faction_b, standing, updated_at) \
                          VALUES (?, ?, ?, ?) \
                          ON CONFLICT (faction_a, faction_b) DO UPDATE SET \
@@ -491,7 +493,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
                     .await?;
                 }
                 None => {
-                    sqlx::query(
+                    sql::query(
                         "DELETE FROM faction_relations WHERE faction_a = ? AND faction_b = ?",
                     )
                     .bind(a.to_string())
@@ -505,7 +507,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
             set_territory(conn, location, faction).await?;
         }
         Effect::Leader { faction, leader } => {
-            sqlx::query("UPDATE factions SET leader_id = ?, updated_at = ? WHERE id = ?")
+            sql::query("UPDATE factions SET leader_id = ?, updated_at = ? WHERE id = ?")
                 .bind(leader.map(|l| l.to_string()))
                 .bind(&now)
                 .bind(faction.to_string())
@@ -513,7 +515,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
                 .await?;
         }
         Effect::Power { faction, value } => {
-            sqlx::query("UPDATE factions SET power = ?, updated_at = ? WHERE id = ?")
+            sql::query("UPDATE factions SET power = ?, updated_at = ? WHERE id = ?")
                 .bind(i64::from(value))
                 .bind(&now)
                 .bind(faction.to_string())
@@ -521,7 +523,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
                 .await?;
         }
         Effect::Stability { faction, value } => {
-            sqlx::query("UPDATE factions SET stability = ?, updated_at = ? WHERE id = ?")
+            sql::query("UPDATE factions SET stability = ?, updated_at = ? WHERE id = ?")
                 .bind(i64::from(value))
                 .bind(&now)
                 .bind(faction.to_string())
@@ -535,7 +537,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
             intensity,
         } => match intensity {
             Some(intensity) => {
-                let updated = sqlx::query(
+                let updated = sql::query(
                     "UPDATE character_bonds SET intensity = ?, updated_at = ? \
                      WHERE from_id = ? AND to_id = ? AND kind = ?",
                 )
@@ -559,7 +561,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
                 }
             }
             None => {
-                sqlx::query(
+                sql::query(
                     "DELETE FROM character_bonds WHERE from_id = ? AND to_id = ? AND kind = ?",
                 )
                 .bind(from.to_string())
@@ -577,7 +579,7 @@ async fn write(conn: &mut SqliteConnection, campaign: CampaignId, effect: &Effec
 /// cible disparue, rien n'est écrit (la transaction de l'appelant est
 /// abandonnée).
 async fn apply_effects(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     effects: &mut [AppliedEffect],
 ) -> DbResult<Result<(), EventRefusal>> {
@@ -597,7 +599,7 @@ async fn apply_effects(
 /// Rétablit l'état d'avant. Refusé si une chose visée a changé depuis ; une
 /// chose supprimée depuis est laissée de côté.
 async fn revert_effects(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     effects: &mut [AppliedEffect],
 ) -> DbResult<Result<(), EventRefusal>> {
@@ -649,7 +651,7 @@ async fn revert_effects(
 /// Inscrit un événement ; saisie **déjà validée**, références vérifiées.
 /// `Conflict` au-delà de [`EVENTS_MAX`].
 async fn insert_event(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     campaign: CampaignId,
     draft: &WorldEventDraft,
     status: EventStatus,
@@ -657,7 +659,7 @@ async fn insert_event(
     rule: Option<RuleKind>,
     turn: Option<u32>,
 ) -> DbResult<Result<WorldEventId, EventRefusal>> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM world_events WHERE campaign_id = ?")
+    let count: i64 = sql::query_scalar("SELECT COUNT(*) FROM world_events WHERE campaign_id = ?")
         .bind(campaign.to_string())
         .fetch_one(&mut *conn)
         .await?;
@@ -679,7 +681,7 @@ async fn insert_event(
     }
     let id = WorldEventId::new();
     let now = now();
-    sqlx::query(
+    sql::query(
         "INSERT INTO world_events \
          (id, campaign_id, kind, title, description, date, public, effects, status, origin, \
           rule, turn, created_at, updated_at) \
@@ -825,7 +827,7 @@ impl Database {
                 })
                 .collect()
         };
-        sqlx::query(
+        sql::query(
             "UPDATE world_events SET kind = ?, title = ?, description = ?, date = ?, \
                  public = ?, effects = ?, updated_at = ? \
              WHERE id = ?",
@@ -867,7 +869,7 @@ impl Database {
         if let Err(refusal) = outcome {
             return Ok(Err(refusal));
         }
-        sqlx::query("UPDATE world_events SET status = ?, effects = ?, updated_at = ? WHERE id = ?")
+        sql::query("UPDATE world_events SET status = ?, effects = ?, updated_at = ? WHERE id = ?")
             .bind(status.code())
             .bind(effects_json(&event.effects)?)
             .bind(now())
@@ -890,7 +892,7 @@ impl Database {
         if event.status == EventStatus::Applied {
             return Ok(Err(EventRefusal::Applied));
         }
-        sqlx::query("DELETE FROM world_events WHERE id = ?")
+        sql::query("DELETE FROM world_events WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
             .await?;
@@ -917,7 +919,7 @@ impl Database {
     }
 
     pub async fn simulation(&self, campaign: CampaignId) -> DbResult<SimulationState> {
-        let row: Option<SimulationRow> = sqlx::query_as(
+        let row: Option<SimulationRow> = sql::query_as(
             "SELECT settings, turn, scheduled_since, last_tick_at FROM world_simulations \
              WHERE campaign_id = ?",
         )
@@ -936,7 +938,7 @@ impl Database {
         settings: &SimulationSettings,
     ) -> DbResult<SimulationState> {
         let previous = self.simulation(campaign).await?;
-        let row: Option<Option<String>> = sqlx::query_scalar(
+        let row: Option<Option<String>> = sql::query_scalar(
             "SELECT scheduled_since FROM world_simulations WHERE campaign_id = ?",
         )
         .bind(campaign.to_string())
@@ -949,7 +951,7 @@ impl Database {
             Some(since) if !restart => since,
             _ => now.clone(),
         };
-        sqlx::query(
+        sql::query(
             "INSERT INTO world_simulations (campaign_id, settings, scheduled_since, updated_at) \
              VALUES (?, ?, ?, ?) \
              ON CONFLICT (campaign_id) DO UPDATE SET settings = excluded.settings, \
@@ -966,7 +968,7 @@ impl Database {
 
     /// Campagnes dont un tour automatique est dû à cette date.
     pub async fn simulations_due(&self, at: DateTime<Utc>) -> DbResult<Vec<CampaignId>> {
-        let rows: Vec<DueRow> = sqlx::query_as(
+        let rows: Vec<DueRow> = sql::query_as(
             "SELECT campaign_id, settings, turn, scheduled_since, last_tick_at FROM world_simulations",
         )
         .fetch_all(&self.pool)
@@ -995,7 +997,7 @@ impl Database {
         let at = format_timestamp(Utc::now());
         // Un tour à la demande avant tout réglage : la simulation garde ses
         // réglages par défaut, hors service.
-        sqlx::query(
+        sql::query(
             "INSERT INTO world_simulations (campaign_id, settings, updated_at) VALUES (?, ?, ?)              ON CONFLICT (campaign_id) DO NOTHING",
         )
         .bind(campaign.to_string())
@@ -1003,7 +1005,7 @@ impl Database {
         .bind(&at)
         .execute(&mut *tx)
         .await?;
-        let updated = sqlx::query(
+        let updated = sql::query(
             "UPDATE world_simulations SET turn = turn + 1, last_tick_at = ?, updated_at = ? \
              WHERE campaign_id = ? AND turn = ?",
         )

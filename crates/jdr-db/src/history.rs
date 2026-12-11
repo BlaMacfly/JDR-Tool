@@ -2,9 +2,10 @@
 
 use chrono::{DateTime, Utc};
 use jdr_core::{CampaignId, ChangeAction, ChangeEntry, LogEntryId, User};
-use sqlx::SqliteConnection;
+use sqlx::AnyConnection;
 
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
+use crate::sql;
 use crate::{Database, DbError, DbResult};
 
 /// Longueur maximale (en caractères) du sujet et du détail d'une entrée.
@@ -97,13 +98,13 @@ impl TryFrom<ChangeRow> for ChangeEntry {
 /// Inscrit une entrée, à la date donnée (celle du changement, ou celle d'origine
 /// pour une campagne importée).
 pub(crate) async fn insert_change(
-    conn: &mut SqliteConnection,
+    conn: &mut AnyConnection,
     change: &NewChange<'_>,
     actor_name: Option<&str>,
     at: &str,
 ) -> DbResult<LogEntryId> {
     let id = LogEntryId::new();
-    sqlx::query(
+    sql::query(
         "INSERT INTO change_log \
          (id, campaign_id, actor_id, actor_name, action, subject, detail, created_at) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -127,16 +128,19 @@ macro_rules! change_columns {
     };
 }
 
-/// Codes d'action connus de cette version, en tableau JSON, pour la condition
-/// `action IN (SELECT value FROM json_each(?))`. Une base restaurée depuis une
-/// version plus récente peut contenir des actions inconnues ici : elles sont
-/// laissées de côté plutôt que de rendre tout l'historique illisible.
+/// Codes d'action connus de cette version, en liste SQL (`('a', 'b')`), pour la
+/// condition `action IN …`. Une base restaurée depuis une version plus récente
+/// peut contenir des actions inconnues ici : elles sont laissées de côté plutôt
+/// que de rendre tout l'historique illisible.
+///
+/// Les codes sont des constantes du programme : la liste peut entrer telle
+/// quelle dans le texte de la requête.
 pub(crate) fn known_actions() -> String {
     let codes: Vec<String> = ChangeAction::ALL
         .iter()
-        .map(|action| format!("\"{}\"", action.as_str()))
+        .map(|action| format!("'{}'", action.as_str().replace('\'', "''")))
         .collect();
-    format!("[{}]", codes.join(","))
+    format!("({})", codes.join(", "))
 }
 
 impl Database {
@@ -155,17 +159,18 @@ impl Database {
         before: Option<LogEntryId>,
         limit: u32,
     ) -> DbResult<Vec<ChangeEntry>> {
-        let rows: Vec<ChangeRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            change_columns!(),
-            " FROM change_log WHERE campaign_id = ?1 AND (?2 IS NULL OR id < ?2) \
-             AND action IN (SELECT value FROM json_each(?4)) \
-             ORDER BY id DESC LIMIT ?3"
+        let rows: Vec<ChangeRow> = sql::query_as(&format!(
+            concat!(
+                "SELECT ",
+                change_columns!(),
+                " FROM change_log WHERE campaign_id = ?1 AND (?2 IS NULL OR id < ?2) \
+                 AND action IN {} ORDER BY id DESC LIMIT ?3"
+            ),
+            known_actions()
         ))
         .bind(campaign.to_string())
         .bind(before.map(|id| id.to_string()))
         .bind(i64::from(limit))
-        .bind(known_actions())
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(ChangeEntry::try_from).collect()
@@ -178,16 +183,17 @@ impl Database {
         before: Option<LogEntryId>,
         limit: u32,
     ) -> DbResult<Vec<ChangeEntry>> {
-        let rows: Vec<ChangeRow> = sqlx::query_as(concat!(
-            "SELECT ",
-            change_columns!(),
-            " FROM change_log WHERE campaign_id IS NULL AND (?1 IS NULL OR id < ?1) \
-             AND action IN (SELECT value FROM json_each(?3)) \
-             ORDER BY id DESC LIMIT ?2"
+        let rows: Vec<ChangeRow> = sql::query_as(&format!(
+            concat!(
+                "SELECT ",
+                change_columns!(),
+                " FROM change_log WHERE campaign_id IS NULL AND (?1 IS NULL OR id < ?1) \
+                 AND action IN {} ORDER BY id DESC LIMIT ?2"
+            ),
+            known_actions()
         ))
         .bind(before.map(|id| id.to_string()))
         .bind(i64::from(limit))
-        .bind(known_actions())
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(ChangeEntry::try_from).collect()
@@ -198,7 +204,7 @@ impl Database {
     /// création ou suppression de sauvegardes, ouverture ou fermeture du partage
     /// sur le réseau.
     pub async fn last_change_at(&self) -> DbResult<Option<DateTime<Utc>>> {
-        let latest: Option<String> = sqlx::query_scalar(
+        let latest: Option<String> = sql::query_scalar(
             "SELECT max(created_at) FROM change_log \
              WHERE action NOT IN \
              ('backup_created', 'backup_deleted', 'network_opened', 'network_closed')",
@@ -212,7 +218,7 @@ impl Database {
 
     /// Vrai si le serveur contient au moins une campagne.
     pub async fn has_campaigns(&self) -> DbResult<bool> {
-        let found: Option<i64> = sqlx::query_scalar("SELECT 1 FROM campaigns LIMIT 1")
+        let found: Option<i64> = sql::query_scalar("SELECT 1 FROM campaigns LIMIT 1")
             .fetch_optional(&self.pool)
             .await?;
         Ok(found.is_some())
