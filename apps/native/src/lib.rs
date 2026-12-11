@@ -115,6 +115,44 @@ fn open_window(app: &App, url: WebviewUrl, init_script: Option<String>) -> tauri
     Ok(())
 }
 
+/// Script injecté dans chaque page de la fenêtre.
+///
+/// Une partie rejointe (tunnel vers l'application d'un MJ) ou un serveur ouvert
+/// par son adresse s'affichent dans cette même fenêtre, sous une autre
+/// origine : leurs pages viennent du serveur du MJ, qui ne sait rien de cette
+/// application. Le script y ajoute un bouton « Mon application » pour revenir
+/// ici ; il ne fait rien sur les pages de l'application elle-même.
+///
+/// Le bouton révèle à la page distante l'adresse locale de l'application
+/// (`127.0.0.1` et son port, celui par défaut le plus souvent) : le serveur
+/// local refuse de toute façon les requêtes venues d'une autre origine.
+fn return_button_script(home: &str) -> String {
+    let home = home.trim_end_matches('/');
+    // `serde_json` produit un littéral de chaîne JavaScript correctement échappé.
+    let literal = serde_json::to_string(home).unwrap_or_else(|_| "\"\"".to_owned());
+    format!(
+        r#"(function () {{
+  var home = {literal};
+  if (window.top !== window || location.origin === home) return;
+  if (location.protocol !== "http:" && location.protocol !== "https:") return;
+  function add() {{
+    if (document.getElementById("jdr-retour-application")) return;
+    var link = document.createElement("a");
+    link.id = "jdr-retour-application";
+    link.href = home + "/";
+    link.textContent = "\u21a9 Mon application";
+    link.title = "Revenir à mon application JDR Tool";
+    link.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;" +
+      "padding:8px 14px;border-radius:999px;background:rgba(11,14,26,.92);" +
+      "color:#e8e2d0;border:1px solid #b8955a;font:600 14px/1.2 system-ui,sans-serif;" +
+      "text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.5)";
+    document.body.appendChild(link);
+  }}
+  if (document.body) add(); else document.addEventListener("DOMContentLoaded", add);
+}})();"#
+    )
+}
+
 /// Affiche la page de secours expliquant pourquoi l'application n'a pas démarré.
 fn open_error_window(app: &App, message: &str) -> tauri::Result<()> {
     tracing::error!("démarrage impossible : {message}");
@@ -133,9 +171,10 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     match tauri::async_runtime::block_on(start_local_server(data_dir)) {
         Ok(server) => {
+            let script = return_button_script(&server.url());
             let url = server.url().parse()?;
             app.manage(LocalServer(Mutex::new(Some(server))));
-            open_window(app, WebviewUrl::External(url), None)?;
+            open_window(app, WebviewUrl::External(url), Some(script))?;
         }
         Err(message) => open_error_window(app, &message)?,
     }
@@ -172,4 +211,25 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_return_button_knows_the_way_home() {
+        let script = return_button_script("http://127.0.0.1:17878/");
+        assert!(
+            script.contains(r#"var home = "http://127.0.0.1:17878";"#),
+            "{script}"
+        );
+        assert!(script.contains("Mon application"));
+        // Une adresse hostile ne sort pas de sa chaîne.
+        let script = return_button_script(r#"http://x";alert(1);"#);
+        assert!(
+            script.contains(r#"var home = "http://x\";alert(1);";"#),
+            "{script}"
+        );
+    }
 }

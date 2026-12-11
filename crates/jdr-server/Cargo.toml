@@ -42,6 +42,9 @@ axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 rustls-acme = { version = "0.15", default-features = false, features = ["axum", "ring", "tls12", "webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 x509-parser = "0.18"
+# Vérification des serveurs ouverts par leur adresse (déjà employé par iroh).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+webpki-roots = "1"
 
 # `directories` ne connaît pas Android, où le dossier de données est fourni par
 # le système à l'application.

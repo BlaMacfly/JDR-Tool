@@ -130,7 +130,7 @@ pub enum TlsError {
 /// sûr contre les attaques actuelles ; à revoir quand *ring* ou un fournisseur
 /// en Rust pur proposera ML-KEM.
 #[allow(deprecated)]
-fn provider() -> Arc<CryptoProvider> {
+pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 

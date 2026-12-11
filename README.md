@@ -114,14 +114,23 @@ demande l'autorisation ; le choix est retenu d'un lancement à l'autre.
 **Jouer à distance, sans réglage de la box.** *Réglages* → *Connexion à
 distance* → *Accepter des joueurs à distance* : JDR Tool affiche un code
 d'invitation (`jdr1-…`). Chaque joueur le colle dans son application JDR Tool
-(*Maître du jeu* → *Rejoindre une partie à distance*) : la partie s'ouvre dans
-sa fenêtre, par une connexion chiffrée, directe quand les box le permettent,
-par un relais sinon. Les **packs de ressources** sont des dossiers placés dans
+(*Joueur* ou *Maître du jeu* → *Rejoindre une partie à distance*) : la partie
+s'ouvre dans sa fenêtre, et le bouton *Mon application*, en bas à droite, l'y
+ramène. La connexion est chiffrée, directe quand les box le permettent, par
+un relais sinon. Les **packs de ressources** sont des dossiers placés dans
 `packs`, dans le dossier de données du MJ (un sous-dossier par pack) ; le MJ
 coche ceux de chaque campagne, et les joueurs les téléchargent tout seuls en
 ouvrant la campagne, une seule fois (seuls les fichiers nouveaux ou modifiés
 repassent ensuite). Cette connexion demande l'application : un simple
 navigateur ne peut pas l'utiliser.
+
+**Rejoindre un serveur.** Quand le MJ héberge la partie sur un serveur
+([INSTALLATION_SERVEUR.md](docs/INSTALLATION_SERVEUR.md)), le joueur colle son
+adresse (`https://jdr.exemple.fr`) au même endroit : l'application vérifie
+que c'est bien un serveur JDR Tool joignable, au certificat valide, puis
+l'ouvre, et le garde dans sa liste pour la fois suivante. Sous Android, seules
+les adresses en `https://` sont acceptées ; pour un MJ du même réseau local,
+c'est son code d'invitation qui sert.
 
 ### Serveur et navigateur
 

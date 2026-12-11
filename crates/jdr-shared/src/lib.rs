@@ -56,6 +56,8 @@ pub mod routes {
     pub const REMOTE: &str = "/api/remote";
     /// Parties à distance rejointes depuis ce poste.
     pub const REMOTE_JOINED: &str = "/api/remote/joined";
+    /// Serveurs JDR Tool ouverts par leur adresse depuis ce poste.
+    pub const REMOTE_SERVERS: &str = "/api/remote/servers";
     /// Bibliothèque des packs de ressources du serveur (MJ).
     pub const PACKS: &str = "/api/packs";
     /// Relecture du dossier des packs (MJ).
@@ -69,6 +71,11 @@ pub mod routes {
     /// Une partie à distance rejointe depuis ce poste.
     pub fn remote_joined(id: impl std::fmt::Display) -> String {
         format!("/api/remote/joined/{id}")
+    }
+
+    /// Un serveur enregistré sur ce poste.
+    pub fn remote_server(id: impl std::fmt::Display) -> String {
+        format!("/api/remote/servers/{id}")
     }
 
     /// Packs de ressources demandés par une campagne (MJ).
@@ -1681,6 +1688,23 @@ pub struct JoinedRemote {
     /// Adresse locale qui mène à la partie.
     pub url: String,
     pub link: Option<PeerLink>,
+}
+
+/// Demande pour ouvrir un serveur JDR Tool par son adresse
+/// (`https://jdr.exemple.fr`, `192.168.1.20:7878`…).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddServerRequest {
+    pub address: String,
+}
+
+/// Un serveur JDR Tool ouvert par son adresse depuis ce poste.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownServer {
+    pub id: u32,
+    /// Origine du serveur, sans chemin (`https://jdr.exemple.fr`).
+    pub url: String,
+    /// Version de JDR Tool annoncée par le serveur.
+    pub version: String,
 }
 
 /// Progression du téléchargement des packs.

@@ -9,18 +9,24 @@ use axum::routing::{delete, get};
 use jdr_core::ChangeAction;
 use jdr_db::NewChange;
 use jdr_net::NetError;
-use jdr_shared::{JoinRemoteRequest, JoinedRemote, RelayChoice, RemoteSettings, RemoteStatus};
+use jdr_shared::{
+    AddServerRequest, JoinRemoteRequest, JoinedRemote, KnownServer, RelayChoice, RemoteSettings,
+    RemoteStatus,
+};
 
 use super::{ApiJson, ApiResult};
 use crate::AppState;
 use crate::auth::{Gm, is_local_peer};
 use crate::error::{AppError, field_error};
+use crate::servers::ServerError;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/remote", get(status).put(update))
         .route("/remote/joined", get(joined).post(join))
         .route("/remote/joined/{id}", delete(leave))
+        .route("/remote/servers", get(servers).post(add_server))
+        .route("/remote/servers/{id}", delete(remove_server))
 }
 
 async fn status(State(state): State<AppState>, Gm(_): Gm) -> ApiJson<RemoteStatus> {
@@ -127,4 +133,55 @@ async fn leave(
         return Err(AppError::NotFound("Cette partie n'est plus ouverte."));
     }
     Ok(ApiJson(state.remote.joined().await))
+}
+
+async fn servers(State(state): State<AppState>, Gm(_): Gm) -> ApiJson<Vec<KnownServer>> {
+    ApiJson(state.remote.servers.list().await)
+}
+
+/// Vérifie qu'une adresse mène à un serveur JDR Tool, puis l'enregistre :
+/// l'interface ouvre ensuite ce serveur dans la fenêtre de l'application.
+async fn add_server(
+    State(state): State<AppState>,
+    Gm(_): Gm,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<AddServerRequest>,
+) -> ApiResult<(StatusCode, ApiJson<KnownServer>)> {
+    local_only(peer, &headers)?;
+    let server = state
+        .remote
+        .servers
+        .add(&request.address)
+        .await
+        .map_err(server_error)?;
+    Ok((StatusCode::CREATED, ApiJson(server)))
+}
+
+async fn remove_server(
+    State(state): State<AppState>,
+    Gm(_): Gm,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(id): Path<u32>,
+) -> ApiResult<ApiJson<Vec<KnownServer>>> {
+    local_only(peer, &headers)?;
+    if !state
+        .remote
+        .servers
+        .remove(id)
+        .await
+        .map_err(server_error)?
+    {
+        return Err(AppError::NotFound("Ce serveur n'est plus dans la liste."));
+    }
+    Ok(ApiJson(state.remote.servers.list().await))
+}
+
+fn server_error(error: ServerError) -> AppError {
+    match error {
+        ServerError::Address(why) => field_error("address", &why),
+        ServerError::Check(why) => AppError::Conflict(why),
+        ServerError::Io(error) => AppError::Internal(error.to_string()),
+    }
 }

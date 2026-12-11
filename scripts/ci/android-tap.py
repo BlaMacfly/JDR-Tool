@@ -8,6 +8,8 @@ coordonnée écrite en dur, et échoue si l'élément n'est pas réellement affi
 Usage :
     android-tap.py text "Nouvelle campagne"       élément portant ce texte
     android-tap.py class android.widget.EditText  premier élément de cette classe
+    android-tap.py see "https://"                 attend un texte qui contient
+                                                  celui-ci, sans rien toucher
 """
 
 import re
@@ -60,7 +62,9 @@ def center(node):
 
 def find(root, attribute, wanted):
     for node in root.iter("node"):
-        if attribute == "text":
+        if attribute == "see":
+            hit = any(normalized(wanted) in normalized(label) for label in labels(node))
+        elif attribute == "text":
             hit = normalized(wanted) in (normalized(label) for label in labels(node))
         else:
             hit = node.get(attribute) == wanted
@@ -88,7 +92,7 @@ def frozen_app_dialog(root):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("text", "class"):
+    if len(sys.argv) != 3 or sys.argv[1] not in ("text", "class", "see"):
         print(__doc__, file=sys.stderr)
         return 2
     attribute, wanted = sys.argv[1], sys.argv[2]
@@ -111,6 +115,9 @@ def main():
             time.sleep(PAUSE_SECONDS)
             continue
         node = find(root, attribute, wanted) if root is not None else None
+        if node is not None and attribute == "see":
+            print(f"« {wanted} » affiché : {node.get('text') or node.get('content-desc')}")
+            return 0
         if node is not None:
             x, y = center(node)
             print(f"« {wanted} » affiché en {node.get('bounds')} : touché en ({x}, {y})")

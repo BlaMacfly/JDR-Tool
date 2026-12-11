@@ -22,6 +22,7 @@ use jdr_net::{Endpoint, Invitation, NetError, Relays};
 use jdr_shared::{JoinedRemote, RelayChoice, RemoteSettings, RemoteStatus};
 use tokio::sync::Mutex;
 
+use crate::servers::Servers;
 use crate::{AppState, HostPolicy, router};
 
 /// Réglages de la connexion à distance, dans le dossier de données.
@@ -50,6 +51,8 @@ pub struct Remote {
     /// Adresse de l'application locale (pour revenir d'une partie rejointe).
     home: String,
     inner: Mutex<Inner>,
+    /// Serveurs ouverts par leur adresse.
+    pub servers: Servers,
 }
 
 impl Remote {
@@ -59,6 +62,7 @@ impl Remote {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         Self {
+            servers: Servers::new(data_dir.clone(), home.clone()),
             data_dir,
             home,
             inner: Mutex::new(Inner {

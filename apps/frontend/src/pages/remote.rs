@@ -3,8 +3,8 @@
 //! - [`RemotePanel`] (réglages du MJ) : héberger, code d'invitation, relais,
 //!   état du réseau et joueurs connectés ;
 //! - [`PacksPanel`] (réglages du MJ) : bibliothèque des packs ;
-//! - [`JoinRemotePanel`] (accueil de l'application) : rejoindre la partie d'un
-//!   autre MJ avec son code ;
+//! - [`JoinRemotePanel`] (espaces MJ et joueur de l'application) : rejoindre
+//!   la partie d'un autre MJ avec son code, ou un serveur par son adresse ;
 //! - [`CampaignPacksPanel`] (onglet Campagne) : packs demandés par la campagne ;
 //! - [`TunnelBanner`] (page de campagne du joueur) : quand la page arrive par
 //!   un tunnel, télécharge les packs de la campagne et montre la connexion.
@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use jdr_core::{CampaignId, FieldError};
 use jdr_shared::{
-    CampaignPacks, JoinRemoteRequest, JoinedRemote, PackSyncRequest, PackSyncStatus, PacksView,
-    PeerLink, RelayChoice, RemoteSettings, RemoteStatus, Route, SyncState, TunnelStatus, routes,
+    AddServerRequest, CampaignPacks, JoinRemoteRequest, JoinedRemote, KnownServer, PackSyncRequest,
+    PackSyncStatus, PacksView, PeerLink, RelayChoice, RemoteSettings, RemoteStatus, Route,
+    SyncState, TunnelStatus, routes,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -398,12 +399,32 @@ pub fn PacksPanel() -> impl IntoView {
     }
 }
 
-/// Rejoindre la partie d'un autre MJ, depuis l'application.
+/// Vrai dans l'application Android : sa fenêtre n'ouvre pas les adresses en
+/// HTTP, hors de l'appareil lui-même (configuration réseau de l'application).
+fn is_android() -> bool {
+    web_sys::window()
+        .and_then(|window| window.navigator().user_agent().ok())
+        .is_some_and(|agent| agent.contains("Android"))
+}
+
+fn is_invitation(text: &str) -> bool {
+    text.get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("jdr1-"))
+}
+
+fn is_plain_http(text: &str) -> bool {
+    text.get(..7)
+        .is_some_and(|start| start.eq_ignore_ascii_case("http://"))
+}
+
+/// Rejoindre la partie d'un autre MJ, depuis l'application : par le code
+/// d'invitation de son application, ou par l'adresse de son serveur.
 #[component]
 pub fn JoinRemotePanel() -> impl IntoView {
     let auth = use_auth();
-    let invitation = RwSignal::new(String::new());
+    let entry = RwSignal::new(String::new());
     let joined = RwSignal::new(Vec::<JoinedRemote>::new());
+    let servers = RwSignal::new(Vec::<KnownServer>::new());
     let errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
     let busy = RwSignal::new(false);
@@ -411,7 +432,18 @@ pub fn JoinRemotePanel() -> impl IntoView {
         if let Ok(list) = api::get::<Vec<JoinedRemote>>(routes::REMOTE_JOINED).await {
             joined.set(list);
         }
+        if let Ok(list) = api::get::<Vec<KnownServer>>(routes::REMOTE_SERVERS).await {
+            servers.set(list);
+        }
     });
+    let show_error = move |error: ClientError| {
+        auth.handle(&error);
+        errors.set(error.fields.clone());
+        if error.fields.is_empty() {
+            failure.set(Some(error));
+        }
+        busy.set(false);
+    };
 
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
@@ -420,20 +452,30 @@ pub fn JoinRemotePanel() -> impl IntoView {
         }
         errors.set(vec![]);
         failure.set(None);
+        let text = entry.get_untracked().trim().to_owned();
+        if is_plain_http(&text) && is_android() {
+            errors.set(vec![FieldError {
+                field: "entry".into(),
+                message: "Sur Android, l'application n'ouvre que les serveurs en https://. \
+                          Pour un MJ sur votre réseau local, demandez-lui le code d'invitation \
+                          de son application (« jdr1-… »)."
+                    .into(),
+            }]);
+            return;
+        }
         busy.set(true);
-        let request = JoinRemoteRequest {
-            invitation: invitation.get_untracked(),
-        };
         spawn_local(async move {
-            match api::post::<_, JoinedRemote>(routes::REMOTE_JOINED, &request).await {
-                Ok(remote) => navigate_to(&remote.url),
-                Err(error) => {
-                    auth.handle(&error);
-                    errors.set(error.fields.clone());
-                    if error.fields.is_empty() {
-                        failure.set(Some(error));
-                    }
-                    busy.set(false);
+            if is_invitation(&text) {
+                let request = JoinRemoteRequest { invitation: text };
+                match api::post::<_, JoinedRemote>(routes::REMOTE_JOINED, &request).await {
+                    Ok(remote) => navigate_to(&remote.url),
+                    Err(error) => show_error(error),
+                }
+            } else {
+                let request = AddServerRequest { address: text };
+                match api::post::<_, KnownServer>(routes::REMOTE_SERVERS, &request).await {
+                    Ok(server) => navigate_to(&server.url),
+                    Err(error) => show_error(error),
                 }
             }
         });
@@ -454,26 +496,55 @@ pub fn JoinRemotePanel() -> impl IntoView {
             }
         });
     };
+    let forget = move |id: u32| {
+        spawn_local(async move {
+            match api::delete_returning::<_, Vec<KnownServer>>(
+                &routes::remote_server(id),
+                &serde_json::json!({}),
+            )
+            .await
+            {
+                Ok(list) => servers.set(list),
+                Err(error) => {
+                    auth.handle(&error);
+                    failure.set(Some(error));
+                }
+            }
+        });
+    };
+    let field_message = move || {
+        errors.with(|list| {
+            list.iter()
+                .find(|e| matches!(e.field.as_str(), "entry" | "invitation" | "address"))
+                .map(|e| e.message.clone())
+        })
+    };
 
     view! {
         <form class="panel form" on:submit=submit novalidate>
             <h2>"Rejoindre une partie à distance"</h2>
             <p class="muted">
-                "Un MJ vous a donné un code qui commence par « jdr1- » ? Collez-le ici : la partie "
-                "s'ouvre dans cette fenêtre, et ses ressources se téléchargent toutes seules."
+                "Votre MJ vous a donné le code d'invitation de son application (il commence par "
+                "« jdr1- ») ou l'adresse de son serveur (https://…) ? Collez-le ici : la partie "
+                "s'ouvre dans cette fenêtre. Le bouton « Mon application », en bas de l'écran, "
+                "vous ramène ensuite ici."
             </p>
             <label class="field">
-                <span class="field-label">"Code d'invitation"</span>
+                <span class="field-label">"Code d'invitation ou adresse du serveur"</span>
                 <textarea class="input invitation-input" name="invitation" rows="2" spellcheck="false"
-                    prop:value=move || invitation.get() on:input=move |ev| invitation.set(event_target_value(&ev))></textarea>
-                {move || errors.with(|list| list.iter().find(|e| e.field == "invitation").map(|e| {
-                    view! { <span class="field-error">{e.message.clone()}</span> }
-                }))}
+                    autocapitalize="off" autocomplete="off"
+                    placeholder="jdr1-…  ou  https://jdr.exemple.fr"
+                    prop:value=move || entry.get() on:input=move |ev| entry.set(event_target_value(&ev))></textarea>
+                {move || field_message().map(|message| view! { <span class="field-error">{message}</span> })}
             </label>
             {move || failure.get().map(|error| view! { <ErrorNotice error=error /> })}
             <div class="form-actions">
-                <button type="submit" class="button button-primary" disabled=move || busy.get() || invitation.get().trim().is_empty()>
-                    {move || if busy.get() { "Connexion au MJ…" } else { "Rejoindre" }}
+                <button type="submit" class="button button-primary" disabled=move || busy.get() || entry.get().trim().is_empty()>
+                    {move || match (busy.get(), is_invitation(entry.get().trim())) {
+                        (true, true) => "Connexion au MJ…",
+                        (true, false) => "Vérification du serveur…",
+                        (false, _) => "Rejoindre",
+                    }}
                 </button>
             </div>
             <Show when=move || !joined.with(Vec::is_empty)>
@@ -488,6 +559,23 @@ pub fn JoinRemotePanel() -> impl IntoView {
                                 <span class="roster-meta">{remote.link.as_ref().map(route_label)}</span>
                                 <button type="button" class="button button-small" on:click=move |_| navigate_to(&url)>"Ouvrir"</button>
                                 <button type="button" class="button button-small" on:click=move |_| leave(id)>"Quitter"</button>
+                            </li>
+                        }
+                    }).collect_view()}
+                </ul>
+            </Show>
+            <Show when=move || !servers.with(Vec::is_empty)>
+                <h3>"Serveurs déjà ouverts"</h3>
+                <ul class="peer-list">
+                    {move || servers.get().into_iter().map(|server| {
+                        let url = server.url.clone();
+                        let id = server.id;
+                        view! {
+                            <li class="peer">
+                                <span class="server-address">{server.url.clone()}</span>
+                                <span class="roster-meta">{format!("JDR Tool {}", server.version)}</span>
+                                <button type="button" class="button button-small" on:click=move |_| navigate_to(&url)>"Ouvrir"</button>
+                                <button type="button" class="button button-small" on:click=move |_| forget(id)>"Retirer"</button>
                             </li>
                         }
                     }).collect_view()}

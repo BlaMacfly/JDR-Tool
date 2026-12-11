@@ -113,6 +113,25 @@ fi
 sleep 5
 adb exec-out screencap -p > "$out/android-campagne.png"
 
+echo "== Espace joueur : rejoindre une partie à distance"
+# Le panneau est le premier de l'espace joueur dans l'application. Sur
+# Android, une adresse en HTTP hors de l'appareil est refusée avant toute
+# connexion (la fenêtre ne pourrait pas l'ouvrir), avec la marche à suivre.
+python3 "$here/android-tap.py" text "Joueur"
+sleep 5
+python3 "$here/android-tap.py" see "Code d'invitation ou adresse du serveur"
+python3 "$here/android-tap.py" class android.widget.EditText
+sleep 3
+adb shell input text 'http://192.168.1.20:7878'
+sleep 2
+# Tabulation vers le bouton « Rejoindre », puis Entrée : rien ne dépend de la
+# place que laisse le clavier à l'écran.
+adb shell input keyevent KEYCODE_TAB
+adb shell input keyevent KEYCODE_ENTER
+sleep 2
+python3 "$here/android-tap.py" see "n'ouvre que les serveurs en https"
+adb exec-out screencap -p > "$out/android-rejoindre.png"
+
 echo "== L'application tourne-t-elle toujours ?"
 adb shell pidof "$package"
 

@@ -4269,6 +4269,12 @@ textarea.input.item-short-text {
     border-bottom: 1px solid var(--border);
 }
 
+.server-address {
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 0.9rem;
+}
+
 .plain-list li {
     padding: 0.15rem 0;
     color: var(--ink-soft);

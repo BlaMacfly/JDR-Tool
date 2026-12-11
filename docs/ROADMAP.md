@@ -399,17 +399,31 @@ internes).
   applications. *Vérifié* : canal temps réel d'un joueur à distance à travers
   le tunnel, par le relais (test : avis reçu dès la publication du MJ).
 
-## Phase 8 — Multiplateforme ⬜
+## Phase 8 — Multiplateforme 🟡
 
-- ⬜ Android : application joueur connectée à un serveur distant, essais sur
-  appareils réels
+- 🟡 Android : application joueur connectée à un serveur distant.
+  - ✅ **Rejoindre une partie depuis l'espace joueur** de l'application (et
+    plus seulement depuis l'espace MJ) : code d'invitation (`jdr1-…`) ou
+    adresse d'un serveur. L'adresse est vérifiée par le serveur local de
+    l'application avant l'ouverture (serveur JDR Tool, joignable, certificat
+    reconnu ; HTTP redirigé vers HTTPS suivi) ; les serveurs ouverts sont
+    gardés pour être rouverts d'un geste. Sous Android, les adresses
+    `http://` sont refusées avec la marche à suivre (code d'invitation).
+  - ✅ **Bouton « Mon application »** sur les pages d'un serveur distant
+    affichées dans la fenêtre de l'application, pour y revenir.
+  - *Vérifié* : tests du serveur (HTTP, HTTPS avec autorité reconnue ou non,
+    redirection, serveur éteint, serveur qui n'est pas JDR Tool, adresses
+    invalides, réservé à l'appareil) ; parcours complet dans l'application
+    Windows (WebView2 pilotée) ; sur émulateur Android en intégration
+    continue, panneau de l'espace joueur et refus du HTTP.
+  - ⬜ Essai sur un vrai téléphone, contre un serveur en HTTPS.
 - ⬜ Linux : essais sur de vrais bureaux (Wayland, accélération matérielle),
   openSUSE
 - ⬜ Navigateur Firefox
+- ⬜ Ergonomie tactile de l'éditeur de cartes
 
 Hors du périmètre, par décision du porteur du projet : Windows 10 (Windows 11
 seulement), et tout ce qui est Apple (macOS, iOS, Safari).
-- ⬜ Ergonomie tactile de l'éditeur de cartes
 
 ## Phase 9 — Finalisation ⬜
 

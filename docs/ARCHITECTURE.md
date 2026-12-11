@@ -149,6 +149,18 @@ requête traversant une connexion QUIC chiffrée de bout en bout.
   de la campagne, l'application du joueur télécharge ceux qui manquent dans
   `packs-recus/<clé du serveur>/`, quatre fichiers à la fois, avec reprise
   (`Range`) et vérification BLAKE3, puis les sert elle-même depuis le disque.
+- **Retour à l'application** : la page distante vient du serveur du MJ, sous
+  une autre origine. L'application native injecte dans chaque page de sa
+  fenêtre un script (`initialization_script` de Tauri) qui, hors de sa propre
+  origine, ajoute un bouton *Mon application* menant à son adresse locale.
+- **Serveur ouvert par son adresse** (module `jdr-server::servers`) : avant que
+  la fenêtre s'y rende, le serveur local de l'application interroge
+  `/api/health` de l'adresse saisie (HTTPS supposé sans protocole, redirection
+  vers HTTPS suivie, autorités de Mozilla par `webpki-roots`) et n'accepte
+  qu'une réponse de JDR Tool ; les serveurs ouverts sont gardés dans
+  `serveurs.json`. Réservé, comme les tunnels, à l'utilisateur de l'appareil.
+  Sous Android, la configuration réseau de l'application n'autorise le HTTP
+  qu'en boucle locale : l'interface y refuse les adresses `http://`.
 - Les joueurs **par navigateur seul** ne peuvent pas utiliser cette connexion
   (un navigateur ne fait pas de percement de NAT) : pour eux, partage sur le
   réseau local, réseau privé virtuel, ou serveur distant.

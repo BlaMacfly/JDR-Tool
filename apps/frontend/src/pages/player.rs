@@ -13,9 +13,10 @@ use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
-use crate::auth::use_auth;
+use crate::auth::{RequireGm, use_auth};
 use crate::components::{ErrorNotice, Loading, MembershipBadge, StatusBadge, TextField};
 use crate::js;
+use crate::pages::remote::JoinRemotePanel;
 
 #[component]
 pub fn PlayerSpace() -> impl IntoView {
@@ -49,6 +50,13 @@ pub fn PlayerSpace() -> impl IntoView {
                 Load::Ready(_) => None,
             }}
             <Show when=move || ready.get()>
+                // Dans l'application : la partie se joue sur le serveur du MJ,
+                // joint par son code d'invitation ou son adresse.
+                <Show when=move || auth.me.with(|me| matches!(me, Load::Ready(me) if me.local_gm_login))>
+                    <RequireGm>
+                        <JoinRemotePanel />
+                    </RequireGm>
+                </Show>
                 {move || player_id.get().map(|_| view! { <MyCampaigns /> })}
                 <JoinPanel initial_code=invited.clone() />
                 {move || player_id.get().map(|_| view! { <IdentityPanel /> })}
