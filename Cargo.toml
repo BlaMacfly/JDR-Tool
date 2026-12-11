@@ -56,3 +56,7 @@ tracing = "0.1"
 lto = "thin"
 codegen-units = 4
 strip = "debuginfo"
+
+# Limite la taille de target/ en debug (le dossier avait atteint 126 Go).
+[profile.dev]
+debug = "line-tables-only"
