@@ -405,8 +405,10 @@ internes).
   appareils réels
 - ⬜ Linux : essais sur de vrais bureaux (Wayland, accélération matérielle),
   openSUSE
-- ⬜ Windows 10
-- ⬜ Navigateurs : Firefox, Safari
+- ⬜ Navigateur Firefox
+
+Hors du périmètre, par décision du porteur du projet : Windows 10 (Windows 11
+seulement), et tout ce qui est Apple (macOS, iOS, Safari).
 - ⬜ Ergonomie tactile de l'éditeur de cartes
 
 ## Phase 9 — Finalisation ⬜
