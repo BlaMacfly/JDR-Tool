@@ -34,8 +34,9 @@ Sommaire :
 26. [Moteur de règles : des conditions et des formules en données](#26-moteur-de-règles--des-conditions-et-des-formules-en-données)
 27. [Temps réel : des avis, pas des données](#27-temps-réel--des-avis-pas-des-données)
 28. [PostgreSQL : un seul code, deux moteurs](#28-postgresql--un-seul-code-deux-moteurs)
-29. [Décisions ouvertes](#29-décisions-ouvertes)
-30. [Risques techniques identifiés](#30-risques-techniques-identifiés)
+29. [HTTPS intégré au serveur](#29-https-intégré-au-serveur)
+30. [Décisions ouvertes](#30-décisions-ouvertes)
+31. [Risques techniques identifiés](#31-risques-techniques-identifiés)
 
 ---
 
@@ -232,9 +233,9 @@ requêtes relayées et la désactivation par défaut hors écoute locale.
 
 **Limites, à connaître.**
 
-- Le serveur parle HTTP. Sur un réseau local de confiance, c'est acceptable ;
-  par Internet, il faut un relais HTTPS devant lui. Le chiffrement intégré
-  arrive avec le relais de connexion (phase 7).
+- Sans réglage, le serveur parle HTTP : acceptable sur la machine locale ou
+  un réseau de confiance. Par Internet, HTTPS est intégré depuis la phase 7
+  (§29) ; un relais HTTPS devant le serveur reste possible.
 - L'identité d'un joueur tient dans son navigateur : s'il efface ses données
   sans avoir noté de code de reconnexion, seul le MJ peut lui en remettre un.
 - Derrière un relais inverse, toutes les requêtes semblent venir de la même
@@ -1203,7 +1204,7 @@ la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
   le destinataire seulement, et reste lisible ensuite.
 
 **Pourquoi pas des événements chargés de données**, avec un journal numéroté
-où le client demande ce qu'il a manqué (piste d'origine, §29) ? Il aurait fallu,
+où le client demande ce qu'il a manqué (piste d'origine, §30) ? Il aurait fallu,
 pour chaque type de changement, une version des données par lecteur (MJ,
 joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
 visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
@@ -1314,7 +1315,67 @@ crée pas de faux conflit sur sa fiche.
 - Les sauvegardes d'une grosse base PostgreSQL passent ligne par ligne : plus
   lentes qu'un `VACUUM INTO`, sans importance aux tailles d'une campagne.
 
-## 29. Décisions ouvertes
+## 29. HTTPS intégré au serveur
+
+**Décision.**
+
+- `jdr-server` sert lui-même en HTTPS (rustls, par `axum-server`), sans
+  relais devant lui. Deux sources de certificat :
+  - **automatique** (`--acme-domain`) : le serveur obtient un certificat
+    Let's Encrypt par le protocole ACME (`rustls-acme`), le garde dans le
+    dossier `acme` du dossier de données (lisible par son seul compte) et le
+    renouvelle avant l'expiration ;
+  - **fourni** (`--tls-cert`, `--tls-key`, fichiers PEM) : surveillé toutes
+    les dix minutes, rechargé sans redémarrer quand le certificat **et** la
+    clé ont été remplacés ; un couple qui ne va pas ensemble laisse l'ancien
+    en service. Le journal avertit deux semaines avant l'expiration.
+- Validation ACME `tls-alpn-01` : l'autorité se connecte au port 443 et la
+  réponse passe dans la poignée de main TLS. Un seul port à ouvrir.
+- En HTTPS, chaque cookie posé reçoit `Secure` et chaque réponse
+  `Strict-Transport-Security: max-age=31536000`, par une couche ajoutée au
+  seul serveur HTTPS : les écoutes en clair (partage sur le réseau local,
+  tunnel iroh, déjà chiffré) ne changent pas.
+- `--http-redirect` ouvre une écoute HTTP qui renvoie (308) vers la même
+  adresse en HTTPS. Le nom de destination doit être un simple nom d'hôte ;
+  avec un certificat automatique, un nom étranger au certificat est remplacé
+  par le premier domaine.
+- Seul HTTP/1.1 est annoncé (ALPN) : le canal temps réel (WebSocket) n'a pas à
+  passer par HTTP/2.
+- Fournisseur cryptographique *ring*, déjà employé par iroh.
+- Le serveur s'arrête proprement sur `SIGTERM` (systemd, Docker) comme sur
+  Ctrl+C : sauvegarde de fermeture comprise.
+
+**Pourquoi.** Le cahier des charges prévoit l'installation sur un VPS ou un
+serveur personnel, et la protection des données : par Internet, les cookies
+de session et les notes du MJ ne doivent pas circuler en clair. Un relais
+(nginx, Caddy) le fait aussi, mais c'est un logiciel de plus à installer, à
+régler et à tenir à jour ; intégré, un serveur se monte avec un programme et
+un fichier de réglages ([INSTALLATION_SERVEUR.md](INSTALLATION_SERVEUR.md)).
+
+**Écarté.**
+
+- *Validation `http-01`* (port 80) : un second port obligatoire.
+  *`dns-01`* : demande l'accès à l'API du fournisseur DNS, propre à chacun.
+- *Certificat auto-signé créé par le serveur* : chaque joueur verrait une
+  alerte de sécurité, qu'on apprend vite à ignorer.
+- *aws-lc-rs* : fournisseur par défaut de rustls, avec échange de clés
+  post-quantique, mais il demande CMake et NASM pour compiler sur chaque
+  plateforme, Android compris.
+- *HTTP/2* : gain faible pour quelques joueurs ; le WebSocket sur HTTP/2
+  demande un réglage particulier (`CONNECT` étendu) que les navigateurs ne
+  trouvent pas toujours.
+
+**Ce que ça coûte.**
+
+- rustls 0.23.48 déclare *ring* déprécié, faute d'échange de clés
+  post-quantique : TLS 1.3 avec X25519 reste sûr aujourd'hui ; à revoir
+  quand un fournisseur en Rust pur le proposera.
+- HSTS engage le navigateur pour un an : revenir à HTTP sur le même nom de
+  domaine n'est plus possible pour les joueurs déjà venus.
+- Écouter sur le port 443 demande, sous Linux, le droit
+  `CAP_NET_BIND_SERVICE` (donné par le service systemd du guide).
+
+## 30. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1359,7 +1420,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 30. Risques techniques identifiés
+## 31. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|
@@ -1370,7 +1431,7 @@ le MJ et ses joueurs.
 | Évolution rapide de Leptos et de Tauri | moyenne | versions figées par `Cargo.lock`, logique hors de l'interface, montées de version dédiées |
 | Pièges du moteur réactif de Leptos, invisibles à la compilation : signaux créés sous un `Effect` libérés à sa réexécution suivante ; `>` non entouré d'accolades dans un attribut de `view!`, lu comme la fin de la balise ; signal lu au retour d'une requête alors que l'écran a été quitté (panique, qui arrête toute l'interface en version publiée) | moyenne | signaux des formulaires créés au montage du composant (ou rattachés à lui) ; comparaisons entre accolades ; au retour d'une requête, lectures par `try_with_untracked` / `try_get_untracked` (les écritures sont sans effet sur un signal libéré) ; chaque écran essayé dans le navigateur, en version de débogage pour obtenir l'origine exacte d'une panne |
 | Hébergement par le MJ : réseau domestique, pare-feu | moyenne | relais intégré (voir ci-dessus), diagnostics de connexion dans l'application |
-| Migrations : perte de données utilisateur | élevée si elle survient | migrations additives, jamais modifiées après publication, sauvegarde automatique avant migration (phase 2) |
+| Migrations : perte de données utilisateur | élevée si elle survient | migrations additives, jamais modifiées après publication, toutes appliquées dans une seule transaction ; sauvegarde automatique avant migration **pas encore faite** (sauvegarde manuelle recommandée avant une mise à jour) |
 | Taille du fichier WebAssembly | faible | `wasm-opt`, mesure à chaque version |
 | Conditions d'utilisation des sons générés (ElevenLabs) : fichiers isolés, redistribution | moyenne | sons livrés seulement dans JDR Tool, extraction interdite par la licence (art. 2 et 4) ; à revérifier avant chaque version publiée |
 | Lecture automatique du son bloquée par le navigateur | faible | bannière « Ambiance » avec un bouton « Écouter » ; les bruitages manqués sont sans conséquence |

@@ -75,6 +75,8 @@ async fn persists_across_restarts(database_url: Option<String>) {
         database_url,
         local_gm_login: true,
         share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
     };
 
     // Premier lancement : le MJ se connecte (adresse réellement locale) et crée
@@ -154,6 +156,8 @@ async fn network_listener_keeps_gm_routes_closed() {
         database_url: None,
         local_gm_login: false,
         share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
     })
     .await
     .unwrap();
@@ -190,6 +194,8 @@ async fn gm_password_can_be_set_from_the_command_line() {
         database_url: None,
         local_gm_login: false,
         share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
     })
     .await
     .unwrap();
@@ -284,6 +290,8 @@ async fn the_desktop_server_can_be_shared_on_the_network() {
         database_url: None,
         local_gm_login: true,
         share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
     };
     let server = jdr_server::start(config.clone()).await.unwrap();
     let addr = server.addr();
@@ -354,6 +362,8 @@ async fn sharing_problems_are_explained() {
         database_url: None,
         local_gm_login: true,
         share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
     };
     let server = jdr_server::start(config.clone()).await.unwrap();
     let addr = server.addr();

@@ -22,6 +22,7 @@ pub mod network;
 pub mod packs;
 pub mod realtime;
 pub mod remote;
+pub mod tls;
 mod web;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -42,6 +43,7 @@ use tower_http::trace::TraceLayer;
 
 pub use error::AppError;
 pub use guard::HostPolicy;
+pub use tls::{Acme, Tls};
 
 /// Nom du fichier SQLite dans le dossier de données.
 pub(crate) const DATABASE_FILE: &str = "jdr-tool.db";
@@ -121,6 +123,11 @@ pub struct ServerConfig {
     /// [`network`]) : [`SHARE_ON_ALL_INTERFACES`] en temps normal. Les tests
     /// utilisent la machine locale, pour ne rien ouvrir au réseau.
     pub share_ip: IpAddr,
+    /// Chiffrement des échanges (HTTPS) sur l'adresse d'écoute.
+    pub tls: Tls,
+    /// Écoute HTTP supplémentaire qui renvoie vers l'adresse HTTPS
+    /// (`0.0.0.0:80`, en général). Demande [`ServerConfig::tls`].
+    pub redirect_http: Option<SocketAddr>,
 }
 
 /// Ouvre la base du serveur : PostgreSQL si une adresse est donnée, sinon le
@@ -156,6 +163,10 @@ pub enum StartError {
     },
     #[error("impossible d'ouvrir la base de données : {0}")]
     Database(#[from] jdr_db::DbError),
+    #[error("HTTPS : {0}")]
+    Tls(#[from] tls::TlsError),
+    #[error("la redirection vers HTTPS demande que HTTPS soit activé")]
+    RedirectWithoutHttps,
 }
 
 /// Une écoute servie en tâche de fond, que l'on peut arrêter.
@@ -182,6 +193,22 @@ impl Serving {
         Self { shutdown, task }
     }
 
+    /// Comme [`Serving::spawn`], en HTTPS.
+    pub(crate) fn spawn_https(
+        listener: TcpListener,
+        app: Router,
+        encryption: tls::Encryption,
+    ) -> std::io::Result<Self> {
+        let (shutdown, shutdown_signal) = oneshot::channel::<()>();
+        let served = tls::serve(listener, app, encryption, shutdown_signal)?;
+        let task = tokio::spawn(async move {
+            if let Err(error) = served.await {
+                tracing::error!(%error, "le serveur s'est arrêté sur une erreur");
+            }
+        });
+        Ok(Self { shutdown, task })
+    }
+
     /// Cesse d'accepter des connexions et laisse [`SHUTDOWN_GRACE`] aux
     /// requêtes en cours ; passé ce délai (connexion laissée ouverte par un
     /// client, par exemple) elles sont interrompues, pour que la fermeture ne
@@ -206,7 +233,10 @@ impl Serving {
 #[derive(Debug)]
 pub struct RunningServer {
     addr: SocketAddr,
+    url: String,
     serving: Serving,
+    redirect: Option<(SocketAddr, Serving)>,
+    tls_upkeep: Option<JoinHandle<()>>,
     automatic_backups: JoinHandle<()>,
     automatic_simulation: JoinHandle<()>,
     db: Database,
@@ -221,9 +251,15 @@ impl RunningServer {
         self.addr
     }
 
+    /// Adresse réellement écoutée par la redirection vers HTTPS, s'il y en a
+    /// une.
+    pub fn redirect_addr(&self) -> Option<SocketAddr> {
+        self.redirect.as_ref().map(|(addr, _)| *addr)
+    }
+
     /// Adresse à ouvrir dans un navigateur ou une fenêtre.
     pub fn url(&self) -> String {
-        format!("http://{}", self.addr)
+        self.url.clone()
     }
 
     /// État du partage sur le réseau.
@@ -239,8 +275,14 @@ impl RunningServer {
     pub async fn stop(self) {
         self.automatic_backups.abort();
         self.automatic_simulation.abort();
+        if let Some(upkeep) = &self.tls_upkeep {
+            upkeep.abort();
+        }
         self.network.shutdown().await;
         self.remote.shutdown().await;
+        if let Some((_, redirect)) = self.redirect {
+            redirect.stop().await;
+        }
         self.serving.stop().await;
         backups::run_automatic(&self.db, &self.backups, Duration::ZERO).await;
         self.db.close().await;
@@ -295,11 +337,42 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
     };
     let listener = TcpListener::bind(config.bind).await.map_err(bind_error)?;
     let addr = listener.local_addr().map_err(bind_error)?;
+    if config.redirect_http.is_some() && !config.tls.is_enabled() {
+        return Err(StartError::RedirectWithoutHttps);
+    }
+    let redirect_listener = match config.redirect_http {
+        Some(redirect) => {
+            Some(
+                TcpListener::bind(redirect)
+                    .await
+                    .map_err(|source| StartError::Bind {
+                        addr: redirect,
+                        source,
+                    })?,
+            )
+        }
+        None => None,
+    };
 
     std::fs::create_dir_all(&config.data_dir).map_err(|source| StartError::DataDir {
         path: config.data_dir.clone(),
         source,
     })?;
+    let https = tls::prepare(&config.tls, &config.data_dir)?;
+    let url = match &https {
+        None => format!("http://{addr}"),
+        Some(https) => match https.domains.first() {
+            Some(domain) => tls::https_url(domain, addr.port()),
+            None => tls::https_url(&addr.ip().to_string(), addr.port()),
+        },
+    };
+    if matches!(config.tls, Tls::Acme(_)) && addr.port() != 443 {
+        tracing::warn!(
+            "certificat automatique : l'autorité vérifie le domaine sur le port 443, qui doit \
+             mener à ce serveur (écoute sur le port {})",
+            addr.port()
+        );
+    }
     let db = open_database(&config.data_dir, config.database_url.as_deref()).await?;
     let gm = db.ensure_gm_account().await?;
     let purged = db.purge_expired_sessions().await?;
@@ -310,11 +383,13 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
     let policy = if is_local {
         HostPolicy::LoopbackOnly
     } else {
-        tracing::warn!(
-            "écoute sur {addr}, accessible depuis le réseau. Les échanges ne sont pas \
-             chiffrés : pour un accès par Internet, placez le serveur derrière un relais \
-             HTTPS."
-        );
+        if https.is_none() {
+            tracing::warn!(
+                "écoute sur {addr}, accessible depuis le réseau. Les échanges ne sont pas \
+                 chiffrés : pour un accès par Internet, activez HTTPS (--acme-domain ou \
+                 --tls-cert) ou placez le serveur derrière un relais HTTPS."
+            );
+        }
         if db.password_hash(gm.id).await?.is_none() {
             tracing::warn!(
                 "le MJ n'a pas de mot de passe : il ne peut se connecter que depuis cette \
@@ -330,7 +405,7 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
         addr,
         config.share_ip,
     );
-    let remote = Remote::new(config.data_dir.clone(), format!("http://{addr}"));
+    let remote = Remote::new(config.data_dir.clone(), url.clone());
     let packs = Packs::new(config.data_dir.join(packs::PACKS_DIR));
     let state = AppState::new(
         db.clone(),
@@ -367,12 +442,37 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
     state.remote.resume(&state).await;
     let network = state.network.clone();
     let remote = state.remote.clone();
-    let serving = Serving::spawn(listener, router(state, policy));
+    let app = router(state, policy);
+    let (serving, tls_upkeep, domains) = match https {
+        None => (Serving::spawn(listener, app), None, Vec::new()),
+        Some(https) => (
+            Serving::spawn_https(listener, app, https.encryption).map_err(bind_error)?,
+            Some(https.upkeep),
+            https.domains,
+        ),
+    };
+    let redirect = match redirect_listener {
+        Some(listener) => {
+            let redirect_addr = listener.local_addr().map_err(bind_error)?;
+            let router = tls::redirect_router(addr.port(), domains);
+            Some((redirect_addr, Serving::spawn(listener, router)))
+        }
+        None => None,
+    };
 
-    tracing::info!("JDR Tool écoute sur http://{addr}");
+    match &redirect {
+        Some((redirect_addr, _)) => tracing::info!(
+            "JDR Tool écoute sur {url} (HTTPS) ; HTTP renvoyé vers HTTPS sur {redirect_addr}"
+        ),
+        None if tls_upkeep.is_some() => tracing::info!("JDR Tool écoute sur {url} (HTTPS)"),
+        None => tracing::info!("JDR Tool écoute sur {url}"),
+    }
     Ok(RunningServer {
         addr,
+        url,
         serving,
+        redirect,
+        tls_upkeep,
         automatic_backups,
         automatic_simulation,
         db,

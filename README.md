@@ -40,8 +40,9 @@ d'abonnement, pas de serveur central.
 
 | Aujourd'hui | À venir |
 |---|---|
-| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | Échanges chiffrés (HTTPS) pour un serveur distant |
+| Créer, modifier, archiver, supprimer des campagnes ; illustration ; historique | |
 | Compte du MJ, identités de joueurs sans mot de passe ; base SQLite en local ou PostgreSQL sur un serveur | |
+| Serveur sur un VPS : HTTPS intégré, certificat Let's Encrypt obtenu et renouvelé tout seul ([guide d'installation](docs/INSTALLATION_SERVEUR.md)) | |
 | Temps réel : chaque écran suit les changements des autres sans recharger, reconnexion automatique, notifications du MJ ; fiche modifiée à plusieurs sans rien écraser | |
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | |
@@ -136,6 +137,10 @@ puis ouvrez <http://127.0.0.1:7878> dans un navigateur.
 | `--data-dir <dossier>` | `JDR_DATA_DIR` | dossier de données |
 | `--local-gm-login <true\|false>` | `JDR_LOCAL_GM_LOGIN` | connexion du MJ sans mot de passe depuis la machine du serveur (par défaut : seulement si l'écoute est locale) |
 | `--share-ip <adresse>` | `JDR_SHARE_IP` | adresse du partage sur le réseau, quand le MJ l'active dans ses réglages (défaut `0.0.0.0` : toutes les cartes ; ou l'adresse Hamachi seule, par exemple) |
+| `--database-url <adresse>` | `JDR_DATABASE_URL` | base PostgreSQL à la place du fichier SQLite ([DATABASE.md](docs/DATABASE.md)) |
+| `--acme-domain <domaine>` | `JDR_ACME_DOMAIN` | HTTPS avec un certificat Let's Encrypt obtenu et renouvelé automatiquement (port 443) ; `--acme-email`, `--acme-staging` en complément |
+| `--tls-cert <fichier>` `--tls-key <fichier>` | `JDR_TLS_CERT` `JDR_TLS_KEY` | HTTPS avec un certificat fourni (PEM), rechargé quand il change |
+| `--http-redirect <adresse:port>` | `JDR_HTTP_REDIRECT` | écoute HTTP qui renvoie vers HTTPS (`0.0.0.0:80`) |
 
 Sur la machine qui l'exécute, l'espace du maître du jeu s'ouvre sans mot de
 passe. Pour l'administrer depuis un autre appareil, définissez un mot de passe
@@ -145,9 +150,10 @@ dans les réglages de l'espace MJ, ou en ligne de commande :
 jdr-server set-gm-password
 ```
 
-Les échanges ne sont pas chiffrés : sur Internet, placez le serveur derrière un
-relais HTTPS (nginx, Caddy…) en transmettant l'en-tête `Host` d'origine, et
-laissez `--local-gm-login` désactivé.
+Sans `--acme-domain` ni `--tls-cert`, les échanges ne sont pas chiffrés : à
+réserver à la machine locale ou à un réseau de confiance. Pour un serveur sur
+Internet, suivez le [guide d'installation](docs/INSTALLATION_SERVEUR.md)
+(HTTPS, service systemd, PostgreSQL au choix).
 
 ## Compiler depuis les sources
 

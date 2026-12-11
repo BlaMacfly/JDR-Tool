@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Essai du serveur autonome (jdr-server) : il démarre, sert l'interface web et
-# l'API, enregistre une campagne et la retrouve après un redémarrage.
+# l'API, enregistre une campagne, s'arrête proprement sur SIGTERM (sauvegarde
+# de fermeture), retrouve la campagne après un redémarrage, et sert en HTTPS.
 #
 # Usage : server-smoke.sh <binaire jdr-server>
 set -euo pipefail
@@ -82,11 +83,47 @@ curl -fsS -b "$jar" -X POST -H 'Content-Type: application/json' \
     -d '{"name":"Campagne du serveur autonome"}' "$base/api/campaigns"
 echo
 
-echo "== Redémarrage, puis relecture (la session du MJ survit)"
+echo "== Arrêt par SIGTERM (systemd, Docker) : sauvegarde de fermeture"
 stop
+if ! ls "$data"/sauvegardes/jdr-tool-*-auto.db > /dev/null 2>&1; then
+    echo "Aucune sauvegarde de fermeture : l'arrêt n'a pas été propre." >&2
+    exit 1
+fi
+
+echo "== Redémarrage, puis relecture (la session du MJ survit)"
 start
 curl -fsS -b "$jar" "$base/api/campaigns" | grep -q 'Campagne du serveur autonome'
 stop
 rm -f "$jar"
+
+echo "== HTTPS avec un certificat fourni, redirection depuis HTTP"
+tls="$(mktemp -d)"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+    -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" \
+    -keyout "$tls/privkey.pem" -out "$tls/fullchain.pem" 2> /dev/null
+"$binary" --bind 127.0.0.1:17980 --data-dir "$data" \
+    --tls-cert "$tls/fullchain.pem" --tls-key "$tls/privkey.pem" \
+    --http-redirect 127.0.0.1:17981 &
+server=$!
+https="https://localhost:17980"
+for _ in $(seq 1 40); do
+    if curl -fsS --cacert "$tls/fullchain.pem" "$https/api/health" > /dev/null 2>&1; then
+        break
+    fi
+    sleep 0.5
+done
+curl -fsS --cacert "$tls/fullchain.pem" "$https/api/health"
+echo
+headers="$(curl -fsSI --cacert "$tls/fullchain.pem" "$https/" | tr -d '\r')"
+grep -qi '^strict-transport-security: max-age=31536000$' <<< "$headers"
+cookie="$(curl -fsS --cacert "$tls/fullchain.pem" -D - -o /dev/null -X POST \
+    -H 'Content-Type: application/json' -d '{}' "$https/api/auth/gm/local" \
+    | tr -d '\r' | grep -i '^set-cookie:')"
+grep -q '; Secure$' <<< "$cookie"
+curl -fsS --cacert "$tls/fullchain.pem" "$https/" | grep -q '<title>JDR Tool</title>'
+location="$(curl -sS -o /dev/null -w '%{redirect_url}' "http://localhost:17981/mj?x=1")"
+[ "$location" = "$https/mj?x=1" ]
+stop
+rm -rf "$tls"
 
 echo "Essai du serveur réussi."

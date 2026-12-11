@@ -38,6 +38,10 @@ rand = "0.10"
 rpassword = "7.5.5"
 imagesize = { version = "0.15.0", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 if-addrs = "0.16.0"
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+rustls-acme = { version = "0.15", default-features = false, features = ["axum", "ring", "tls12", "webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+x509-parser = "0.18"
 
 # `directories` ne connaît pas Android, où le dossier de données est fourni par
 # le système à l'application.
@@ -56,3 +60,5 @@ http-body-util = "0.1"
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tempfile = "3"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+tokio-rustls = { version = "0.26", default-features = false }

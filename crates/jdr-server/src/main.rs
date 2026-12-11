@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use jdr_server::ServerConfig;
+use jdr_server::{Acme, ServerConfig, Tls};
 
 /// Serveur JDR Tool : API et interface web.
 #[derive(Debug, Parser)]
@@ -44,6 +44,109 @@ struct Cli {
     /// exemple).
     #[arg(long, env = "JDR_SHARE_IP", default_value_t = jdr_server::SHARE_ON_ALL_INTERFACES)]
     share_ip: IpAddr,
+
+    /// HTTPS avec un certificat fourni : fichier PEM du certificat suivi des
+    /// certificats intermédiaires (`fullchain.pem` de certbot). Relu quand il
+    /// change, sans redémarrer.
+    #[arg(
+        long,
+        env = "JDR_TLS_CERT",
+        requires = "tls_key",
+        conflicts_with = "acme_domain",
+        help_heading = "HTTPS"
+    )]
+    tls_cert: Option<PathBuf>,
+
+    /// Clé privée du certificat (fichier PEM, `privkey.pem` de certbot).
+    #[arg(
+        long,
+        env = "JDR_TLS_KEY",
+        requires = "tls_cert",
+        help_heading = "HTTPS"
+    )]
+    tls_key: Option<PathBuf>,
+
+    /// HTTPS avec un certificat obtenu et renouvelé automatiquement auprès de
+    /// Let's Encrypt, pour ce nom de domaine (répétable, ou séparés par des
+    /// virgules). Le domaine doit mener à cette machine et le port 443 être
+    /// ouvert : écoutez sur `0.0.0.0:443`.
+    #[arg(
+        long,
+        env = "JDR_ACME_DOMAIN",
+        value_delimiter = ',',
+        help_heading = "HTTPS"
+    )]
+    acme_domain: Vec<String>,
+
+    /// Adresse électronique transmise à Let's Encrypt, qui prévient en cas de
+    /// problème de renouvellement. Facultative.
+    #[arg(
+        long,
+        env = "JDR_ACME_EMAIL",
+        requires = "acme_domain",
+        help_heading = "HTTPS"
+    )]
+    acme_email: Option<String>,
+
+    /// Emploie l'annuaire d'essai de Let's Encrypt (certificat non reconnu par
+    /// les navigateurs) : pour vérifier une installation sans risquer les
+    /// limites de l'annuaire réel.
+    #[arg(
+        long,
+        env = "JDR_ACME_STAGING",
+        requires = "acme_domain",
+        help_heading = "HTTPS"
+    )]
+    acme_staging: bool,
+
+    /// Annuaire ACME autre que Let's Encrypt (autorité interne).
+    #[arg(
+        long,
+        env = "JDR_ACME_DIRECTORY",
+        requires = "acme_domain",
+        conflicts_with = "acme_staging",
+        help_heading = "HTTPS"
+    )]
+    acme_directory: Option<String>,
+
+    /// Certificat racine (PEM) de cet annuaire, s'il n'est pas reconnu
+    /// publiquement.
+    #[arg(
+        long,
+        env = "JDR_ACME_DIRECTORY_CA",
+        requires = "acme_directory",
+        help_heading = "HTTPS"
+    )]
+    acme_directory_ca: Option<PathBuf>,
+
+    /// Écoute HTTP supplémentaire qui renvoie vers HTTPS (`0.0.0.0:80`).
+    #[arg(long, env = "JDR_HTTP_REDIRECT", help_heading = "HTTPS")]
+    http_redirect: Option<SocketAddr>,
+}
+
+impl Cli {
+    fn tls(&self) -> Tls {
+        if let (Some(certificate), Some(key)) = (&self.tls_cert, &self.tls_key) {
+            return Tls::Files {
+                certificate: certificate.clone(),
+                key: key.clone(),
+            };
+        }
+        if self.acme_domain.is_empty() {
+            return Tls::None;
+        }
+        let directory = match (&self.acme_directory, self.acme_staging) {
+            (Some(directory), _) => directory.clone(),
+            (None, true) => jdr_server::tls::LETS_ENCRYPT_STAGING.to_owned(),
+            (None, false) => jdr_server::tls::LETS_ENCRYPT.to_owned(),
+        };
+        Tls::Acme(Acme {
+            domains: self.acme_domain.clone(),
+            contact: self.acme_email.clone(),
+            directory,
+            directory_ca: self.acme_directory_ca.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -79,6 +182,36 @@ fn read_new_password() -> Result<String, String> {
     }
 }
 
+/// Attend une demande d'arrêt : Ctrl+C, ou sous Unix le signal `SIGTERM`
+/// qu'envoient systemd, Docker ou `kill` (sans quoi le serveur serait
+/// interrompu sans faire sa sauvegarde de fermeture).
+async fn stop_requested() {
+    let ctrl_c = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "impossible d'attendre Ctrl+C");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                tokio::select! {
+                    () = ctrl_c => {}
+                    _ = terminate.recv() => {}
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "impossible d'attendre SIGTERM");
+                ctrl_c.await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    ctrl_c.await;
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     tracing_subscriber::fmt()
@@ -89,6 +222,7 @@ async fn main() -> ExitCode {
         .init();
 
     let cli = Cli::parse();
+    let tls = cli.tls();
 
     let Some(data_dir) = cli.data_dir.or_else(jdr_server::default_data_dir) else {
         eprintln!("Impossible de déterminer le dossier de données : précisez --data-dir.");
@@ -154,6 +288,8 @@ async fn main() -> ExitCode {
             .local_gm_login
             .unwrap_or_else(|| cli.bind.ip().is_loopback()),
         share_ip: cli.share_ip,
+        tls,
+        redirect_http: cli.http_redirect,
     })
     .await
     {
@@ -189,9 +325,7 @@ async fn main() -> ExitCode {
     }
     println!("Ctrl+C pour arrêter.");
 
-    if let Err(error) = tokio::signal::ctrl_c().await {
-        tracing::error!(%error, "impossible d'attendre Ctrl+C");
-    }
+    stop_requested().await;
     println!("Arrêt en cours…");
     server.stop().await;
     ExitCode::SUCCESS

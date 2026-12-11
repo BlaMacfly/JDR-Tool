@@ -355,8 +355,24 @@ internes).
   journal, carte, historique, sauvegarde lue depuis l'extérieur, restauration
   après suppression de la campagne (0,6 s, MJ resté connecté). *Pas encore* :
   sur un vrai serveur distant ; tests PostgreSQL dans l'intégration continue.
-- ⬜ Hébergement sur serveur distant : chiffrement des échanges (HTTPS),
-  installation sur un VPS
+- ✅ **HTTPS intégré** pour un serveur distant : certificat Let's Encrypt
+  obtenu et renouvelé automatiquement (`--acme-domain`), ou certificat fourni
+  rechargé quand il change (`--tls-cert`) ; cookies `Secure`, HSTS,
+  redirection depuis HTTP ; arrêt propre sur `SIGTERM` ; guide d'installation
+  sur un VPS ([INSTALLATION_SERVEUR.md](INSTALLATION_SERVEUR.md) : service
+  systemd, PostgreSQL au choix, reprise d'une installation locale).
+  *Vérifié* : vraies connexions TLS (page, API, cookies, canal temps réel en
+  `wss://`, refus d'un certificat d'une autre autorité, refus du HTTP en clair
+  sur le port HTTPS), redirection et nom d'hôte piégé, certificats refusés au
+  démarrage (clé d'un autre certificat, fichier absent ou inversé), rechargement
+  d'un certificat renouvelé ; certificat automatique essayé avec Pebble
+  (serveur ACME d'essai de Let's Encrypt) : compte créé, domaine validé par
+  `tls-alpn-01`, certificat obtenu en 2 s et servi (chaîne vérifiée, TLS 1.3),
+  repris du dossier `acme` au redémarrage sans nouvelle demande, échec de
+  validation signalé puis réessayé sans arrêter le serveur ; essai du binaire
+  Linux en intégration continue (HTTPS par `curl`, arrêt par `SIGTERM` avec
+  sauvegarde de fermeture). *Pas encore* : avec Let's Encrypt sur un vrai
+  domaine ; service systemd du guide sur une vraie machine.
 - ✅ **Connexion sans redirection de port** (crate `jdr-net`, iroh) : code
   d'invitation, percement de NAT avec UPnP/NAT-PMP/PCP, relais public ou
   auto-hébergé quand la connexion directe échoue, reconnexion automatique,

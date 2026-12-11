@@ -82,6 +82,8 @@ async fn start_local_server(data_dir: PathBuf) -> Result<RunningServer, String> 
         database_url: None,
         local_gm_login: true,
         share_ip: jdr_server::SHARE_ON_ALL_INTERFACES,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
     };
 
     match jdr_server::start(config(PREFERRED_PORT)).await {
