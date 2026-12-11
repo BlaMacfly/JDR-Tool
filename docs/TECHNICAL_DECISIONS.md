@@ -1241,8 +1241,9 @@ crée pas de faux conflit sur sa fiche.
   Statistiques, compétences, inventaire, magie et états s'enregistrent par
   leurs propres formulaires : le dernier qui enregistre l'emporte, l'autre
   voit le résultat aussitôt.
-- Le canal n'a été essayé que sur la machine du serveur et par les tests ;
-  pas encore à travers le tunnel iroh entre deux réseaux.
+- Le canal passe par le tunnel iroh (vérifié par un test : joueur à distance
+  par le relais, avis reçu dès la publication du MJ) et en HTTPS (`wss://`) ;
+  pas encore essayé entre deux réseaux domestiques réels.
 
 ## 28. PostgreSQL : un seul code, deux moteurs
 

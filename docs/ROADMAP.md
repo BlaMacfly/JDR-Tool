@@ -317,7 +317,7 @@ enregistrés, un effet en rangs sans effet sur la valeur interne, et le lancer
 d'un sort qui montrait au joueur le lancer résolu (donc ses valeurs
 internes).
 
-## Phase 7 — Multijoueur ⬜
+## Phase 7 — Multijoueur ✅
 
 - ✅ **Synchronisation temps réel par WebSocket** : toute écriture réussie
   sur une campagne est annoncée à la table ; chaque écran relit ce qui le
@@ -394,7 +394,10 @@ internes).
   pack de 318 Mo reçu intact. *Pas encore* : essai entre deux box différentes
   par Internet, Android, débit réel d'un relais public. Les joueurs par
   navigateur seul ne peuvent pas l'utiliser.
-- ⬜ Chiffrement du transport
+- ✅ **Chiffrement du transport** : HTTPS intégré au serveur (ci-dessus) ;
+  la connexion à distance (iroh, QUIC) est chiffrée de bout en bout entre les
+  applications. *Vérifié* : canal temps réel d'un joueur à distance à travers
+  le tunnel, par le relais (test : avis reçu dès la publication du MJ).
 
 ## Phase 8 — Multiplateforme ⬜
 

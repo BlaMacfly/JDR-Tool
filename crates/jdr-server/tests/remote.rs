@@ -214,6 +214,59 @@ async fn joueur_a_distance_et_packs() {
         )
         .await;
     assert_eq!(code, StatusCode::OK);
+
+    // Le canal temps réel traverse le tunnel lui aussi : le joueur à distance
+    // apprend aussitôt ce que le MJ publie.
+    {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let cookie = bruno
+            .cookies
+            .iter()
+            .map(|(name, (value, _))| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let mut request = format!(
+            "ws://{}/api/player/campaigns/{}/live",
+            tunnel.addr(),
+            campaign.id
+        )
+        .into_client_request()
+        .unwrap();
+        request
+            .headers_mut()
+            .insert(header::COOKIE, cookie.parse().unwrap());
+        let (mut live, _) = tokio_tungstenite::connect_async(request)
+            .await
+            .expect("canal temps réel refusé à travers le tunnel");
+        let mut next = async || loop {
+            let message = tokio::time::timeout(Duration::from_secs(10), live.next())
+                .await
+                .expect("aucun message en 10 s");
+            if let Some(Ok(Message::Text(text))) = message {
+                return serde_json::from_str::<Value>(&text).unwrap();
+            }
+        };
+        assert_eq!(next().await["type"], "hello");
+        gm.post(
+            &format!("/api/campaigns/{}/journal", campaign.id),
+            json!({ "category": "note", "title": "Brume sur le col" }),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+        let changed = loop {
+            let message = next().await;
+            if message["topics"] != json!(["presence"]) {
+                break message;
+            }
+        };
+        assert_eq!(changed["type"], "changed", "{changed}");
+        assert_eq!(changed["topics"], json!(["journal"]));
+        let _ = live.close(None).await;
+    }
+
     let (code, manifests) = bruno
         .call("GET", &routes::player_campaign_packs(campaign.id), None)
         .await;
