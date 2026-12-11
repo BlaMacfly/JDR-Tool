@@ -15,12 +15,14 @@ use jdr_core::magic::magic_view;
 use jdr_core::rules::RuleBook;
 use jdr_core::states::state_badges;
 use jdr_core::{
-    AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterId, CharacterProfile,
+    AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterDraft, CharacterId,
     EquipmentSlot, InventoryEntryDraft, MembershipStatus, PlayerAbility, PlayerInventoryEntry,
     SheetField, SheetFields, User, UserId,
 };
 use jdr_db::NewChange;
-use jdr_shared::{CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView};
+use jdr_shared::{
+    CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView, ProfileUpdate,
+};
 
 use super::{ApiJson, ApiResult};
 use crate::AppState;
@@ -476,19 +478,37 @@ async fn edit_character(
     State(state): State<AppState>,
     Player(player): Player,
     Path((id, character)): Path<(String, String)>,
-    ApiJson(profile): ApiJson<CharacterProfile>,
+    ApiJson(update): ApiJson<ProfileUpdate>,
 ) -> ApiResult<ApiJson<OwnCharacter>> {
     let (character, fields) = editable_character(&state, &player, &id, &character).await?;
-    // Seuls les champs ouverts par le MJ sont retenus ; les autres gardent
-    // leur valeur.
-    let profile = profile
-        .restricted_to(&character.profile(), fields)
-        .normalized()?;
+    let ProfileUpdate { profile, base } = update;
     let updated = state
         .db
-        .update_character_profile(character.campaign_id, character.id, player.id, &profile)
+        .update_character_with(
+            character.campaign_id,
+            character.id,
+            Some(player.id),
+            |current| {
+                let current_profile = current.profile();
+                // Seuls les champs ouverts par le MJ sont retenus ; les autres
+                // gardent leur valeur.
+                let proposed = profile
+                    .restricted_to(&current_profile, fields)
+                    .normalized()?;
+                let profile = match &base {
+                    None => proposed,
+                    Some(base) => proposed
+                        .merged(base, &current_profile)
+                        .map_err(|conflict| AppError::Conflict(conflict.message()))?,
+                };
+                Ok(CharacterDraft {
+                    profile,
+                    gm_notes: current.gm_notes.clone(),
+                })
+            },
+        )
         .await
-        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
+        .map_err(|e: AppError| e.or_missing(CHARACTER_NOT_YOURS))?;
     state
         .record(NewChange::in_campaign(
             updated.campaign_id,

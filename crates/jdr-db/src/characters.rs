@@ -393,7 +393,62 @@ impl Database {
         id: CharacterId,
         draft: &CharacterDraft,
     ) -> DbResult<Character> {
-        let result = sqlx::query(
+        self.update_character_with(campaign, id, None, |_| Ok::<_, DbError>(draft.clone()))
+            .await
+    }
+
+    /// Modification de sa présentation par le joueur à qui le personnage est
+    /// confié (`NotFound` s'il ne l'est pas, ou plus).
+    pub async fn update_character_profile(
+        &self,
+        campaign: CampaignId,
+        id: CharacterId,
+        owner: UserId,
+        profile: &CharacterProfile,
+    ) -> DbResult<Character> {
+        self.update_character_with(campaign, id, Some(owner), |current| {
+            Ok::<_, DbError>(CharacterDraft {
+                profile: profile.clone(),
+                gm_notes: current.gm_notes.clone(),
+            })
+        })
+        .await
+    }
+
+    /// Modifie la fiche d'après sa version enregistrée : `change` reçoit
+    /// cette version et rend la nouvelle (**déjà validée**). Lecture et
+    /// écriture se font dans une même transaction exclusive : deux
+    /// enregistrements simultanés ne peuvent pas partir de la même version.
+    ///
+    /// `owner` : le joueur à qui le personnage doit être confié (`NotFound`
+    /// sinon).
+    pub async fn update_character_with<E: From<DbError>>(
+        &self,
+        campaign: CampaignId,
+        id: CharacterId,
+        owner: Option<UserId>,
+        change: impl FnOnce(&Character) -> Result<CharacterDraft, E>,
+    ) -> Result<Character, E> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(DbError::from)?;
+        let row: Option<CharacterRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            character_columns!(),
+            " FROM characters ch WHERE ch.id = ?1 AND ch.campaign_id = ?2 \
+             AND (?3 IS NULL OR ch.owner_id = ?3)"
+        ))
+        .bind(id.to_string())
+        .bind(campaign.to_string())
+        .bind(owner.map(|owner| owner.to_string()))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+        let current = Character::try_from(row.ok_or(DbError::NotFound)?)?;
+        let draft = change(&current)?;
+        sqlx::query(
             "UPDATE characters \
              SET name = ?, concept = ?, description = ?, gm_notes = ?, sheet = ?, \
                  updated_at = ? \
@@ -407,42 +462,11 @@ impl Database {
         .bind(now())
         .bind(id.to_string())
         .bind(campaign.to_string())
-        .execute(&self.pool)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(DbError::NotFound);
-        }
-        self.character(campaign, id).await
-    }
-
-    /// Modification de sa présentation par le joueur à qui le personnage est
-    /// confié (`NotFound` s'il ne l'est pas, ou plus).
-    pub async fn update_character_profile(
-        &self,
-        campaign: CampaignId,
-        id: CharacterId,
-        owner: UserId,
-        profile: &CharacterProfile,
-    ) -> DbResult<Character> {
-        let result = sqlx::query(
-            "UPDATE characters \
-             SET name = ?, concept = ?, description = ?, sheet = ?, updated_at = ? \
-             WHERE id = ? AND campaign_id = ? AND owner_id = ?",
-        )
-        .bind(&profile.name)
-        .bind(&profile.concept)
-        .bind(&profile.description)
-        .bind(sheet_json(&profile.sheet)?)
-        .bind(now())
-        .bind(id.to_string())
-        .bind(campaign.to_string())
-        .bind(owner.to_string())
-        .execute(&self.pool)
-        .await?;
-        if result.rows_affected() == 0 {
-            return Err(DbError::NotFound);
-        }
-        self.character(campaign, id).await
+        .execute(&mut *tx)
+        .await
+        .map_err(DbError::from)?;
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(self.character(campaign, id).await?)
     }
 
     /// Supprime un personnage et son portrait.

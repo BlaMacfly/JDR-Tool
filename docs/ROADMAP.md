@@ -336,8 +336,15 @@ internes).
   navigateur, MJ et joueur ouverts ensemble : message reçu en moins d'une
   seconde, lancer du joueur affiché chez le MJ environ 15 ms après le clic,
   aucune requête d'un écran au repos, reprise après arrêt et redémarrage du
-  serveur. *Pas encore* : à travers le tunnel iroh entre deux réseaux ;
-  détection des modifications simultanées d'une même fiche.
+  serveur. *Pas encore* : à travers le tunnel iroh entre deux réseaux.
+- ✅ **Fiche modifiée à plusieurs** : fusion champ par champ de ce que le MJ
+  et le joueur changent en même temps ; un même champ changé des deux côtés
+  est signalé, rien n'est écrasé, l'auteur choisit sa version ou l'autre.
+  *Vérifié* : tests (fusion, conflit nommé, notes du MJ, choix de chaque
+  côté, API MJ et joueur) ; navigateur, MJ et joueur sur la fiche d'Elara :
+  niveau changé par le MJ et santé par le joueur gardés tous deux, conflit
+  sur la santé signalé des deux côtés puis tranché, formulaire non modifié
+  mis à jour tout seul.
 - ⬜ Hébergement par le MJ et sur serveur distant, PostgreSQL
 - ✅ **Connexion sans redirection de port** (crate `jdr-net`, iroh) : code
   d'invitation, percement de NAT avec UPnP/NAT-PMP/PCP, relais public ou

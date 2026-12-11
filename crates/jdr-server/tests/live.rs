@@ -311,7 +311,7 @@ async fn notifications_reach_only_their_recipients() {
             .json::<Vec<NotificationView>>()
     };
     assert_eq!(read(bruno.clone()).await, [whisper.clone(), sent.clone()]);
-    assert_eq!(read(clara.clone()).await, [sent.clone()]);
+    assert_eq!(read(clara.clone()).await, std::slice::from_ref(&sent));
     let all: Vec<NotificationView> = gm
         .get(&format!("/api/campaigns/{id}/notifications"))
         .await

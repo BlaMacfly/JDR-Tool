@@ -5,11 +5,11 @@
 use jdr_core::society::KindGroup;
 use jdr_core::{
     CampaignId, Character, CharacterDraft, CharacterId, CharacterKind, CharacterProfile,
-    CharacterRole, FieldError, UserId,
+    CharacterRole, FieldError, Keep, UserId,
 };
 use jdr_shared::{
-    CharacterOwnerChange, CharacterTransfer, Empty, GmCampaignSummary, GmCharacter, NewCharacter,
-    routes,
+    CharacterOwnerChange, CharacterTransfer, CharacterUpdate, Empty, ErrorCode, GmCampaignSummary,
+    GmCharacter, NewCharacter, routes,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -268,6 +268,15 @@ pub fn CharactersPanel(campaign: CampaignId, feed: MembersFeed) -> impl IntoView
                             Some(entry) => view! {
                                 <CharacterEditor
                                     campaign=campaign
+                                    latest=Signal::derive(move || {
+                                        characters.with(|list| match list {
+                                            Load::Ready(list) => list
+                                                .iter()
+                                                .find(|c| c.character.id == id)
+                                                .map(|c| c.character.clone()),
+                                            _ => None,
+                                        })
+                                    })
                                     initial=entry
                                     feed=feed
                                     places=places
@@ -397,6 +406,8 @@ fn CharacterEditor(
     initial: GmCharacter,
     feed: MembersFeed,
     places: RwSignal<Vec<crate::pages::npcs::PlaceOption>>,
+    /// La dernière version connue du personnage, relue à chaque changement.
+    latest: Signal<Option<Character>>,
     /// Le personnage a changé : la liste doit être rechargée.
     on_changed: impl Fn() + Copy + Send + Sync + 'static,
     /// Le personnage a quitté la campagne (transfert, suppression).
@@ -405,6 +416,10 @@ fn CharacterEditor(
     let auth = use_auth();
     let character = initial.character;
     let id = character.id;
+    let draft_of = |character: &Character| CharacterDraft {
+        profile: character.profile(),
+        gm_notes: character.gm_notes.clone(),
+    };
 
     let saved = RwSignal::new(character.clone());
     let name = RwSignal::new(character.name);
@@ -439,17 +454,40 @@ fn CharacterEditor(
         failure.set(Some(error));
     };
 
-    let submit = move |ev: leptos::ev::SubmitEvent| {
-        ev.prevent_default();
-        if busy.get_untracked() {
+    // La fiche suit la version enregistrée tant qu'on n'y touche pas ; une
+    // saisie en cours est gardée et sera fusionnée à l'enregistrement.
+    let fill = move |draft: &CharacterDraft| {
+        name.set(draft.profile.name.clone());
+        concept.set(draft.profile.concept.clone());
+        description.set(draft.profile.description.clone());
+        gm_notes.set(draft.gm_notes.clone());
+        sheet.set(&draft.profile.sheet);
+    };
+    let outdated = RwSignal::new(false);
+    let conflict = RwSignal::new(None::<String>);
+    Effect::new(move |_| {
+        let Some(latest) = latest.get() else {
             return;
+        };
+        let same = saved.with_untracked(|saved| draft_of(saved) == draft_of(&latest));
+        if same {
+            outdated.set(false);
+        } else if !dirty.get_untracked() && !busy.get_untracked() {
+            fill(&draft_of(&latest));
+            saved.set(latest);
+            outdated.set(false);
+        } else {
+            outdated.set(true);
         }
-        failure.set(None);
+    });
+
+    // La saisie, validée.
+    let typed = move || -> Option<CharacterDraft> {
         let typed_sheet = match saved.with_untracked(|saved| sheet.read(&saved.sheet)) {
             Ok(typed) => typed,
             Err(errors) => {
                 field_errors.set(errors);
-                return;
+                return None;
             }
         };
         let draft = CharacterDraft {
@@ -461,27 +499,44 @@ fn CharacterEditor(
             },
             gm_notes: gm_notes.get_untracked(),
         };
-        let draft = match draft.normalized() {
-            Ok(draft) => draft,
+        match draft.normalized() {
+            Ok(draft) => {
+                field_errors.set(vec![]);
+                Some(draft)
+            }
             Err(errors) => {
                 field_errors.set(errors.fields);
-                return;
+                None
             }
+        }
+    };
+    let save = move |draft: CharacterDraft| {
+        if busy.get_untracked() {
+            return;
+        }
+        failure.set(None);
+        conflict.set(None);
+        // La version de départ : le serveur fusionne avec ce qui a pu être
+        // enregistré entre-temps.
+        let update = CharacterUpdate {
+            draft,
+            base: Some(saved.with_untracked(draft_of)),
         };
-        field_errors.set(vec![]);
         busy.set(true);
         state.set("Enregistrement…");
         spawn_local(async move {
-            match api::put::<_, Character>(&routes::campaign_character(campaign, id), &draft).await
+            match api::put::<_, Character>(&routes::campaign_character(campaign, id), &update).await
             {
                 Ok(updated) => {
-                    name.set(updated.name.clone());
-                    concept.set(updated.concept.clone());
-                    description.set(updated.description.clone());
-                    gm_notes.set(updated.gm_notes.clone());
-                    sheet.set(&updated.sheet);
+                    fill(&draft_of(&updated));
                     saved.set(updated);
+                    outdated.set(false);
                     state.set("Enregistré");
+                    on_changed();
+                }
+                Err(error) if error.code == Some(ErrorCode::Conflict) => {
+                    state.set("");
+                    conflict.set(Some(error.message));
                     on_changed();
                 }
                 Err(error) => {
@@ -494,6 +549,28 @@ fn CharacterEditor(
             }
             busy.set(false);
         });
+    };
+    let submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if let Some(draft) = typed() {
+            save(draft);
+        }
+    };
+    // Conflit : on part de la version enregistrée, en gardant tout ce que la
+    // saisie change ailleurs ; `keep` tranche les champs en conflit.
+    let resolve = move |keep: Keep| {
+        let (Some(theirs), Some(mine)) = (latest.get_untracked(), typed()) else {
+            return;
+        };
+        let base = saved.with_untracked(draft_of);
+        let resolved = mine.resolved(&base, &draft_of(&theirs), keep);
+        fill(&resolved);
+        saved.set(theirs);
+        conflict.set(None);
+        outdated.set(false);
+        if keep == Keep::Mine {
+            save(resolved);
+        }
     };
 
     let upload = move |file: web_sys::File| {
@@ -706,6 +783,36 @@ fn CharacterEditor(
                     rows=5
                     hint="Privées : jamais montrées aux joueurs."
                 />
+                <Show when=move || outdated.get() && conflict.with(Option::is_none)>
+                    <p class="notice notice-info" role="status">
+                        "Quelqu'un a modifié cette fiche pendant votre saisie. À l'enregistrement, "
+                        "vos changements s'ajouteront aux siens ; un champ modifié des deux côtés "
+                        "vous sera signalé."
+                    </p>
+                </Show>
+                {move || conflict.get().map(|message| view! {
+                    <div class="notice notice-warning" role="alert">
+                        <p>{message}</p>
+                        <div class="form-actions">
+                            <button
+                                type="button"
+                                class="button button-small button-primary"
+                                disabled=move || busy.get()
+                                on:click=move |_| resolve(Keep::Mine)
+                            >
+                                "Garder ma version"
+                            </button>
+                            <button
+                                type="button"
+                                class="button button-small"
+                                disabled=move || busy.get()
+                                on:click=move |_| resolve(Keep::Theirs)
+                            >
+                                "Prendre la sienne"
+                            </button>
+                        </div>
+                    </div>
+                })}
                 <div class="form-actions">
                     <button
                         type="submit"

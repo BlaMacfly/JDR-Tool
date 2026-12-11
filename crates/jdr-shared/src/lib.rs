@@ -1843,3 +1843,27 @@ impl From<jdr_core::Notification> for NotificationView {
         }
     }
 }
+
+// --- Fiches modifiées à plusieurs ---
+
+/// Fiche enregistrée par le MJ. Avec `base` (la version sur laquelle la
+/// saisie a commencé), le serveur fusionne champ par champ avec ce qui a pu
+/// être enregistré entre-temps, et refuse (409) si un même champ a changé des
+/// deux côtés ; sans, la saisie remplace la fiche.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CharacterUpdate {
+    #[serde(flatten)]
+    pub draft: CharacterDraft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<CharacterDraft>,
+}
+
+/// Présentation enregistrée par le joueur : même principe que
+/// [`CharacterUpdate`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileUpdate {
+    #[serde(flatten)]
+    pub profile: jdr_core::CharacterProfile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<jdr_core::CharacterProfile>,
+}

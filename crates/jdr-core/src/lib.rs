@@ -44,7 +44,7 @@ pub use abilities::{
 pub use access_code::{AccessCode, AccessCodeError};
 pub use ambiance::{AMBIANCE_TRACKS, Ambiance, AmbianceStyle, AmbianceTrack};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
-pub use character::{Character, CharacterDraft, CharacterProfile};
+pub use character::{Character, CharacterDraft, CharacterProfile, EditConflict, Keep};
 pub use chronicle::{
     CustomRule, Effect, EventDecision, EventKind, EventOrigin, EventStatus, NewWorldEvent,
     PlayerEvent, RuleKind, RuleSetting, SimulationSettings, SimulationState, WorldEvent,

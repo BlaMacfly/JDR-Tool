@@ -126,6 +126,149 @@ impl CharacterProfile {
     }
 }
 
+/// Champs qu'une autre personne a modifiés pendant une saisie, autrement que
+/// la saisie elle-même : aucun des deux changements n'est choisi à la place
+/// de l'auteur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditConflict {
+    /// Libellés des champs en cause, dans l'ordre de la fiche.
+    pub fields: Vec<&'static str>,
+}
+
+impl EditConflict {
+    /// Message pour l'auteur de la saisie.
+    pub fn message(&self) -> String {
+        let list = self
+            .fields
+            .iter()
+            .map(|field| format!("« {field} »"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (noun, verb) = if self.fields.len() > 1 {
+            ("ces champs", "ont été modifiés")
+        } else {
+            ("ce champ", "a été modifié")
+        };
+        format!(
+            "Pendant votre saisie, {list} {verb} par quelqu'un d'autre. Rien n'est enregistré : \
+             choisissez la version à garder pour {noun}."
+        )
+    }
+}
+
+/// Version retenue pour un champ modifié des deux côtés.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// La saisie.
+    Mine,
+    /// La version enregistrée entre-temps.
+    Theirs,
+}
+
+/// Fusion à trois d'une valeur : la saisie (`mine`) partie de `base`, et la
+/// version enregistrée entre-temps (`theirs`).
+fn merge_value<T: PartialEq + Clone>(
+    label: &'static str,
+    mine: T,
+    base: &T,
+    theirs: &T,
+    keep: Keep,
+    conflicts: &mut Vec<&'static str>,
+) -> T {
+    if mine == *base || mine == *theirs {
+        theirs.clone()
+    } else if theirs == base {
+        mine
+    } else {
+        conflicts.push(label);
+        match keep {
+            Keep::Mine => mine,
+            Keep::Theirs => theirs.clone(),
+        }
+    }
+}
+
+impl CharacterProfile {
+    /// Fusionne la saisie (`self`), commencée sur la version `base`, avec la
+    /// version enregistrée `current` : un champ que la saisie n'a pas touché
+    /// garde la valeur enregistrée ; un champ touché d'un seul côté prend la
+    /// nouvelle valeur ; un champ changé des deux côtés, différemment, est un
+    /// conflit.
+    pub fn merged(self, base: &Self, current: &Self) -> Result<Self, EditConflict> {
+        let mut conflicts = Vec::new();
+        let merged = self.merge_into(base, current, Keep::Theirs, &mut conflicts);
+        if conflicts.is_empty() {
+            Ok(merged)
+        } else {
+            Err(EditConflict { fields: conflicts })
+        }
+    }
+
+    /// Comme [`Self::merged`], les conflits étant tranchés par `keep`.
+    pub fn resolved(self, base: &Self, current: &Self, keep: Keep) -> Self {
+        self.merge_into(base, current, keep, &mut Vec::new())
+    }
+
+    fn merge_into(
+        self,
+        base: &Self,
+        current: &Self,
+        keep: Keep,
+        conflicts: &mut Vec<&'static str>,
+    ) -> Self {
+        let name = merge_value(
+            SheetField::Name.label(),
+            self.name,
+            &base.name,
+            &current.name,
+            keep,
+            conflicts,
+        );
+        let concept = merge_value(
+            SheetField::Concept.label(),
+            self.concept,
+            &base.concept,
+            &current.concept,
+            keep,
+            conflicts,
+        );
+        let description = merge_value(
+            SheetField::Description.label(),
+            self.description,
+            &base.description,
+            &current.description,
+            keep,
+            conflicts,
+        );
+        let mut sheet = current.sheet.clone();
+        for field in SheetField::ALL {
+            let (Some(mine), Some(before), Some(theirs)) = (
+                self.sheet.value(field),
+                base.sheet.value(field),
+                current.sheet.value(field),
+            ) else {
+                continue;
+            };
+            if mine == before || mine == theirs {
+                continue;
+            }
+            if theirs != before {
+                conflicts.push(field.label());
+                if keep == Keep::Theirs {
+                    continue;
+                }
+            }
+            sheet.take_fields(&self.sheet, SheetFields::from_iter([field]));
+        }
+        Self {
+            name,
+            concept,
+            description,
+            sheet,
+        }
+    }
+}
+
 /// Personnage créé ou modifié par le MJ.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CharacterDraft {
@@ -154,11 +297,117 @@ impl CharacterDraft {
             gm_notes,
         })
     }
+
+    /// Comme [`CharacterProfile::merged`], notes du MJ comprises.
+    pub fn merged(self, base: &Self, current: &Self) -> Result<Self, EditConflict> {
+        let mut conflicts = Vec::new();
+        let merged = self.merge_into(base, current, Keep::Theirs, &mut conflicts);
+        if conflicts.is_empty() {
+            Ok(merged)
+        } else {
+            Err(EditConflict { fields: conflicts })
+        }
+    }
+
+    /// Comme [`Self::merged`], les conflits étant tranchés par `keep`.
+    pub fn resolved(self, base: &Self, current: &Self, keep: Keep) -> Self {
+        self.merge_into(base, current, keep, &mut Vec::new())
+    }
+
+    fn merge_into(
+        self,
+        base: &Self,
+        current: &Self,
+        keep: Keep,
+        conflicts: &mut Vec<&'static str>,
+    ) -> Self {
+        let profile = self
+            .profile
+            .merge_into(&base.profile, &current.profile, keep, conflicts);
+        let gm_notes = merge_value(
+            "Notes du MJ",
+            self.gm_notes,
+            &base.gm_notes,
+            &current.gm_notes,
+            keep,
+            conflicts,
+        );
+        Self { profile, gm_notes }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_edits_merge_field_by_field() {
+        let base = CharacterProfile {
+            name: "Elara".into(),
+            concept: "Rôdeuse".into(),
+            description: String::new(),
+            sheet: CharacterSheet {
+                health: "Indemne".into(),
+                level: Some(3),
+                ..CharacterSheet::default()
+            },
+        };
+        // Le MJ a monté le niveau pendant que le joueur changeait sa santé et
+        // son concept.
+        let mut current = base.clone();
+        current.sheet.level = Some(4);
+        let mut mine = base.clone();
+        mine.concept = "Rôdeuse en exil".into();
+        mine.sheet.health = "Blessée".into();
+        let merged = mine.clone().merged(&base, &current).unwrap();
+        assert_eq!(merged.concept, "Rôdeuse en exil");
+        assert_eq!(merged.sheet.health, "Blessée");
+        assert_eq!(merged.sheet.level, Some(4));
+
+        // Le même changement des deux côtés n'est pas un conflit.
+        let mut same = current.clone();
+        same.sheet.health = "Blessée".into();
+        assert!(mine.clone().merged(&base, &same).is_ok());
+
+        // Deux valeurs différentes pour le même champ : conflit, nommé.
+        let mut other = current.clone();
+        other.sheet.health = "Mourante".into();
+        other.concept = "Rôdeuse repentie".into();
+        let conflict = mine.clone().merged(&base, &other).unwrap_err();
+        assert_eq!(conflict.fields, ["Concept", "Santé"]);
+        assert!(
+            conflict
+                .message()
+                .contains("« Concept », « Santé » ont été modifiés")
+        );
+
+        // Les notes du MJ suivent la même règle.
+        let draft = |notes: &str| CharacterDraft {
+            profile: base.clone(),
+            gm_notes: notes.into(),
+        };
+        let conflict = draft("Traîtresse")
+            .merged(&draft(""), &draft("Alliée"))
+            .unwrap_err();
+        assert_eq!(conflict.fields, ["Notes du MJ"]);
+        assert_eq!(
+            draft("")
+                .merged(&draft(""), &draft("Alliée"))
+                .unwrap()
+                .gm_notes,
+            "Alliée"
+        );
+
+        // Trancher : chaque côté garde ses changements sans conflit, et le
+        // choix ne porte que sur les champs en conflit.
+        let keep_mine = mine.clone().resolved(&base, &other, Keep::Mine);
+        assert_eq!(keep_mine.sheet.health, "Blessée");
+        assert_eq!(keep_mine.concept, "Rôdeuse en exil");
+        assert_eq!(keep_mine.sheet.level, Some(4));
+        let keep_theirs = mine.resolved(&base, &other, Keep::Theirs);
+        assert_eq!(keep_theirs.sheet.health, "Mourante");
+        assert_eq!(keep_theirs.concept, "Rôdeuse repentie");
+    }
 
     fn draft(name: &str) -> CharacterDraft {
         CharacterDraft {

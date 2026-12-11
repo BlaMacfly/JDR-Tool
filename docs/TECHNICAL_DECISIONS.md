@@ -1209,11 +1209,34 @@ jeu. *Mesuré* (navigateur, serveur local) : le lancer d'un joueur apparaît
 chez le MJ environ 15 ms après le clic, au lieu de 5 s au pire ; un écran au
 repos n'envoie plus aucune requête.
 
+**Fiches modifiées à plusieurs.** Le MJ et le joueur peuvent ouvrir la même
+fiche en même temps. Le formulaire envoie, avec la saisie, la version sur
+laquelle il a commencé (`base`) ; le serveur fait une **fusion à trois** champ
+par champ (`CharacterProfile::merged`, `CharacterDraft::merged` dans
+`jdr-core`) :
+
+- un champ que la saisie n'a pas touché garde la valeur enregistrée ;
+- un champ changé d'un seul côté prend la nouvelle valeur ;
+- un champ changé des deux côtés, différemment, est un **conflit** : rien
+  n'est enregistré, la réponse 409 nomme les champs, et l'auteur choisit
+  « Garder ma version » ou « Prendre la sienne ». Dans les deux cas, ses
+  autres changements sont gardés (`resolved`).
+
+Lecture, fusion et écriture se font dans une transaction `BEGIN IMMEDIATE` :
+deux enregistrements simultanés ne peuvent pas partir de la même version.
+Un formulaire auquel on n'a pas touché suit la version enregistrée ; une
+saisie en cours est gardée, avec un avis « quelqu'un a modifié cette fiche ».
+Sans `base` (anciens clients, scripts), la saisie remplace la fiche comme
+avant. La comparaison porte sur les valeurs, pas sur une date de
+modification : changer l'inventaire ou les compétences d'un personnage ne
+crée pas de faux conflit sur sa fiche.
+
 **Ce que ça coûte.**
 
-- Deux personnes qui modifient la même fiche en même temps : la dernière
-  écriture l'emporte (l'autre voit la fiche relue aussitôt). Pas encore de
-  détection de conflit.
+- La fusion porte sur la fiche (identité, progression, état, notes du MJ).
+  Statistiques, compétences, inventaire, magie et états s'enregistrent par
+  leurs propres formulaires : le dernier qui enregistre l'emporte, l'autre
+  voit le résultat aussitôt.
 - Le canal n'a été essayé que sur la machine du serveur et par les tests ;
   pas encore à travers le tunnel iroh entre deux réseaux.
 

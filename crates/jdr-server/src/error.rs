@@ -42,6 +42,17 @@ impl AppError {
     }
 }
 
+impl AppError {
+    /// Une ressource absente de la base devient « introuvable », avec ce
+    /// message.
+    pub fn or_missing(self, missing: &'static str) -> Self {
+        match self {
+            Self::Database(DbError::NotFound) => Self::NotFound(missing),
+            other => other,
+        }
+    }
+}
+
 impl From<DbError> for AppError {
     fn from(error: DbError) -> Self {
         Self::Database(error)

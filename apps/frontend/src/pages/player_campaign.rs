@@ -2,12 +2,12 @@
 //! écrite par le MJ, les séances, son personnage, le groupe.
 
 use jdr_core::{
-    CampaignId, CharacterId, CharacterProfile, CharacterSheet, FieldError, MembershipStatus,
+    CampaignId, CharacterId, CharacterProfile, CharacterSheet, FieldError, Keep, MembershipStatus,
     SheetField,
 };
 use jdr_shared::{
-    CharacterCard, Empty, ErrorCode, OwnCharacter, PartyMember, PlayerCampaignView, SessionSummary,
-    routes,
+    CharacterCard, Empty, ErrorCode, OwnCharacter, PartyMember, PlayerCampaignView, ProfileUpdate,
+    SessionSummary, routes,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -477,28 +477,50 @@ fn MyCharacter(
         auth.handle(&error);
         failure.set(Some(error));
     };
+    // La version sur laquelle la saisie a commencé : le serveur fusionne avec
+    // ce que le MJ a pu enregistrer entre-temps.
+    let profile_of = |c: &OwnCharacter| CharacterProfile {
+        name: c.name.clone(),
+        concept: c.concept.clone(),
+        description: c.description.clone(),
+        sheet: c.sheet.clone(),
+    };
+    let base = RwSignal::new(None::<CharacterProfile>);
+    let conflict = RwSignal::new(None::<String>);
+    let fill = move |profile: &CharacterProfile| {
+        name.set(profile.name.clone());
+        concept.set(profile.concept.clone());
+        description.set(profile.description.clone());
+        sheet.set(&profile.sheet);
+    };
+    // Le MJ a changé la fiche pendant la saisie.
+    let outdated = Memo::new(move |_| {
+        editing.get()
+            && base.with(|base| {
+                character.with(|c| match (base, c) {
+                    (Some(base), Some(c)) => *base != profile_of(c),
+                    _ => false,
+                })
+            })
+    });
     let start_editing = move |_| {
         if let Some(current) = character.get_untracked() {
-            name.set(current.name);
-            concept.set(current.concept);
-            description.set(current.description);
-            sheet.set(&current.sheet);
+            let profile = profile_of(&current);
+            fill(&profile);
+            base.set(Some(profile));
         }
         field_errors.set(vec![]);
         failure.set(None);
+        conflict.set(None);
         editing.set(true);
     };
-    let submit = move |ev: leptos::ev::SubmitEvent| {
-        ev.prevent_default();
-        if busy.get_untracked() {
-            return;
-        }
-        failure.set(None);
+    // La saisie, validée.
+    let typed = move || -> Option<CharacterProfile> {
         let typed_sheet = match current_sheet.with_untracked(|current| sheet.read(current)) {
             Ok(typed) => typed,
             Err(errors) => {
                 field_errors.set(errors);
-                return;
+                return None;
             }
         };
         // Les champs fermés repartent tels quels ; le serveur ne retient de
@@ -509,20 +531,35 @@ fn MyCharacter(
             description: description.get_untracked(),
             sheet: typed_sheet,
         };
-        let profile = match profile.normalized() {
-            Ok(profile) => profile,
+        match profile.normalized() {
+            Ok(profile) => Some(profile),
             Err(errors) => {
                 field_errors.set(errors.fields);
-                return;
+                None
             }
+        }
+    };
+    let save = move |profile: CharacterProfile| {
+        if busy.get_untracked() {
+            return;
+        }
+        failure.set(None);
+        conflict.set(None);
+        let update = ProfileUpdate {
+            profile,
+            base: base.get_untracked(),
         };
         busy.set(true);
         spawn_local(async move {
-            match api::put::<_, OwnCharacter>(&routes::player_character(campaign, id), &profile)
+            match api::put::<_, OwnCharacter>(&routes::player_character(campaign, id), &update)
                 .await
             {
                 Ok(_) => {
                     editing.set(false);
+                    on_changed();
+                }
+                Err(error) if error.code == Some(ErrorCode::Conflict) => {
+                    conflict.set(Some(error.message));
                     on_changed();
                 }
                 Err(error) => {
@@ -534,6 +571,29 @@ fn MyCharacter(
             }
             busy.set(false);
         });
+    };
+    let submit = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        if let Some(profile) = typed() {
+            save(profile);
+        }
+    };
+    // Conflit : on part de la version du MJ, en gardant tout ce que la saisie
+    // change ailleurs ; `keep` tranche les champs en conflit.
+    let resolve = move |keep: Keep| {
+        let (Some(theirs), Some(mine), Some(before)) =
+            (character.get_untracked(), typed(), base.get_untracked())
+        else {
+            return;
+        };
+        let theirs = profile_of(&theirs);
+        let resolved = mine.resolved(&before, &theirs, keep);
+        fill(&resolved);
+        base.set(Some(theirs));
+        conflict.set(None);
+        if keep == Keep::Mine {
+            save(resolved);
+        }
     };
     let upload = move |file: web_sys::File| {
         failure.set(None);
@@ -639,6 +699,35 @@ fn MyCharacter(
                         <TextArea label="Présentation" name="description" value=description errors=field_errors rows=6 />
                     </Show>
                     <SheetEditor inputs=sheet errors=field_errors fields=editable />
+                    <Show when=move || outdated.get() && conflict.with(Option::is_none)>
+                        <p class="notice notice-info" role="status">
+                            "Le MJ a modifié cette fiche pendant votre saisie. À l'enregistrement, "
+                            "vos changements s'ajouteront aux siens."
+                        </p>
+                    </Show>
+                    {move || conflict.get().map(|message| view! {
+                        <div class="notice notice-warning" role="alert">
+                            <p>{message}</p>
+                            <div class="form-actions">
+                                <button
+                                    type="button"
+                                    class="button button-small button-primary"
+                                    disabled=move || busy.get()
+                                    on:click=move |_| resolve(Keep::Mine)
+                                >
+                                    "Garder ma version"
+                                </button>
+                                <button
+                                    type="button"
+                                    class="button button-small"
+                                    disabled=move || busy.get()
+                                    on:click=move |_| resolve(Keep::Theirs)
+                                >
+                                    "Prendre celle du MJ"
+                                </button>
+                            </div>
+                        </div>
+                    })}
                     <div class="form-actions">
                         <button type="submit" class="button button-primary" disabled=move || busy.get()>
                             "Enregistrer"

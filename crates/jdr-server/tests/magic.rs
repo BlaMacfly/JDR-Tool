@@ -398,7 +398,9 @@ async fn with_internal_values_players_see_only_the_formula_and_the_total() {
         .json();
     assert_eq!(seen.rolls[0].roll.expression, "2d6 + [Intelligence]");
     assert!(seen.rolls[0].roll.terms.is_empty());
-    assert!(!format!("{seen:?}").contains("57"));
+    // Le lancer lui-même (sans les identifiants ni les dates, qui peuvent
+    // contenir n'importe quels chiffres) ne trahit pas la valeur interne.
+    assert!(!format!("{:?}", seen.rolls[0].roll).contains("57"));
     // Le MJ voit le lancer résolu et les dés.
     let gm: DiceRollPage = table
         .gm

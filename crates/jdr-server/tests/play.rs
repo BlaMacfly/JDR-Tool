@@ -804,3 +804,80 @@ async fn players_change_only_the_fields_the_game_master_opens() {
         .await
         .expect(StatusCode::FORBIDDEN);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn simultaneous_edits_keep_both_sides_or_name_the_conflict() {
+    let server = TestServer::new().await;
+    let gm = server.gm().await;
+    let campaign = active_campaign(&gm, "Saisies croisées").await;
+    set_access(&gm, &campaign, json!({ "join_policy": "open" })).await;
+    let (alice, alice_user) = joined_player(&server, &campaign, "Alice").await;
+    let elara = create_character(&gm, &campaign, "Elara").await;
+    assign(&gm, &campaign, &elara, Some(&alice_user)).await;
+    set_access(
+        &gm,
+        &campaign,
+        json!({ "join_policy": "open", "players_edit_characters": true, "player_fields": ["health"] }),
+    )
+    .await;
+    let gm_uri = format!("{}/{}", characters_uri(&campaign), elara.id);
+    let base_sheet = json!({ "level": 4, "health": "Indemne" });
+    let gm_base = json!({
+        "name": "Elara", "concept": "Aventurier", "description": "Visible par son joueur.",
+        "gm_notes": "Secret du MJ : traître à la couronne.", "sheet": base_sheet
+    });
+    gm.put(&gm_uri, gm_base.clone())
+        .await
+        .expect(StatusCode::OK);
+    let player_base = json!({
+        "name": "Elara", "concept": "Aventurier", "description": "Visible par son joueur.",
+        "sheet": base_sheet
+    });
+
+    // Les deux ouvrent la fiche. Le MJ monte le niveau et enregistre.
+    let mut gm_edit = gm_base.clone();
+    gm_edit["sheet"]["level"] = json!(5);
+    gm_edit["base"] = gm_base.clone();
+    gm.put(&gm_uri, gm_edit).await.expect(StatusCode::OK);
+
+    // Alice enregistre ensuite sa santé, partie de l'ancienne version : les
+    // deux changements tiennent.
+    let mut alice_edit = player_base.clone();
+    alice_edit["sheet"]["health"] = json!("Blessée");
+    alice_edit["base"] = player_base.clone();
+    let mine: OwnCharacter = alice
+        .put(&player_character_uri(&campaign, elara.id), alice_edit)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(mine.sheet.level, Some(5));
+    assert_eq!(mine.sheet.health, "Blessée");
+
+    // Le MJ, toujours parti de la première version, change aussi la santé :
+    // refusé, le champ est nommé, rien n'est enregistré.
+    let mut clash = gm_base.clone();
+    clash["sheet"]["health"] = json!("Mourante");
+    clash["concept"] = json!("Héroïne");
+    clash["base"] = gm_base.clone();
+    let reply = gm.put(&gm_uri, clash).await;
+    reply.expect(StatusCode::CONFLICT);
+    assert!(reply.text().contains("« Santé »"), "{}", reply.text());
+    let list: Vec<GmCharacter> = gm.get(&characters_uri(&campaign)).await.json();
+    let now = &list
+        .iter()
+        .find(|c| c.character.id == elara.id)
+        .unwrap()
+        .character;
+    assert_eq!(now.sheet.health, "Blessée");
+    assert_eq!(now.concept, "Aventurier");
+
+    // Il garde sa version en repartant de l'actuelle.
+    let mut fresh = gm_base.clone();
+    fresh["sheet"] = json!({ "level": 5, "health": "Blessée" });
+    let mut keep = fresh.clone();
+    keep["sheet"]["health"] = json!("Mourante");
+    keep["base"] = fresh;
+    let kept: Character = gm.put(&gm_uri, keep).await.expect(StatusCode::OK).json();
+    assert_eq!(kept.sheet.health, "Mourante");
+    assert_eq!(kept.sheet.level, Some(5));
+}

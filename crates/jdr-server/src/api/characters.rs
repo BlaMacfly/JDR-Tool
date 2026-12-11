@@ -7,7 +7,9 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use jdr_core::{CampaignId, ChangeAction, Character, CharacterDraft, CharacterId, CharacterRole};
 use jdr_db::{DbError, NewChange};
-use jdr_shared::{CharacterOwnerChange, CharacterTransfer, Empty, GmCharacter, NewCharacter};
+use jdr_shared::{
+    CharacterOwnerChange, CharacterTransfer, CharacterUpdate, Empty, GmCharacter, NewCharacter,
+};
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
 use super::{ApiJson, ApiResult};
@@ -128,16 +130,28 @@ async fn update_character(
     State(state): State<AppState>,
     Gm(gm): Gm,
     Path((id, character)): Path<(String, String)>,
-    ApiJson(draft): ApiJson<CharacterDraft>,
+    ApiJson(update): ApiJson<CharacterUpdate>,
 ) -> ApiResult<ApiJson<Character>> {
     let id = owned_campaign(&state, &gm, &id).await?;
     let character = campaign_character(&state, id, &character).await?;
-    let draft = draft.normalized()?;
+    let draft = update.draft.normalized()?;
+    let base = update.base;
     let updated = state
         .db
-        .update_character(id, character.id, &draft)
+        .update_character_with(id, character.id, None, |current| match &base {
+            None => Ok(draft),
+            Some(base) => {
+                let current = CharacterDraft {
+                    profile: current.profile(),
+                    gm_notes: current.gm_notes.clone(),
+                };
+                draft
+                    .merged(base, &current)
+                    .map_err(|conflict| AppError::Conflict(conflict.message()))
+            }
+        })
         .await
-        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_FOUND))?;
+        .map_err(|e: AppError| e.or_missing(CHARACTER_NOT_FOUND))?;
     let changed = updated.name != character.name
         || updated.concept != character.concept
         || updated.description != character.description
