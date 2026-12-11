@@ -69,6 +69,24 @@ def find(root, attribute, wanted):
     return None
 
 
+APP_LABEL = "JDR Tool"
+
+
+def frozen_app_dialog(root):
+    """Fenêtre « … ne répond pas » d'Android : renvoie (titre, bouton
+    « Attendre ») si elle est affichée, sinon None."""
+    title = wait = None
+    for node in root.iter("node"):
+        resource = node.get("resource-id", "")
+        if resource == "android:id/alertTitle":
+            title = node.get("text") or ""
+        elif resource == "android:id/aerr_wait":
+            wait = node
+    if wait is None or not center(wait):
+        return None
+    return title or "", wait
+
+
 def main():
     if len(sys.argv) != 3 or sys.argv[1] not in ("text", "class"):
         print(__doc__, file=sys.stderr)
@@ -78,6 +96,20 @@ def main():
     root = None
     for attempt in range(1, ATTEMPTS + 1):
         root = read_screen()
+        dialog = frozen_app_dialog(root) if root is not None else None
+        if dialog is not None:
+            title, wait = dialog
+            # Une application du système figée par l'émulateur (le lanceur,
+            # souvent) masque l'écran : on la laisse attendre et on continue.
+            # Si c'est JDR Tool qui ne répond plus, l'essai échoue.
+            if APP_LABEL.casefold() in title.casefold():
+                print(f"JDR Tool ne répond plus : « {title} »", file=sys.stderr)
+                return 1
+            x, y = center(wait)
+            print(f"Fenêtre du système « {title} » : « Attendre » touché")
+            adb("shell", "input", "tap", str(x), str(y))
+            time.sleep(PAUSE_SECONDS)
+            continue
         node = find(root, attribute, wanted) if root is not None else None
         if node is not None:
             x, y = center(node)
