@@ -2635,7 +2635,7 @@ textarea.input.item-short-text {
 
 .icon-button:disabled {
     opacity: 0.35;
-    cursor: default;
+    cursor: inherit;
 }
 
 .give-form {
@@ -3689,7 +3689,7 @@ textarea.input.item-short-text {
 
 .tool-button:disabled {
     opacity: 0.35;
-    cursor: default;
+    cursor: inherit;
 }
 
 .tool-check {

@@ -421,6 +421,14 @@ internes).
   openSUSE
 - ⬜ Navigateur Firefox
 - ⬜ Ergonomie tactile de l'éditeur de cartes
+- ✅ **Curseur animé** des applications Windows et Linux : dessin original
+  (`scripts/make-cursor.py`), pointe en or sertie d'une gemme arcanique que
+  parcourt un reflet irisé, en 32 et 64 px. Liens, boutons, champs de saisie
+  et carte gardent leurs curseurs. L'animation ne tourne que souris en
+  mouvement, sur les pages de moins de 2 500 éléments, et pas quand le
+  système demande de réduire les animations. *Vérifié* dans WebView2 :
+  animation, champs de saisie, coût (0 au repos, 18 ms de styles en 5 s
+  souris en mouvement). ⬜ Non essayé sous Linux (WebKitGTK).
 
 Hors du périmètre, par décision du porteur du projet : Windows 10 (Windows 11
 seulement), et tout ce qui est Apple (macOS, iOS, Safari).

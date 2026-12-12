@@ -10,6 +10,9 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+#[cfg(desktop)]
+mod cursor;
+
 use jdr_server::{RunningServer, ServerConfig, StartError};
 use tauri::{App, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
@@ -171,7 +174,11 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     match tauri::async_runtime::block_on(start_local_server(data_dir)) {
         Ok(server) => {
-            let script = return_button_script(&server.url());
+            #[allow(unused_mut)]
+            let mut script = return_button_script(&server.url());
+            // Bureau : curseur animé de JDR Tool (Android n'a pas de curseur).
+            #[cfg(desktop)]
+            script.push_str(&cursor::script());
             let url = server.url().parse()?;
             app.manage(LocalServer(Mutex::new(Some(server))));
             open_window(app, WebviewUrl::External(url), Some(script))?;

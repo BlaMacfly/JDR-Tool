@@ -24,6 +24,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 jdr-server.workspace = true
 serde_json.workspace = true
+base64 = "0.22"
 tracing.workspace = true
 tracing-subscriber = "0.3"
 tauri = { version = "2", features = [] }
