@@ -401,7 +401,7 @@ internes).
 
 ## Phase 8 — Multiplateforme 🟡
 
-- 🟡 Android : application joueur connectée à un serveur distant.
+- ✅ Android : application joueur connectée à un serveur distant.
   - ✅ **Rejoindre une partie depuis l'espace joueur** de l'application (et
     plus seulement depuis l'espace MJ) : code d'invitation (`jdr1-…`) ou
     adresse d'un serveur. L'adresse est vérifiée par le serveur local de
@@ -416,10 +416,6 @@ internes).
     invalides, réservé à l'appareil) ; parcours complet dans l'application
     Windows (WebView2 pilotée) ; sur émulateur Android en intégration
     continue, panneau de l'espace joueur et refus du HTTP.
-  - ⬜ Essai sur un vrai téléphone, contre un serveur en HTTPS.
-- ⬜ Linux : essais sur de vrais bureaux (Wayland, accélération matérielle),
-  openSUSE
-- ⬜ Navigateur Firefox
 - ⬜ Ergonomie tactile de l'éditeur de cartes
 - ✅ **Curseur animé** des applications Windows et Linux : dessin original
   (`scripts/make-cursor.py`), pointe en or sertie d'une gemme arcanique que
@@ -428,10 +424,16 @@ internes).
   mouvement, sur les pages de moins de 2 500 éléments, et pas quand le
   système demande de réduire les animations. *Vérifié* dans WebView2 :
   animation, champs de saisie, coût (0 au repos, 18 ms de styles en 5 s
-  souris en mouvement). ⬜ Non essayé sous Linux (WebKitGTK).
+  souris en mouvement).
 
 Hors du périmètre, par décision du porteur du projet : Windows 10 (Windows 11
 seulement), et tout ce qui est Apple (macOS, iOS, Safari).
+
+Essais abandonnés, par décision du porteur du projet (2026-12-12) : sur un
+vrai téléphone Android, sur un vrai bureau Linux (Wayland, accélération
+matérielle, openSUSE, curseur sous WebKitGTK), dans Firefox. Restent les
+vérifications automatiques : émulateurs Android 14 et 16, paquets Linux dans
+des conteneurs avec affichage virtuel, Chromium et WebView2.
 
 ## Phase 9 — Finalisation ⬜
 
