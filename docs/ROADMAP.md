@@ -455,7 +455,15 @@ des conteneurs avec affichage virtuel, Chromium et WebView2.
 ## Phase 9 — Finalisation ⬜
 
 - ⬜ Campagne de tests complète, optimisation, audit de sécurité
-- ⬜ Documentation utilisateur
+- ✅ Documentation utilisateur
+  - [guide du maître du jeu](GUIDE_MJ.md) et [guide du joueur](GUIDE_JOUEUR.md),
+    de la création d'une campagne à la séance, avec les libellés exacts de
+    l'interface (chacun vérifié dans le code avant le commit) et une foire
+    aux questions
+  - les mêmes guides dans l'application : page « Aide » (lien dans l'en-tête),
+    intégrée à la compilation, donc lisible hors ligne et toujours à jour ;
+    sommaire, affichage sur une colonne au téléphone ; le Markdown est lu par
+    `jdr_shared::guides` (testé) et affiché sans HTML injecté
 - ✅ Bases techniques des extensions et packs de contenu
   - format de pack (`jdr-tool/pack`, [PACK_FORMAT.md](PACK_FORMAT.md)) :
     manifeste (identifiant stable, version, auteur, licence), règles et

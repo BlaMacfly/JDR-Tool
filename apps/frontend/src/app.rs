@@ -12,6 +12,7 @@ use crate::auth::Auth;
 use crate::pages::backups::BackupsPage;
 use crate::pages::campaign::CampaignPage;
 use crate::pages::gm::GmSpace;
+use crate::pages::help::HelpPage;
 use crate::pages::home::Home;
 use crate::pages::library::LibraryPage;
 use crate::pages::map_bench::MapBenchPage;
@@ -40,6 +41,7 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("/joueur") view=PlayerSpace />
                         <Route path=path!("/joueur/campagnes/:id") view=PlayerCampaignPage />
                         <Route path=path!("/reglages") view=PreferencesPage />
+                        <Route path=path!("/aide") view=HelpPage />
                         <Route path=path!("/banc/cartes") view=MapBenchPage />
                     </Routes>
                 </main>
@@ -61,6 +63,7 @@ fn Header() -> impl IntoView {
                 <A href="/mj">"Maître du jeu"</A>
                 <A href="/joueur">"Joueur"</A>
                 <A href="/reglages" attr:title="Son et réglages de cet appareil">"Réglages"</A>
+                <A href="/aide" attr:title="Guides du maître du jeu et du joueur">"Aide"</A>
             </nav>
         </header>
     }

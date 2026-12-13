@@ -31,6 +31,8 @@ use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
 
 /// Chemins de l'API, relatifs à la racine du serveur.
+pub mod guides;
+
 pub mod routes {
     pub const HEALTH: &str = "/api/health";
     pub const CAMPAIGNS: &str = "/api/campaigns";

@@ -97,7 +97,8 @@ et la marche à suivre pour vérifier un téléchargement sont dans
 ### Application (Windows, Linux, Android)
 
 Lancez JDR Tool : l'écran d'accueil propose l'**espace maître du jeu** et
-l'**espace joueur**. Les campagnes sont enregistrées dans le dossier de données
+l'**espace joueur** ; le lien « Aide », en haut de chaque page, ouvre les
+guides du MJ et du joueur. Les campagnes sont enregistrées dans le dossier de données
 de l'utilisateur (`%APPDATA%\JDR Tool\data` sous Windows,
 `~/.local/share/jdrtool` sous Linux) ; sous Android, dans le stockage privé de
 l'application, que la désinstallation efface.
@@ -222,6 +223,8 @@ s'y connecte de la même façon.
 
 ## Documentation
 
+- [Guide du maître du jeu](docs/GUIDE_MJ.md) et [guide du joueur](docs/GUIDE_JOUEUR.md),
+  aussi lisibles dans l'application (lien « Aide » en haut de chaque page)
 - [Architecture](docs/ARCHITECTURE.md) — découpage, responsabilités, sécurité
 - [Décisions techniques](docs/TECHNICAL_DECISIONS.md) — choix, alternatives, risques
 - [Base de données](docs/DATABASE.md) — schéma, conventions, migrations, sauvegardes

@@ -7,6 +7,7 @@ pub mod dice;
 pub mod events;
 pub mod factions;
 pub mod gm;
+pub mod help;
 pub mod history;
 pub mod home;
 pub mod inventory;
