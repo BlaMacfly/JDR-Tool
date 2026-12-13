@@ -688,8 +688,18 @@ enum Gesture {
         start: MapPoint,
     },
     /// Tracé à main levée : un point de plus tous les quelques pixels.
+    /// `from` : longueur du tracé avant ce geste, pour le retirer si le geste
+    /// devient un pincement.
     Trace {
         last: (f64, f64),
+        from: usize,
+    },
+    /// Élément ponctuel, posé au relâcher si le doigt n'a pas glissé : un
+    /// pincement qui commence ne pose donc rien.
+    Place {
+        kind: ElementKind,
+        at: MapPoint,
+        screen: (f64, f64),
     },
     FogBox {
         start: MapPoint,
@@ -1148,7 +1158,14 @@ impl Editor {
 
     /// `reach` : distance de prise des poignées, en pixels d'écran (plus
     /// grande au doigt qu'à la souris).
-    fn press_select(self, screen: (f64, f64), p: MapPoint, view: Viewport, reach: f64) -> Gesture {
+    fn press_select(
+        self,
+        screen: (f64, f64),
+        p: MapPoint,
+        view: Viewport,
+        reach: f64,
+        tolerance: f64,
+    ) -> Gesture {
         if let Some(id) = self.selected.get_untracked()
             && let Some(e) = self.element(id)
             && self.editable(e.layer)
@@ -1168,7 +1185,7 @@ impl Editor {
                 };
             }
         }
-        match self.hit(p, 6.0 / view.zoom) {
+        match self.hit(p, tolerance / view.zoom) {
             Some(e) => {
                 if self.selected.get_untracked() != Some(e.id) {
                     self.selected.set(Some(e.id));
@@ -1256,6 +1273,7 @@ impl Editor {
         start: MapPoint,
         now: MapPoint,
         steps: bool,
+        magnet: bool,
     ) -> MapElement {
         let mut e = original.clone();
         let center = if e.kind.shape() == Shape::Point {
@@ -1265,8 +1283,10 @@ impl Editor {
         };
         let angle = |p: MapPoint| (p.1 - center.1).atan2(p.0 - center.0);
         let mut degrees = (angle(now) - angle(start)).to_degrees();
-        if steps {
-            degrees = (degrees / 15.0).round() * 15.0;
+        let nearest = (degrees / 15.0).round() * 15.0;
+        // Pas de Maj au doigt : la rotation s'aimante près de chaque 15°.
+        if steps || (magnet && (degrees - nearest).abs() <= ROTATION_MAGNET) {
+            degrees = nearest;
         }
         self.map.with_untracked(|map| {
             if e.kind.shape() == Shape::Point {
@@ -1326,6 +1346,82 @@ fn MapEditor(
     }
 }
 
+/// Tolérance de sélection d'un élément, en pixels d'écran.
+const MOUSE_TOLERANCE: f64 = 6.0;
+const TOUCH_TOLERANCE: f64 = 16.0;
+/// Un doigt qui glisse de plus que cela ne pose pas d'élément.
+const PLACE_SLOP: f64 = 24.0;
+/// Au doigt, la rotation s'aimante à moins de tant de degrés d'un multiple
+/// de 15°.
+const ROTATION_MAGNET: f64 = 4.0;
+
+/// L'appareil se pilote-t-il d'abord au doigt (téléphone, tablette) ?
+fn coarse_pointer() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+        .is_some_and(|m| m.matches())
+}
+
+/// La consigne sous la carte, selon l'outil et la façon de pointer.
+fn hint_text(tool: Tool, sketching: bool, touch: bool) -> String {
+    let (tap, taps) = if touch {
+        ("Touchez", "touchez")
+    } else {
+        ("Cliquez", "cliquez")
+    };
+    match tool {
+        Tool::Select if touch => "Touchez un élément pour le choisir, faites-le glisser pour le \
+            déplacer ; poignée carrée : taille, ronde : rotation (aimantée tous les 15°). \
+            Deux doigts : zoomer et se déplacer. Élément lié : sa carte s'ouvre depuis sa fiche."
+            .into(),
+        Tool::Select => "Cliquez un élément pour le choisir, faites-le glisser pour le \
+            déplacer ; poignée carrée : taille, ronde : rotation (Maj : par 15°). Double-clic \
+            sur un élément lié : ouvrir sa carte."
+            .into(),
+        Tool::Pan if touch => {
+            "Faites glisser pour vous déplacer ; pincez à deux doigts pour zoomer.".into()
+        }
+        Tool::Pan => "Faites glisser pour vous déplacer ; molette ou pincement pour zoomer.".into(),
+        Tool::Ruler => "Faites glisser pour mesurer une distance.".into(),
+        Tool::Draw(kind) if kind.shape() == Shape::Point => {
+            let action = if touch {
+                "touchez la carte"
+            } else {
+                "cliquez sur la carte"
+            };
+            format!("{} : {action} pour le poser.", kind.label())
+        }
+        Tool::Draw(_) | Tool::Fog(FogTool::Polygon) => {
+            let name = match tool {
+                Tool::Draw(kind) => format!("{} : ", kind.label()),
+                _ => String::new(),
+            };
+            let text = match (sketching, touch) {
+                (true, true) => "touchez pour ajouter un point, glissez pour tracer à main \
+                    levée, puis « Terminer »."
+                    .to_owned(),
+                (true, false) => "cliquez pour ajouter un point, glissez pour tracer à main \
+                    levée. Entrée ou double-clic : terminer · Retour arrière : retirer le \
+                    dernier point · Échap : annuler."
+                    .to_owned(),
+                (false, _) => format!(
+                    "{} pour poser le premier point, ou glissez pour tracer à main levée.",
+                    if name.is_empty() { tap } else { taps }
+                ),
+            };
+            if name.is_empty() {
+                let mut chars = text.chars();
+                chars
+                    .next()
+                    .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+            } else {
+                name + &text
+            }
+        }
+        Tool::Fog(_) => "Faites glisser pour couvrir une zone.".into(),
+    }
+}
+
 pub(crate) fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
 }
@@ -1353,6 +1449,9 @@ fn EditorBody(
     let cursor = RwSignal::new(None::<MapPoint>);
     let gesture = StoredValue::new(Gesture::None);
     let pointers = StoredValue::new(Vec::<(i32, (f64, f64))>::new());
+    let full = RwSignal::new(false);
+    // Saisie au doigt (ou au stylet) : consignes et tolérances adaptées.
+    let touch = RwSignal::new(coarse_pointer());
 
     // Le dessin, au plus une fois par image affichée.
     let paint = move || {
@@ -1523,9 +1622,16 @@ fn EditorBody(
         let Some(canvas) = canvas_ref.get_untracked() else {
             return;
         };
-        let _ = canvas.focus();
+        // Sans défilement : le toucher ne doit pas faire sauter la page.
+        let options = web_sys::FocusOptions::new();
+        options.set_prevent_scroll(true);
+        let _ = canvas.focus_with_options(&options);
         let _ = canvas.set_pointer_capture(ev.pointer_id());
         ev.prevent_default();
+        let fingers = ev.pointer_type() != "mouse";
+        if touch.get_untracked() != fingers {
+            touch.set(fingers);
+        }
         let s = local(ev.client_x(), ev.client_y());
         let id = ev.pointer_id();
         pointers.update_value(|list| {
@@ -1534,12 +1640,18 @@ fn EditorBody(
         });
         let view = ed.view.get_untracked();
         if let Some((a, b)) = two_pointers() {
-            // Deux doigts : zoom et déplacement ; le geste d'un doigt cesse.
-            if let Gesture::Move { original, .. }
-            | Gesture::Scale { original, .. }
-            | Gesture::Rotate { original, .. } = gesture.get_value()
-            {
-                ed.put_local(original);
+            // Deux doigts : zoom et déplacement ; le geste du premier doigt
+            // est défait (élément remis en place, point de tracé retiré).
+            match gesture.get_value() {
+                Gesture::Move { original, .. }
+                | Gesture::Scale { original, .. }
+                | Gesture::Rotate { original, .. } => ed.put_local(original),
+                Gesture::Trace { from, .. } => {
+                    ed.sketch.update(|list| list.truncate(from));
+                    ed.hover.set(None);
+                }
+                Gesture::FogBox { .. } | Gesture::Ruler { .. } => ed.overlay.set(None),
+                _ => {}
             }
             gesture.set_value(Gesture::Pinch {
                 distance: distance(a, b).max(1.0),
@@ -1572,24 +1684,27 @@ fn EditorBody(
                 origin: view,
             },
             Tool::Select => {
-                let reach = if ev.pointer_type() == "touch" {
-                    HANDLE * 2.6
+                let (reach, tolerance) = if fingers {
+                    (HANDLE * 2.6, TOUCH_TOLERANCE)
                 } else {
-                    HANDLE * 1.6
+                    (HANDLE * 1.6, MOUSE_TOLERANCE)
                 };
-                ed.press_select(s, p, view, reach)
+                ed.press_select(s, p, view, reach, tolerance)
             }
-            Tool::Draw(kind) if kind.shape() == Shape::Point => {
-                ed.add(kind, vec![ed.snapped(p)]);
-                Gesture::None
-            }
+            Tool::Draw(kind) if kind.shape() == Shape::Point => Gesture::Place {
+                kind,
+                at: ed.snapped(p),
+                screen: s,
+            },
             Tool::Draw(_) => {
+                let from = ed.sketch.with_untracked(Vec::len);
                 ed.sketch.update(|list| list.push(ed.snapped(p)));
-                Gesture::Trace { last: s }
+                Gesture::Trace { last: s, from }
             }
             Tool::Fog(FogTool::Polygon) => {
+                let from = ed.sketch.with_untracked(Vec::len);
                 ed.sketch.update(|list| list.push(p));
-                Gesture::Trace { last: s }
+                Gesture::Trace { last: s, from }
             }
             Tool::Fog(_) => Gesture::FogBox { start: p },
             Tool::Ruler => Gesture::Ruler {
@@ -1624,7 +1739,7 @@ fn EditorBody(
             return;
         }
         match gesture.get_value() {
-            Gesture::None => {}
+            Gesture::None | Gesture::Place { .. } => {}
             Gesture::Pan { start, origin } => ed.view.set(Viewport {
                 ox: origin.ox - (s.0 - start.0) / origin.zoom,
                 oy: origin.oy - (s.1 - start.1) / origin.zoom,
@@ -1651,16 +1766,17 @@ fn EditorBody(
                 ed.put_local(ed.scaled_element(&original, start, clamp(p), ev.shift_key()));
             }
             Gesture::Rotate { original, start } => {
-                ed.put_local(ed.rotated_element(&original, start, p, ev.shift_key()));
+                let magnet = ev.pointer_type() != "mouse";
+                ed.put_local(ed.rotated_element(&original, start, p, ev.shift_key(), magnet));
             }
-            Gesture::Trace { last } => {
+            Gesture::Trace { last, from } => {
                 if distance(s, last) >= 12.0 {
                     let point = match ed.tool.get_untracked() {
                         Tool::Draw(_) => ed.snapped(p),
                         _ => clamp(p),
                     };
                     ed.sketch.update(|list| list.push(point));
-                    gesture.set_value(Gesture::Trace { last: s });
+                    gesture.set_value(Gesture::Trace { last: s, from });
                 }
             }
             Gesture::FogBox { start } => {
@@ -1691,6 +1807,12 @@ fn EditorBody(
             Gesture::Move { original, .. }
             | Gesture::Scale { original, .. }
             | Gesture::Rotate { original, .. } => ed.commit(original),
+            Gesture::Place { kind, at, screen } => {
+                let now = local(ev.client_x(), ev.client_y());
+                if ev.type_() == "pointerup" && distance(now, screen) <= PLACE_SLOP {
+                    ed.add(kind, vec![at]);
+                }
+            }
             Gesture::FogBox { start } => {
                 let end = clamp(map_point(local(ev.client_x(), ev.client_y())));
                 ed.overlay.set(None);
@@ -1759,9 +1881,13 @@ fn EditorBody(
             "Escape" => {
                 if sketching {
                     ed.clear_sketch();
-                } else {
+                } else if ed.selected.with_untracked(Option::is_some)
+                    || ed.overlay.with_untracked(Option::is_some)
+                {
                     ed.selected.set(None);
                     ed.overlay.set(None);
+                } else if full.get_untracked() {
+                    full.set(false);
                 }
                 true
             }
@@ -1884,26 +2010,11 @@ fn EditorBody(
     };
 
     let hint = move || {
-        let tool = ed.tool.get();
-        let sketching = ed.sketch.with(|list| !list.is_empty());
-        match tool {
-            Tool::Select => {
-                "Cliquez un élément pour le choisir, faites-le glisser pour le déplacer ; poignée carrée : taille, ronde : rotation (Maj : par 15°). Double-clic sur un élément lié : ouvrir sa carte."
-            }
-            Tool::Pan => "Faites glisser pour vous déplacer ; molette ou pincement pour zoomer.",
-            Tool::Ruler => "Faites glisser pour mesurer une distance.",
-            Tool::Draw(kind) if kind.shape() == Shape::Point => {
-                "Cliquez sur la carte pour poser l'élément."
-            }
-            Tool::Draw(_) | Tool::Fog(FogTool::Polygon) => {
-                if sketching {
-                    "Cliquez pour ajouter un point, glissez pour tracer à main levée. Entrée ou double-clic : terminer · Retour arrière : retirer le dernier point · Échap : annuler."
-                } else {
-                    "Cliquez pour poser le premier point, ou glissez pour tracer à main levée."
-                }
-            }
-            Tool::Fog(_) => "Faites glisser pour couvrir une zone.",
-        }
+        hint_text(
+            ed.tool.get(),
+            ed.sketch.with(|list| !list.is_empty()),
+            touch.get(),
+        )
     };
 
     Effect::new(move |previous: Option<Option<MapElementId>>| {
@@ -1932,7 +2043,11 @@ fn EditorBody(
     };
 
     view! {
-        <div class="map-editor">
+        <div
+            class="map-editor"
+            class:is-full=move || full.get()
+            class:has-selection=move || ed.selected.with(Option::is_some)
+        >
             <div class="map-editor-head">
                 <nav class="map-trail" aria-label="Cartes ouvertes">
                     {move || {
@@ -1988,6 +2103,23 @@ fn EditorBody(
                     </button>
                     <button type="button" class="tool-button" title="Voir toute la carte" aria-label="Voir toute la carte" on:click=move |_| fit()>
                         "⤢"
+                    </button>
+                </div>
+                <div class="tool-group map-full-toggle">
+                    <button
+                        type="button"
+                        class="tool-button"
+                        class:active=move || full.get()
+                        title=move || if full.get() { "Quitter le plein écran (Échap)" } else { "Plein écran" }
+                        aria-label=move || if full.get() { "Quitter le plein écran" } else { "Plein écran" }
+                        aria-pressed=move || full.get().to_string()
+                        on:click=move |_| {
+                            full.update(|on| *on = !*on);
+                            // Le canevas change de taille : la carte s'y recadre.
+                            fit();
+                        }
+                    >
+                        {move || if full.get() { "✕" } else { "⛶" }}
                     </button>
                 </div>
                 <div class="tool-group">
@@ -2056,6 +2188,15 @@ fn EditorBody(
                             <button type="button" class="button button-small" on:click=move |_| ed.finish_sketch()>
                                 "Terminer"
                             </button>
+                            {move || (ed.sketch.with(Vec::len) >= 2).then(|| view! {
+                                <button
+                                    type="button"
+                                    class="button button-small button-ghost"
+                                    on:click=move |_| ed.sketch.update(|list| { list.pop(); })
+                                >
+                                    "Retirer le dernier point"
+                                </button>
+                            })}
                             <button type="button" class="button button-small button-ghost" on:click=move |_| ed.clear_sketch()>
                                 "Annuler le tracé"
                             </button>

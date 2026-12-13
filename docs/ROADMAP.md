@@ -416,7 +416,22 @@ internes).
     invalides, réservé à l'appareil) ; parcours complet dans l'application
     Windows (WebView2 pilotée) ; sur émulateur Android en intégration
     continue, panneau de l'espace joueur et refus du HTTP.
-- ⬜ Ergonomie tactile de l'éditeur de cartes
+- ✅ **Ergonomie tactile de l'éditeur de cartes**
+  - Mode **plein écran** : la carte occupe la fenêtre, les outils restent
+    au-dessus (la sortie en tête de la barre, ou Échap) ; sur un écran
+    étroit, la fiche de l'élément choisi s'ouvre sous la carte.
+  - Toucher la carte ne fait plus sauter la page ; boutons d'outils de
+    44 px au doigt ; tolérance de sélection élargie ; rotation aimantée
+    tous les 15° (au lieu de Maj) ; bouton « Retirer le dernier point »
+    pendant un tracé ; consignes écrites pour le doigt, avec le nom de
+    l'outil choisi (les infobulles n'existent pas au doigt).
+  - Pincer à deux doigts ne laisse plus de trace : un élément ponctuel se
+    pose au relâcher d'un toucher immobile, et le point ajouté par le
+    premier doigt d'un tracé est retiré quand le second arrive.
+  - *Vérifié* sur un Galaxy Z Fold8 (Android 17, WebView 158) dans la
+    fenêtre de l'application : plein écran, tracé, fiche, rotation
+    aimantée (28° à la main → 30° exactement) ; pincement, pose au toucher
+    et à la souris, Échap, par événements simulés dans Chromium.
 - ✅ **Curseur animé** des applications Windows et Linux : dessin original
   (`scripts/make-cursor.py`), pointe en or sertie d'une gemme arcanique que
   parcourt un reflet irisé, en 32 et 64 px. Liens, boutons, champs de saisie

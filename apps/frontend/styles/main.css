@@ -3758,6 +3758,79 @@ textarea.input.item-short-text {
     padding-right: 2px;
 }
 
+/* Plein écran : la carte occupe toute la fenêtre, outils au-dessus. Sur un
+   écran étroit, la fiche de l'élément choisi s'ouvre sous la carte. */
+.map-editor.is-full {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    gap: 0.4rem;
+    padding: max(0.4rem, env(safe-area-inset-top)) max(0.4rem, env(safe-area-inset-right))
+        max(0.4rem, env(safe-area-inset-bottom)) max(0.4rem, env(safe-area-inset-left));
+    background: var(--night-950);
+}
+
+body:has(.map-editor.is-full) {
+    overflow: hidden;
+}
+
+.map-editor.is-full .map-editor-head,
+.map-editor.is-full .map-status {
+    display: none;
+}
+
+.map-editor.is-full .map-toolbar {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.map-editor.is-full .tool-group {
+    flex-wrap: nowrap;
+}
+
+/* La sortie du plein écran reste en tête de la barre, toujours visible. */
+.map-editor.is-full .map-full-toggle {
+    order: -1;
+}
+
+.map-editor.is-full .map-workspace {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+}
+
+.map-editor.is-full .map-stage {
+    height: 100%;
+    min-height: 0;
+}
+
+.map-editor.is-full .map-canvas {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+}
+
+.map-editor.is-full .map-hint {
+    flex: none;
+}
+
+.map-editor.is-full .map-side {
+    max-height: none;
+    height: 100%;
+    overflow-y: auto;
+}
+
+/* Au doigt : boutons d'outils d'au moins 44 px. */
+@media (pointer: coarse) {
+    .tool-button {
+        min-width: 2.75rem;
+        min-height: 2.75rem;
+        font-size: 1.2rem;
+    }
+}
+
 .map-panel {
     padding: 1rem;
 }
@@ -3956,6 +4029,24 @@ textarea.input.item-short-text {
 
     .map-canvas {
         height: 62vh;
+    }
+
+    .map-editor.is-full .map-side {
+        display: none;
+    }
+
+    .map-editor.is-full.has-selection .map-workspace {
+        grid-template-rows: minmax(0, 1fr) minmax(0, 40%);
+        gap: 0.4rem;
+    }
+
+    .map-editor.is-full.has-selection .map-hint {
+        display: none;
+    }
+
+    .map-editor.is-full.has-selection .map-side {
+        display: flex;
+        overflow-y: auto;
     }
 
     .neighbor-row {
