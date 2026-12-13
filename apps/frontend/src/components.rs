@@ -219,3 +219,9 @@ pub fn Portrait(
         }}
     }
 }
+
+/// Le nom du MJ à montrer aux joueurs, ou rien s'il n'en a pas encore choisi :
+/// « Maître du jeu : Maître du jeu » n'apprend rien à personne.
+pub fn chosen_gm_name(name: &str) -> Option<String> {
+    (name != jdr_core::Role::Gm.label()).then(|| name.to_owned())
+}

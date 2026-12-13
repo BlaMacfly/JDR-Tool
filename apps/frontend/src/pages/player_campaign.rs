@@ -19,6 +19,7 @@ use crate::audio::{AmbianceNotice, SoundEffect, use_audio};
 use crate::auth::use_auth;
 use crate::components::{
     ErrorNotice, ImagePicker, Loading, MembershipBadge, Portrait, StatusBadge, TextArea, TextField,
+    chosen_gm_name,
 };
 use crate::js;
 use crate::live::{Topics, provide_live, refresh_on};
@@ -255,7 +256,11 @@ fn PlayerCampaign() -> impl IntoView {
                     {move || membership.get().map(|status| view! { <MembershipBadge status=status /> })}
                     <span class="campaign-universe">{text(|d| d.universe.clone())}</span>
                 </div>
-                <p class="muted">"Maître du jeu : " {text(|d| d.gm_name.clone())}</p>
+                {move || {
+                    data
+                        .with(|d| d.as_ref().and_then(|d| chosen_gm_name(&d.gm_name)))
+                        .map(|name| view! { <p class="muted">"Maître du jeu : " {name}</p> })
+                }}
                 {move || membership.get().map(|status| match status {
                     MembershipStatus::Pending => view! {
                         <p class="notice notice-info" role="status">

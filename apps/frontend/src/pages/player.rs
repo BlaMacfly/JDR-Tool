@@ -14,7 +14,9 @@ use leptos_router::hooks::{use_navigate, use_query_map};
 
 use crate::api::{self, ClientError, Load, REFRESH_EVERY};
 use crate::auth::{RequireGm, use_auth};
-use crate::components::{ErrorNotice, Loading, MembershipBadge, StatusBadge, TextField};
+use crate::components::{
+    ErrorNotice, Loading, MembershipBadge, StatusBadge, TextField, chosen_gm_name,
+};
 use crate::js;
 use crate::pages::remote::JoinRemotePanel;
 
@@ -51,8 +53,13 @@ pub fn PlayerSpace() -> impl IntoView {
             }}
             <Show when=move || ready.get()>
                 // Dans l'application : la partie se joue sur le serveur du MJ,
-                // joint par son code d'invitation ou son adresse.
-                <Show when=move || auth.me.with(|me| matches!(me, Load::Ready(me) if me.local_gm_login))>
+                // joint par son code d'invitation ou son adresse. Inutile quand
+                // on arrive par le lien d'invitation d'une campagne d'ici.
+                <Show when={
+                    let invited = invited.clone();
+                    move || invited.is_empty()
+                        && auth.me.with(|me| matches!(me, Load::Ready(me) if me.local_gm_login))
+                }>
                     <RequireGm>
                         <JoinRemotePanel />
                     </RequireGm>
@@ -124,9 +131,14 @@ fn MyCampaigns() -> impl IntoView {
                                     <div class="member-who">
                                         <A href=href attr:class="member-name">{campaign.name}</A>
                                         <span class="member-meta">
-                                            "MJ : " {campaign.gm_name}
-                                            {(!campaign.universe.is_empty())
-                                                .then(|| format!(" · {}", campaign.universe))}
+                                            {[
+                                                chosen_gm_name(&campaign.gm_name).map(|name| format!("MJ : {name}")),
+                                                (!campaign.universe.is_empty()).then(|| campaign.universe.clone()),
+                                            ]
+                                            .into_iter()
+                                            .flatten()
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")}
                                         </span>
                                     </div>
                                     <div class="member-actions">
@@ -348,7 +360,8 @@ fn FoundCampaign(summary: CampaignPublicSummary, code: AccessCode) -> impl IntoV
                 {(!summary.universe.is_empty())
                     .then(|| view! { <span class="campaign-universe">{summary.universe.clone()}</span> })}
             </div>
-            <p class="muted">"Maître du jeu : " {summary.gm_name}</p>
+            {chosen_gm_name(&summary.gm_name)
+                .map(|name| view! { <p class="muted">"Maître du jeu : " {name}</p> })}
             {(!summary.public_description.is_empty())
                 .then(|| view! { <p class="prose">{summary.public_description.clone()}</p> })}
             {match obstacle {

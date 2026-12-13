@@ -234,6 +234,30 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
         })
     });
 
+    // Ouvre la campagne aux joueurs depuis l'onglet « Joueurs », sans passer
+    // par le formulaire (dont les saisies en cours restent intactes).
+    let open_failure = RwSignal::new(None::<ClientError>);
+    let open_campaign = Callback::new(move |()| {
+        let update = saved.with_untracked(|c| CampaignUpdate {
+            name: c.name.clone(),
+            universe: c.universe.clone(),
+            description: c.description.clone(),
+            public_description: c.public_description.clone(),
+            status: CampaignStatus::Active,
+        });
+        let path = routes::campaign(saved.with_untracked(|c| c.id));
+        open_failure.set(None);
+        spawn_local(async move {
+            match api::put::<_, Campaign>(&path, &update).await {
+                Ok(campaign) => {
+                    status.set(campaign.status);
+                    saved.set(campaign);
+                }
+                Err(error) => open_failure.set(Some(error)),
+            }
+        });
+    });
+
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
         if save_state.get_untracked() == SaveState::Saving {
@@ -416,11 +440,17 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
 
         <div class="campaign-layout" hidden=move || tab.get() != Tab::Players>
             <div class="campaign-main">
-                <PlayersPanel campaign=initial.id status=campaign_status feed=feed />
+                {move || open_failure.get().map(|error| view! { <ErrorNotice error=error /> })}
+                <PlayersPanel
+                    campaign=initial.id
+                    status=campaign_status
+                    feed=feed
+                    on_open=open_campaign
+                />
             </div>
             <aside class="campaign-side">
-                <GmNotificationsPanel campaign=initial.id feed=feed />
                 <InvitePanel campaign=initial.id initial_code=initial.access_code.to_string() />
+                <GmNotificationsPanel campaign=initial.id feed=feed />
                 <AccessRulesPanel campaign=initial.id initial=initial.access />
             </aside>
         </div>

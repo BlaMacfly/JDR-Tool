@@ -148,6 +148,8 @@ pub fn PlayersPanel(
     campaign: CampaignId,
     #[prop(into)] status: Signal<CampaignStatus>,
     feed: MembersFeed,
+    /// Passe la campagne « En cours ».
+    on_open: Callback<()>,
 ) -> impl IntoView {
     let auth = use_auth();
     let members = feed.list;
@@ -229,10 +231,15 @@ pub fn PlayersPanel(
                         "d'invitation : les demandes apparaîtront ici."
                     </p>
                     <Show when=move || status.get() != CampaignStatus::Active>
-                        <p class="notice notice-info">
-                            "La campagne doit être « En cours » pour que les joueurs puissent "
-                            "la rejoindre."
-                        </p>
+                        <div class="notice notice-info">
+                            <p>
+                                "La campagne doit être « En cours » pour que les joueurs puissent "
+                                "la rejoindre."
+                            </p>
+                            <button class="button" type="button" on:click=move |_| on_open.run(())>
+                                "Passer la campagne « En cours »"
+                            </button>
+                        </div>
                     </Show>
                 }
                 .into_any(),

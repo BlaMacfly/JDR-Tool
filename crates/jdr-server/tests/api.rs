@@ -20,6 +20,18 @@ async fn health_reports_name_and_version() {
     assert_eq!(health.version, env!("CARGO_PKG_VERSION"));
 }
 
+/// Sans tunnel de l'application devant lui, le serveur répond « rien » à
+/// l'état du tunnel, plutôt qu'une erreur 404 dans la console du joueur.
+#[tokio::test(flavor = "multi_thread")]
+async fn tunnel_status_is_empty_without_a_tunnel() {
+    let server = TestServer::new().await;
+    let reply = server
+        .local_browser()
+        .get(jdr_shared::routes::TUNNEL_STATUS)
+        .await;
+    reply.expect(StatusCode::NO_CONTENT);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn campaign_lifecycle() {
     let gm = TestServer::new().await.gm().await;

@@ -482,4 +482,16 @@ des conteneurs avec affichage virtuel, Chromium et WebView2.
   fournie (voir phase 3) ; la migration 0020 corrige aussi une clé étrangère
   de la migration 0019 sous PostgreSQL (restauration d'une sauvegarde),
   désormais vérifiée par un test
-- ⬜ Vérification de l'expérience utilisateur de bout en bout
+- ✅ Vérification de l'expérience utilisateur de bout en bout
+  - parcours complet sur un serveur vierge, MJ et joueur dans deux contextes
+    de navigateur : première campagne, invitation par lien, demande et
+    accord, personnage confié, dés, carte montrée sous brouillard, message
+    du MJ ; chaque étape se met à jour en direct chez l'autre
+  - corrigé en chemin : bouton « Passer la campagne « En cours » » là où
+    l'avertissement le demande ; le code d'accès en tête de l'onglet
+    « Joueurs » ; le panneau « Rejoindre une partie à distance » retiré de
+    l'espace MJ (il s'adresse aux joueurs) et masqué quand le joueur arrive
+    par un lien d'invitation ; « Maître du jeu : Maître du jeu » n'est plus
+    affiché tant que le MJ n'a pas choisi son nom ; « Pour » des dés choisit
+    d'office le personnage d'un joueur qui n'en a qu'un ; le serveur répond
+    204 à l'état du tunnel au lieu d'un 404 dans la console du joueur

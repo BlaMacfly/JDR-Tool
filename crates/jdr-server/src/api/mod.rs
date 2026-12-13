@@ -65,6 +65,13 @@ pub(crate) type ApiResult<T> = Result<T, AppError>;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/health", get(health))
+        // L'état du tunnel n'est servi que par le tunnel de l'application,
+        // devant le serveur du MJ ; ici, il n'y en a pas. Une réponse vide
+        // plutôt qu'un 404 : la page du joueur la demande à chaque visite.
+        .route(
+            "/tunnel/status",
+            get(|| async { axum::http::StatusCode::NO_CONTENT }),
+        )
         .merge(abilities::routes())
         .merge(items::routes())
         .merge(journal::routes())

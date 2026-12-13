@@ -285,6 +285,8 @@ fn RollForm(
     let expression = RwSignal::new(String::new());
     let label = RwSignal::new(String::new());
     let character = RwSignal::new(None::<CharacterId>);
+    // Le joueur a choisi lui-même dans « Pour » : on ne choisit plus à sa place.
+    let character_chosen = RwSignal::new(false);
     let private = RwSignal::new(false);
     let errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
@@ -309,6 +311,14 @@ fn RollForm(
         });
         if !available {
             character.set(None);
+        }
+        // Un joueur qui n'a qu'un personnage lance pour lui, sauf s'il en a
+        // décidé autrement.
+        if side == DiceSide::Player && !character_chosen.get_untracked() {
+            let only = characters.with(|list| (list.len() == 1).then(|| list[0].id));
+            if only.is_some() && character.get_untracked().is_none() {
+                character.set(only);
+            }
         }
     });
 
@@ -491,7 +501,10 @@ fn RollForm(
                     <span class="field-label">"Pour"</span>
                     <select
                         class="input"
-                        on:change=move |ev| character.set(event_target_value(&ev).parse().ok())
+                        on:change=move |ev| {
+                            character_chosen.set(true);
+                            character.set(event_target_value(&ev).parse().ok());
+                        }
                         prop:value=move || character.get().map(|id| id.to_string()).unwrap_or_default()
                     >
                         <option value="">"Personne en particulier"</option>

@@ -39,8 +39,9 @@ vos joueurs vous voient.
 ### Ouvrir la campagne
 
 Les joueurs ne peuvent rejoindre qu'une campagne « En cours ». Dans l'onglet
-« Campagne », panneau « Informations », passez l'« État » de « En
-préparation » à « En cours », puis « Enregistrer ». Une campagne
+« Joueurs », « Passer la campagne « En cours » » ; ou, dans l'onglet
+« Campagne », panneau « Informations », changez l'« État », puis
+« Enregistrer ». Une campagne
 « Archivée » est terminée : elle reste consultable.
 
 Dans le même panneau :
