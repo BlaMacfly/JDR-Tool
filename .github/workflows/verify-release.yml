@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag de la version à vérifier (par exemple v0.1.0), ou nom du brouillon d'une répétition
+        description: Tag de la version à vérifier (par exemple v1.0.0), ou nom du brouillon d'une répétition
         required: true
         type: string
 

@@ -47,7 +47,7 @@ comme elles.
   "format": "jdr-tool/campagne",
   "version": 1,
   "exported_at": "2026-12-09T14:30:00Z",
-  "generator": "JDR Tool 0.1.0",
+  "generator": "JDR Tool 1.0.0",
   "campaign": { … },
   "rules": { … },
   "characters": [ … ],

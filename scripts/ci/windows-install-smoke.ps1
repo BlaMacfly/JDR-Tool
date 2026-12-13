@@ -33,7 +33,7 @@
     pour jdr-tool.exe, puis la retire.
 
 .EXAMPLE
-    .\scripts\ci\windows-install-smoke.ps1 -Installer JDR-Tool_0.1.0_windows_x64-setup.exe -OutDir essai
+    .\scripts\ci\windows-install-smoke.ps1 -Installer JDR-Tool_1.0.0_windows_x64-setup.exe -OutDir essai
 #>
 [CmdletBinding()]
 param(

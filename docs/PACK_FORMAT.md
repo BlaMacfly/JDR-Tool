@@ -31,7 +31,7 @@ décrit pour qui voudrait lire ou produire ces fichiers avec un autre outil.
   "format": "jdr-tool/pack",
   "version": 1,
   "exported_at": "2026-12-13T10:41:00Z",
-  "generator": "JDR Tool 0.1.0",
+  "generator": "JDR Tool 1.0.0",
   "pack": {
     "id": "01a26efe-460c-76ed-af66-86c991395a1d",
     "name": "Bestiaire des marais",

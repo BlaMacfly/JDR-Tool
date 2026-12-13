@@ -48,7 +48,7 @@
     .\scripts\publish-release.ps1 -Rehearsal
 
 .EXAMPLE
-    .\scripts\publish-release.ps1 -Tag v0.1.0
+    .\scripts\publish-release.ps1 -Tag v1.0.0
 #>
 [CmdletBinding(DefaultParameterSetName = 'Version')]
 param(

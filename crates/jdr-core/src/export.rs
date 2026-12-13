@@ -91,7 +91,7 @@ pub struct CampaignExport {
     /// Version du format ([`EXPORT_VERSION`] à l'écriture).
     pub version: u32,
     pub exported_at: DateTime<Utc>,
-    /// Programme qui a produit le fichier (« JDR Tool 0.1.0 »), à titre
+    /// Programme qui a produit le fichier (« JDR Tool 1.0.0 »), à titre
     /// indicatif.
     #[serde(default)]
     pub generator: String,

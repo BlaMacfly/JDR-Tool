@@ -45,7 +45,7 @@ d'abonnement, pas de serveur central.
 | Monde vivant : PNJ, marchands, gardes, monstres, créatures, ennemis et boss (même fiche que les personnages, lieu, comportement, répliques, danger, modèles à copier) ; factions (emblème, dirigeant, membres, territoire, puissance, stabilité) ; relations entre factions publiques ou secrètes, avec façade officielle, et graphe interactif ; liens entre personnages ; chronique d'événements aux effets annulables ; simulation du monde par règles, suspendue, validée ou automatique au choix du MJ ; vue « Le monde » des joueurs, limitée à ce qu'ils savent |
 | Magie et règles : écoles (illustration, origine, conditions d'accès, maîtrise, statistique associée ou aucune ; 17 proposées au départ) et sorts (coût, portée, durée, incantation, effet, jet, conditions) ; le joueur ne lance que ce à quoi il a accès ; conditions de progression des rangs ; états personnalisés (empoisonné, béni…) aux effets sur les statistiques ; moteur de règles déclaratif, sans code, avec un éditeur qui se lit en français |
 | Sauvegardes automatiques et manuelles, restauration ; export et import de campagnes, règles, magie, fiches, journal, univers, cartes et monde vivant compris ([format](docs/EXPORT_FORMAT.md)) ; **packs de contenu** à partager entre MJ : règles, objets, magie, PNJ, créatures et modèles, ajoutés à une campagne sans doublon ([format](docs/PACK_FORMAT.md)) |
-| Application Windows et Linux, préversion Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) ; **connexion à distance sans redirection de port** (directe à travers les NAT, relais sinon) et téléchargement automatique des packs de ressources de la campagne |
+| Application Windows, Linux et Android, serveur avec interface web ; partage sur le réseau local (ou Hamachi, ZeroTier, Tailscale) ; **connexion à distance sans redirection de port** (directe à travers les NAT, relais sinon) et téléchargement automatique des packs de ressources de la campagne |
 
 Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 [feuille de route](docs/ROADMAP.md).
@@ -72,12 +72,12 @@ livrée sous cette forme :
 
 | Plateforme | Fichier | Remarques |
 |---|---|---|
-| **Windows** 10/11 | `JDR-Tool_…_windows_x64-setup.exe` | installeur, sans droits d'administrateur |
+| **Windows** 11 | `JDR-Tool_…_windows_x64-setup.exe` | installeur, sans droits d'administrateur |
 | | `JDR-Tool_…_windows_x64.msi` | installeur MSI, pour toute la machine |
 | **Linux** | `JDR-Tool_…_linux_x86_64.AppImage` | toutes distributions : rendre exécutable, puis lancer |
 | | `JDR-Tool_…_linux_amd64.deb` | Debian, Ubuntu et dérivées |
 | | `JDR-Tool_…_linux_x86_64.rpm` | Fedora |
-| **Android** 7+ | `JDR-Tool_…_android.apk` | préversion, pour un usage seul sur l'appareil |
+| **Android** 7+ | `JDR-Tool_…_android.apk` | rejoindre une partie, ou mener la sienne sur l'appareil |
 | **Web / serveur** | `jdr-server_…_windows_x64.zip`, `jdr-server_…_linux_x86_64.tar.gz` | serveur autonome avec l'interface web intégrée |
 
 Chaque fichier sera essayé avant d'être publié — installé, lancé, utilisé ; les

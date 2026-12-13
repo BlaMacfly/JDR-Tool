@@ -87,7 +87,7 @@ Sous Windows PowerShell, comparez le résultat à la ligne du fichier dans
 `SHA256SUMS.txt` :
 
 ```powershell
-(Get-FileHash .\JDR-Tool_0.1.0_windows_x64-setup.exe -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash .\JDR-Tool_1.0.0_windows_x64-setup.exe -Algorithm SHA256).Hash.ToLower()
 ```
 
 ### 3. Windows : la signature de l'exécutable
@@ -97,7 +97,7 @@ Clic droit sur le fichier › *Propriétés* › *Signatures numériques* ›
 du tableau. Ou bien :
 
 ```powershell
-$signature = Get-AuthenticodeSignature .\JDR-Tool_0.1.0_windows_x64-setup.exe
+$signature = Get-AuthenticodeSignature .\JDR-Tool_1.0.0_windows_x64-setup.exe
 $signature.SignerCertificate.Thumbprint
 $signature.Status
 ```
@@ -112,7 +112,7 @@ L'empreinte doit être celle du tableau. L'état affiché est `UnknownError`
 Avec les outils du SDK Android :
 
 ```sh
-apksigner verify --print-certs JDR-Tool_0.1.0_android.apk
+apksigner verify --print-certs JDR-Tool_1.0.0_android.apk
 ```
 
 La ligne `certificate SHA-256 digest` doit donner l'empreinte SHA-256 ci-dessus.
@@ -121,7 +121,7 @@ Sans le SDK Android, un simple JDK suffit pour lire le certificat du
 signataire :
 
 ```sh
-keytool -printcert -jarfile JDR-Tool_0.1.0_android.apk
+keytool -printcert -jarfile JDR-Tool_1.0.0_android.apk
 ```
 
 `keytool` ne lit que la signature JAR (v1) et affiche l'empreinte sans vérifier

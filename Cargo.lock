@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "jdr-dice",
@@ -3336,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-db"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3356,7 +3356,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-dice"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3365,7 +3365,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-frontend"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "console_error_panic_hook",
@@ -3386,7 +3386,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-native"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "jdr-server",
@@ -3400,7 +3400,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-net"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3423,7 +3423,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-rules"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jdr-dice",
  "serde",
@@ -3433,7 +3433,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "argon2",
  "axum",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-shared"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "jdr-core",
@@ -3499,7 +3499,7 @@ dependencies = [
 
 [[package]]
 name = "jdr-simulation"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jdr-core",
  "uuid",
