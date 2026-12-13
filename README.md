@@ -28,9 +28,8 @@ d'abonnement, pas de serveur central.
 
 ## État du projet
 
-> **Aucune version publiée pour l'instant.** Toutes les phases du cahier des
-> charges sont réalisées et vérifiées ; la première version publiée sera
-> l'application complète, décrite ci-dessous.
+> **Version 1.0.0 publiée** ([télécharger](https://github.com/BlaMacfly/JDR-Tool/releases/tag/v1.0.0)) : toutes les phases du
+> cahier des charges sont réalisées et vérifiées.
 
 | Fonctions |
 |---|
@@ -66,9 +65,8 @@ Le détail, avec ce qui est vérifié et ce qui ne l'est pas, est dans la
 
 ## Télécharger
 
-Aucune version n'est encore publiée : la première sera l'application complète.
-D'ici là, JDR Tool se construit à partir des sources (voir plus bas). Elle sera
-livrée sous cette forme :
+La dernière version est sur la [page des versions](https://github.com/BlaMacfly/JDR-Tool/releases/tag/v1.0.0). Elle est livrée sous
+cette forme :
 
 | Plateforme | Fichier | Remarques |
 |---|---|---|
@@ -80,9 +78,9 @@ livrée sous cette forme :
 | **Android** 7+ | `JDR-Tool_…_android.apk` | rejoindre une partie, ou mener la sienne sur l'appareil |
 | **Web / serveur** | `jdr-server_…_windows_x64.zip`, `jdr-server_…_linux_x86_64.tar.gz` | serveur autonome avec l'interface web intégrée |
 
-Chaque fichier sera essayé avant d'être publié — installé, lancé, utilisé ; les
-notes de version diront sur quels systèmes, et ce qui n'a pas été essayé. Tous
-les fichiers publiés seront signés numériquement : le certificat, son empreinte
+Chaque fichier est essayé avant d'être publié — installé, lancé, utilisé ; les
+notes de version disent sur quels systèmes, et ce qui n'a pas été essayé. Tous
+les fichiers publiés sont signés numériquement : le certificat, son empreinte
 et la marche à suivre pour vérifier un téléchargement sont dans
 [docs/signing](docs/signing/README.md).
 

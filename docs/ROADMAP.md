@@ -1,8 +1,7 @@
 # Feuille de route
 
 État au **13 décembre 2026** — toutes les phases sont réalisées et vérifiées ;
-aucune version publiée pour l'instant. La première version publiée sera
-l'application complète.
+la version 1.0.0, l'application complète, est [publiée](https://github.com/BlaMacfly/JDR-Tool/releases/tag/v1.0.0).
 
 Légende : ✅ fait et vérifié · 🚧 en cours · ⬜ à faire.
 Une case n'est cochée que lorsque la fonctionnalité a été **vérifiée en
