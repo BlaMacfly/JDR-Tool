@@ -454,7 +454,21 @@ des conteneurs avec affichage virtuel, Chromium et WebView2.
 
 ## Phase 9 — Finalisation ⬜
 
-- ⬜ Campagne de tests complète, optimisation, audit de sécurité
+- ✅ Campagne de tests complète, optimisation, audit de sécurité
+  - audit des droits de l'API, cinq défauts corrigés : connexion du MJ sans
+    mot de passe jamais accordée par une écoute ouverte au réseau (un relais ou
+    un tunnel sur la même machine la rendait accessible à tous) et désactivée
+    par défaut en ligne de commande ; tentatives de connexion comptées avant
+    d'être jugées, IPv6 par préfixe /64, deux calculs Argon2 au plus à la fois ;
+    origine locale vérifiée port compris ; pion de carte sans identifiant de
+    personnage chez le joueur ; messages temps réel limités à 4 Kio ;
+  - un test lit toutes les routes du code et vérifie que les 138 routes du MJ
+    refusent un joueur membre de la campagne et un visiteur ;
+  - intégration continue : la suite complète sur PostgreSQL, `cargo audit`
+    à chaque envoi et chaque semaine, la compression dans l'essai du serveur ;
+  - interface compressée par le serveur (12,3 Mo → 2,4 Mo en Brotli, 3,5 Mo
+    en gzip) ; compilation pour la taille essayée et écartée, trop lente pour
+    les cartes sur téléphone (décision 31).
 - ✅ Documentation utilisateur
   - [guide du maître du jeu](GUIDE_MJ.md) et [guide du joueur](GUIDE_JOUEUR.md),
     de la création d'une campagne à la séance, avec les libellés exacts de

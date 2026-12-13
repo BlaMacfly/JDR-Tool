@@ -178,6 +178,43 @@ async fn network_listener_keeps_gm_routes_closed() {
     server.stop().await;
 }
 
+/// Comme dans l'application de bureau, la connexion locale du MJ est permise :
+/// elle l'est sur l'écoute locale, jamais par le partage sur le réseau, même
+/// pour une requête venue de 127.0.0.1 et adressée à `localhost` (ce que
+/// produirait un tunnel SSH ou ngrok ouvert vers le partage).
+#[tokio::test]
+async fn the_network_share_never_grants_the_local_gm_login() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join(jdr_server::network::SETTINGS_FILE),
+        format!(r#"{{"enabled":true,"port":{}}}"#, free_port()),
+    )
+    .unwrap();
+    let server = jdr_server::start(ServerConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        data_dir: dir.path().to_path_buf(),
+        database_url: None,
+        local_gm_login: true,
+        share_ip: LOCAL,
+        tls: jdr_server::Tls::None,
+        redirect_http: None,
+    })
+    .await
+    .unwrap();
+    let status = server.network_status().await;
+    assert_eq!(status.mode, NetworkMode::Shared, "{status:?}");
+    let shared: SocketAddr = (LOCAL, status.port).into();
+
+    for host in ["localhost", "127.0.0.1"] {
+        let response = post(shared, host, "/api/auth/gm/local", "{}", "").await;
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+    }
+    let response = post(server.addr(), "localhost", "/api/auth/gm/local", "{}", "").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn gm_password_can_be_set_from_the_command_line() {
     let dir = tempfile::tempdir().unwrap();

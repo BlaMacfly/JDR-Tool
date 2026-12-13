@@ -70,11 +70,23 @@ fn is_local_request(headers: &HeaderMap) -> bool {
     }
 
     // `Origin` n'est envoyé par les navigateurs que pour certaines requêtes ;
-    // quand il est présent, la page émettrice doit elle aussi être locale.
+    // quand il est présent, la page émettrice doit être ce serveur même : une
+    // page servie par un autre programme local, sur un autre port, recevrait
+    // sinon le cookie du MJ (`SameSite` ignore le port) et pourrait écrire.
+    // En développement seulement, l'interface servie par `trunk serve` (port
+    // 8080) relaie ses requêtes vers le serveur : le port peut différer.
     match header(ORIGIN) {
         None => true,
-        Some(Some(origin)) => origin_host(origin).is_some_and(is_loopback_name),
+        Some(Some(origin)) => local_origin_accepted(origin, host, cfg!(debug_assertions)),
         Some(None) => false,
+    }
+}
+
+fn local_origin_accepted(origin: &str, host: &str, any_local_port: bool) -> bool {
+    if any_local_port {
+        origin_host(origin).is_some_and(is_loopback_name)
+    } else {
+        origin_authority(origin).is_some_and(|origin| origin.eq_ignore_ascii_case(host))
     }
 }
 
@@ -111,6 +123,24 @@ pub(crate) fn is_loopback_name(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_origin_must_be_this_very_server() {
+        let host = "127.0.0.1:7878";
+        assert!(local_origin_accepted("http://127.0.0.1:7878", host, false));
+        assert!(local_origin_accepted(
+            "http://127.0.0.1:7878",
+            "127.0.0.1:7878",
+            false
+        ));
+        // Autre programme local, sur un autre port : refusé.
+        assert!(!local_origin_accepted("http://127.0.0.1:9999", host, false));
+        assert!(!local_origin_accepted("http://localhost:7878", host, false));
+        assert!(!local_origin_accepted("null", host, false));
+        // En développement (`trunk serve`), tout port local.
+        assert!(local_origin_accepted("http://127.0.0.1:8080", host, true));
+        assert!(!local_origin_accepted("http://exemple.fr", host, true));
+    }
 
     #[test]
     fn strips_ports() {

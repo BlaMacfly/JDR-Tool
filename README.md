@@ -145,20 +145,26 @@ puis ouvrez <http://127.0.0.1:7878> dans un navigateur.
 |---|---|---|
 | `--bind <adresse:port>` | `JDR_BIND` | adresse d'écoute (défaut `127.0.0.1:7878` : cette machine seulement ; `0.0.0.0:7878` : tout le réseau) |
 | `--data-dir <dossier>` | `JDR_DATA_DIR` | dossier de données |
-| `--local-gm-login <true\|false>` | `JDR_LOCAL_GM_LOGIN` | connexion du MJ sans mot de passe depuis la machine du serveur (par défaut : seulement si l'écoute est locale) |
+| `--local-gm-login <true\|false>` | `JDR_LOCAL_GM_LOGIN` | connexion du MJ sans mot de passe depuis la machine du serveur, pour un usage personnel (désactivée par défaut ; jamais quand l'écoute est ouverte au réseau) |
 | `--share-ip <adresse>` | `JDR_SHARE_IP` | adresse du partage sur le réseau, quand le MJ l'active dans ses réglages (défaut `0.0.0.0` : toutes les cartes ; ou l'adresse Hamachi seule, par exemple) |
 | `--database-url <adresse>` | `JDR_DATABASE_URL` | base PostgreSQL à la place du fichier SQLite ([DATABASE.md](docs/DATABASE.md)) |
 | `--acme-domain <domaine>` | `JDR_ACME_DOMAIN` | HTTPS avec un certificat Let's Encrypt obtenu et renouvelé automatiquement (port 443) ; `--acme-email`, `--acme-staging` en complément |
 | `--tls-cert <fichier>` `--tls-key <fichier>` | `JDR_TLS_CERT` `JDR_TLS_KEY` | HTTPS avec un certificat fourni (PEM), rechargé quand il change |
 | `--http-redirect <adresse:port>` | `JDR_HTTP_REDIRECT` | écoute HTTP qui renvoie vers HTTPS (`0.0.0.0:80`) |
 
-Sur la machine qui l'exécute, l'espace du maître du jeu s'ouvre sans mot de
-passe. Pour l'administrer depuis un autre appareil, définissez un mot de passe
-dans les réglages de l'espace MJ, ou en ligne de commande :
+L'espace du maître du jeu demande son mot de passe, à définir avant le
+premier lancement :
 
 ```
 jdr-server set-gm-password
 ```
+
+Pour un usage personnel, sur une seule machine et sans relais ni tunnel,
+`--local-gm-login true` ouvre l'espace MJ sans mot de passe depuis cette
+machine. Ce n'est pas le réglage par défaut : derrière un relais inverse ou un
+tunnel installé sur la même machine (nginx, SSH, ngrok…), n'importe quelle
+requête d'Internet paraîtrait locale. L'application de bureau, elle, s'ouvre
+toujours sans mot de passe sur son propre poste.
 
 Sans `--acme-domain` ni `--tls-cert`, les échanges ne sont pas chiffrés : à
 réserver à la machine locale ou à un réseau de confiance. Pour un serveur sur

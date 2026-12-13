@@ -32,9 +32,11 @@ struct Cli {
     #[arg(long, env = "JDR_DATABASE_URL", global = true, hide_env_values = true)]
     database_url: Option<String>,
 
-    /// Connexion du MJ sans mot de passe depuis cette machine. Par défaut :
-    /// activée si le serveur n'écoute que localement. À laisser désactivée
-    /// derrière un relais inverse (nginx, Caddy…) installé sur la même machine.
+    /// Connexion du MJ sans mot de passe depuis cette machine, pour un usage
+    /// personnel du serveur. Désactivée par défaut : derrière un relais inverse
+    /// (nginx, Caddy…) ou un tunnel installé sur la même machine, toute requête
+    /// d'Internet passerait pour locale. Jamais accordée quand le serveur est
+    /// ouvert au réseau.
     #[arg(long, env = "JDR_LOCAL_GM_LOGIN")]
     local_gm_login: Option<bool>,
 
@@ -284,9 +286,7 @@ async fn main() -> ExitCode {
         bind: cli.bind,
         data_dir,
         database_url: cli.database_url,
-        local_gm_login: cli
-            .local_gm_login
-            .unwrap_or_else(|| cli.bind.ip().is_loopback()),
+        local_gm_login: cli.local_gm_login.unwrap_or(false),
         share_ip: cli.share_ip,
         tls,
         redirect_http: cli.http_redirect,

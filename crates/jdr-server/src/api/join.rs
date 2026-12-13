@@ -30,14 +30,17 @@ pub fn routes() -> Router<AppState> {
 async fn campaign_for_code(state: &AppState, peer: SocketAddr, raw: &str) -> ApiResult<Campaign> {
     let code = AccessCode::parse(raw).map_err(|e| AppError::BadRequest(e.to_string()))?;
     let ip = peer_ip(peer);
-    state.limits.code_failures.check(ip)?;
+    state.limits.code_failures.take(ip)?;
     match state.db.campaign_by_access_code(&code).await {
-        Ok(campaign) => Ok(campaign),
-        Err(jdr_db::DbError::NotFound) => {
-            state.limits.code_failures.hit(ip);
-            Err(AppError::NotFound(UNKNOWN_CODE))
+        Ok(campaign) => {
+            state.limits.code_failures.refund(ip);
+            Ok(campaign)
         }
-        Err(other) => Err(other.into()),
+        Err(jdr_db::DbError::NotFound) => Err(AppError::NotFound(UNKNOWN_CODE)),
+        Err(other) => {
+            state.limits.code_failures.refund(ip);
+            Err(other.into())
+        }
     }
 }
 

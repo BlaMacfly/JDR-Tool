@@ -220,10 +220,12 @@ Une sauvegarde passe de SQLite à PostgreSQL et inversement.
 Si nginx ou Caddy sert déjà d'autres sites sur la machine et détient le port
 443, laissez-lui le HTTPS :
 
-- `JDR_BIND=0.0.0.0:7878` (une adresse locale `127.0.0.1` n'accepte que les
-  requêtes adressées à `localhost`, ce que n'est pas une requête relayée), avec
-  le port 7878 fermé par le pare-feu ;
-- `JDR_LOCAL_GM_LOGIN=false` ;
+- `JDR_BIND=0.0.0.0:7878`, avec le port 7878 fermé par le pare-feu : une
+  écoute locale (`127.0.0.1`) n'accepte que les requêtes adressées à
+  `localhost`, ce que n'est pas une requête relayée qui garde son `Host` ;
+- laissez la connexion du MJ sans mot de passe désactivée (c'est le réglage
+  par défaut, `JDR_LOCAL_GM_LOGIN` non défini ou `false`) : derrière un relais
+  installé sur la même machine, toute requête d'Internet paraît locale ;
 - le relais transmet l'en-tête `Host` d'origine et accepte les WebSocket
   (canal temps réel `/api/…/live`).
 

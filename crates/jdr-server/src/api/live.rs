@@ -78,7 +78,7 @@ async fn gm_live(
         user: gm.id,
         role: Role::Gm,
     };
-    Ok(upgrade.on_upgrade(move |socket| serve(socket, state, campaign, viewer, headers)))
+    Ok(limited(upgrade).on_upgrade(move |socket| serve(socket, state, campaign, viewer, headers)))
 }
 
 async fn player_live(
@@ -93,7 +93,7 @@ async fn player_live(
         user: player.id,
         role: Role::Player,
     };
-    Ok(upgrade.on_upgrade(move |socket| serve(socket, state, campaign, viewer, headers)))
+    Ok(limited(upgrade).on_upgrade(move |socket| serve(socket, state, campaign, viewer, headers)))
 }
 
 /// Les droits de `viewer` tiennent-ils toujours ? Sinon, la raison.
@@ -267,4 +267,15 @@ async fn player_notifications(
     Ok(ApiJson(
         list.into_iter().map(NotificationView::from).collect(),
     ))
+}
+
+/// Le canal ne transporte que des annonces du serveur : ce que le navigateur
+/// envoie (pings, fermeture) tient en quelques octets. Les valeurs par défaut
+/// (64 Mio par message) laisseraient un client remplir la mémoire.
+const LIVE_MESSAGE_MAX: usize = 4 * 1024;
+
+fn limited(upgrade: WebSocketUpgrade) -> WebSocketUpgrade {
+    upgrade
+        .max_message_size(LIVE_MESSAGE_MAX)
+        .max_frame_size(LIVE_MESSAGE_MAX)
 }

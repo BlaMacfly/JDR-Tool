@@ -86,8 +86,9 @@ async fn joined(State(state): State<AppState>, Gm(_): Gm) -> ApiJson<Vec<JoinedR
 
 /// Rejoindre une partie ouvre un tunnel depuis cette machine : réservé à
 /// l'utilisateur de la machine elle-même, pas à un MJ connecté à distance.
-fn local_only(peer: SocketAddr, headers: &HeaderMap) -> ApiResult<()> {
-    if is_local_peer(peer, headers) {
+/// Jamais par une écoute ouverte au réseau (voir [`crate::router`]).
+fn local_only(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> ApiResult<()> {
+    if state.local_gm_login && is_local_peer(peer, headers) {
         Ok(())
     } else {
         Err(AppError::Forbidden(
@@ -103,7 +104,7 @@ async fn join(
     headers: HeaderMap,
     ApiJson(request): ApiJson<JoinRemoteRequest>,
 ) -> ApiResult<(StatusCode, ApiJson<JoinedRemote>)> {
-    local_only(peer, &headers)?;
+    local_only(&state, peer, &headers)?;
     let joined = state
         .remote
         .join(&request.invitation)
@@ -128,7 +129,7 @@ async fn leave(
     headers: HeaderMap,
     Path(id): Path<u32>,
 ) -> ApiResult<ApiJson<Vec<JoinedRemote>>> {
-    local_only(peer, &headers)?;
+    local_only(&state, peer, &headers)?;
     if !state.remote.leave(id).await {
         return Err(AppError::NotFound("Cette partie n'est plus ouverte."));
     }
@@ -148,7 +149,7 @@ async fn add_server(
     headers: HeaderMap,
     ApiJson(request): ApiJson<AddServerRequest>,
 ) -> ApiResult<(StatusCode, ApiJson<KnownServer>)> {
-    local_only(peer, &headers)?;
+    local_only(&state, peer, &headers)?;
     let server = state
         .remote
         .servers
@@ -165,7 +166,7 @@ async fn remove_server(
     headers: HeaderMap,
     Path(id): Path<u32>,
 ) -> ApiResult<ApiJson<Vec<KnownServer>>> {
-    local_only(peer, &headers)?;
+    local_only(&state, peer, &headers)?;
     if !state
         .remote
         .servers

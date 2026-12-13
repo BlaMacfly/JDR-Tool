@@ -84,3 +84,33 @@ jobs:
       - name: Construction de l'interface
         working-directory: apps/frontend
         run: trunk build --release
+
+  # La même suite, sur PostgreSQL : chaque base de test devient un schéma neuf
+  # dans cette base jetable (voir jdr_db::TEST_POSTGRES_URL).
+  postgres:
+    name: Tests sur PostgreSQL
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Lancé à la main plutôt qu'en « service » : les tests tournent par
+      # centaines en parallèle et dépassent les 100 connexions par défaut.
+      - name: PostgreSQL 17 jetable
+        run: |
+          docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=essai \
+            postgres:17 -c max_connections=400
+          for i in $(seq 1 30); do
+            docker exec pg pg_isready -U postgres && exit 0
+            sleep 1
+          done
+          docker logs pg
+          exit 1
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests (base de données et serveur)
+        env:
+          JDR_TEST_POSTGRES_URL: postgres://postgres:essai@localhost:5432/postgres
+        run: cargo test -p jdr-db -p jdr-server

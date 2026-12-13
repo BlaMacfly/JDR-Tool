@@ -117,9 +117,10 @@ pub struct ServerConfig {
     /// sur une machine distante ; `None` pour l'usage local.
     pub database_url: Option<String>,
     /// Le MJ peut se connecter sans mot de passe depuis la machine qui exécute
-    /// le serveur. Vrai pour l'application de bureau ; à désactiver pour un
-    /// serveur placé derrière un relais inverse (nginx, Caddy…) installé sur la
-    /// même machine, où toutes les requêtes paraissent locales.
+    /// le serveur. Vrai pour l'application de bureau ; faux par défaut pour le
+    /// serveur en ligne de commande, qu'un relais inverse (nginx, Caddy…) ou un
+    /// tunnel installé sur la même machine rendrait accessible à tous. Sans
+    /// effet quand l'écoute est ouverte au réseau (voir [`router`]).
     pub local_gm_login: bool,
     /// Adresse sur laquelle s'ouvre le partage sur le réseau (module
     /// [`network`]) : [`SHARE_ON_ALL_INTERFACES`] en temps normal. Les tests
@@ -333,7 +334,17 @@ pub fn default_data_dir() -> Option<PathBuf> {
 ///
 /// Les gestionnaires lisent l'adresse de l'appelant : le routeur doit être
 /// servi avec `into_make_service_with_connect_info::<SocketAddr>()`.
-pub fn router(state: AppState, policy: HostPolicy) -> Router {
+///
+/// Une écoute ouverte au réseau ([`HostPolicy::Any`] : partage sur le réseau,
+/// tunnel des joueurs à distance, serveur installé) n'accepte jamais la
+/// connexion du MJ sans mot de passe. Un relais installé sur la même machine
+/// (nginx, tunnel SSH, ngrok…) y ferait sinon passer n'importe quelle requête
+/// d'Internet pour une requête locale : rien ne les distingue.
+pub fn router(mut state: AppState, policy: HostPolicy) -> Router {
+    if policy == HostPolicy::Any {
+        state.local_gm_login = false;
+    }
+    web::precompress_in_background();
     Router::new()
         .nest("/api", api::router())
         .fallback(web::serve)
@@ -413,6 +424,12 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
     let policy = if is_local {
         HostPolicy::LoopbackOnly
     } else {
+        if config.local_gm_login {
+            tracing::warn!(
+                "connexion du MJ sans mot de passe ignorée : le serveur est ouvert au \
+                 réseau. Définissez un mot de passe : jdr-server set-gm-password"
+            );
+        }
         if https.is_none() {
             tracing::warn!(
                 "écoute sur {addr}, accessible depuis le réseau. Les échanges ne sont pas \
@@ -420,14 +437,14 @@ pub async fn start(config: ServerConfig) -> Result<RunningServer, StartError> {
                  --tls-cert) ou placez le serveur derrière un relais HTTPS."
             );
         }
-        if db.password_hash(gm.id).await?.is_none() {
-            tracing::warn!(
-                "le MJ n'a pas de mot de passe : il ne peut se connecter que depuis cette \
-                 machine. Pour administrer à distance : jdr-server set-gm-password"
-            );
-        }
         HostPolicy::Any
     };
+    if (!is_local || !config.local_gm_login) && db.password_hash(gm.id).await?.is_none() {
+        tracing::warn!(
+            "le MJ n'a pas de mot de passe et ne peut donc pas se connecter. \
+             Définissez-en un : jdr-server set-gm-password"
+        );
+    }
     let backups = Backups::new(config.data_dir.join(backups::BACKUP_DIR));
     backups.clean_up();
     let network = Network::new(

@@ -579,6 +579,9 @@ pub(crate) async fn player_map(
         .map(|mut e| {
             e.location = e.location.filter(|l| known.contains(l));
             e.target = e.target.filter(|t| shown.contains(t));
+            // L'interface du joueur ne s'en sert pas, et l'identifiant d'un
+            // PNJ qu'il ne connaît pas n'a pas à lui parvenir.
+            e.character = None;
             e
         })
         .collect();

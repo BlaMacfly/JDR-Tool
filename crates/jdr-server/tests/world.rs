@@ -568,6 +568,43 @@ async fn a_map_background_is_sent_in_tiles_and_revealed_through_the_fog() {
         .expect(StatusCode::NOT_FOUND);
 }
 
+/// Un pion montre où se tient un personnage, mais l'identifiant de ce
+/// personnage (un PNJ que le joueur ne connaît peut-être pas) ne lui parvient
+/// pas.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_does_not_reveal_which_character_it_stands_for() {
+    let server = TestServer::new().await;
+    let t = table(&server).await;
+    let spy: Value =
+        t.gm.post(
+            &format!("/api/campaigns/{}/characters", t.campaign.id),
+            json!({ "name": "L'espionne", "concept": "Agente du Duc" }),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    let map = t
+        .create_map(
+            json!({ "name": "Ithar", "width": 1000, "height": 1000, "fog": false,
+                            "shown_to_players": true }),
+        )
+        .await;
+    let tokens = layer(&map, "characters").id;
+    let token = t
+        .element(
+            &map.map,
+            json!({ "layer": tokens, "kind": "character", "points": [[400, 400]],
+                    "character": spy["id"] }),
+        )
+        .await;
+    assert!(token.character.is_some());
+
+    let seen = t.player_map(&map.map).await;
+    assert_eq!(seen.elements.len(), 1);
+    assert_eq!(seen.elements[0].id, token.id);
+    assert_eq!(seen.elements[0].character, None);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nested_maps_lead_players_only_to_maps_they_are_shown() {
     let server = TestServer::new().await;

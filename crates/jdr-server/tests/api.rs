@@ -359,3 +359,70 @@ async fn non_api_paths_never_fall_into_the_api() {
         .await
         .expect(StatusCode::METHOD_NOT_ALLOWED);
 }
+
+/// Les fichiers de l'interface partent compressés (gzip en HTTP, Brotli pour
+/// les navigateurs qui l'annoncent), avec un ETag propre à chaque version, et
+/// se décompressent à l'identique.
+#[tokio::test(flavor = "multi_thread")]
+async fn interface_files_are_served_compressed() {
+    use std::io::Read;
+
+    let server = TestServer::new().await;
+    let browser = server.local_browser();
+    let plain = browser.get("/").await;
+    if plain.status == StatusCode::SERVICE_UNAVAILABLE {
+        // Interface non compilée (intégration continue) : rien à compresser.
+        return;
+    }
+    plain.expect(StatusCode::OK);
+    assert!(plain.headers.get(header::CONTENT_ENCODING).is_none());
+    assert_eq!(plain.headers[header::VARY], "accept-encoding");
+    let plain_etag = plain.headers[header::ETAG].to_str().unwrap().to_owned();
+
+    // La compression se fait en arrière-plan : les premières réponses peuvent
+    // partir telles quelles.
+    let fetch = |encoding: &'static str| {
+        let browser = browser.clone();
+        async move {
+            for _ in 0..100 {
+                let reply = browser
+                    .request(Method::GET, "/", None, &[("accept-encoding", encoding)])
+                    .await;
+                if reply.headers.contains_key(header::CONTENT_ENCODING) {
+                    return reply;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            panic!("jamais compressé en {encoding}");
+        }
+    };
+
+    let gzip = fetch("gzip, deflate").await;
+    assert_eq!(gzip.headers[header::CONTENT_ENCODING], "gzip");
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(&gzip.body[..])
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, plain.body);
+    let gzip_etag = gzip.headers[header::ETAG].to_str().unwrap().to_owned();
+    assert_ne!(gzip_etag, plain_etag);
+
+    let brotli = fetch("gzip, deflate, br").await;
+    assert_eq!(brotli.headers[header::CONTENT_ENCODING], "br");
+    let mut decoded = Vec::new();
+    brotli::Decompressor::new(&brotli.body[..], 4096)
+        .read_to_end(&mut decoded)
+        .unwrap();
+    assert_eq!(decoded, plain.body);
+
+    // La revalidation reconnaît la version déjà reçue.
+    let again = browser
+        .request(
+            Method::GET,
+            "/",
+            None,
+            &[("accept-encoding", "gzip"), ("if-none-match", &gzip_etag)],
+        )
+        .await;
+    again.expect(StatusCode::NOT_MODIFIED);
+}

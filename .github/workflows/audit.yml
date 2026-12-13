@@ -1,0 +1,38 @@
+name: Audit des dépendances
+
+# Cherche les failles connues (base RustSec) dans les dépendances du
+# Cargo.lock : à chaque modification, et chaque semaine, car une faille peut
+# être publiée sans que le code change.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    name: cargo audit (RustSec)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Installation de cargo-audit
+        run: cargo install cargo-audit --locked
+
+      # Échoue sur une faille connue ; les simples avertissements (paquet non
+      # maintenu, version retirée) sont affichés sans bloquer.
+      - name: Audit
+        run: cargo audit

@@ -106,17 +106,17 @@ async fn gm_password_login(
     ApiJson(request): ApiJson<GmLoginRequest>,
 ) -> ApiResult<WithCookie<ApiJson<Me>>> {
     let ip = peer_ip(peer);
-    state.limits.login_failures.check(ip)?;
+    state.limits.login_failures.take(ip)?;
 
     let gm = state.db.gm_account().await?;
     let Some(hash) = state.db.password_hash(gm.id).await? else {
+        state.limits.login_failures.refund(ip);
         return Err(AppError::Forbidden(
             "Le MJ n'a pas défini de mot de passe : la connexion n'est possible que \
              depuis la machine qui exécute le serveur.",
         ));
     };
     if !verify_password(request.password, hash).await? {
-        state.limits.login_failures.hit(ip);
         tracing::warn!(%ip, "échec de connexion du MJ");
         return Err(AppError::Unauthorized("Mot de passe incorrect."));
     }
@@ -210,9 +210,8 @@ async fn create_player(
     let name = normalize_display_name(&request.display_name)?;
 
     let ip = peer_ip(peer);
-    state.limits.new_identities.check(ip)?;
+    state.limits.new_identities.take(ip)?;
     let player = state.db.create_player(&name).await?;
-    state.limits.new_identities.hit(ip);
     tracing::info!(id = %player.id, name = %player.display_name, "identité de joueur créée");
 
     let cookie = open_session(&state, &player).await?;
@@ -251,16 +250,18 @@ async fn reconnect_player(
 ) -> ApiResult<WithCookie<ApiJson<Me>>> {
     let code = AccessCode::parse(&request.code).map_err(|e| AppError::BadRequest(e.to_string()))?;
     let ip = peer_ip(peer);
-    state.limits.code_failures.check(ip)?;
+    state.limits.code_failures.take(ip)?;
 
     let player = match state
         .db
         .consume_login_code(&token_hash(code.as_str()))
         .await?
     {
-        Some(user) if user.role == Role::Player => user,
+        Some(user) if user.role == Role::Player => {
+            state.limits.code_failures.refund(ip);
+            user
+        }
         _ => {
-            state.limits.code_failures.hit(ip);
             return Err(AppError::NotFound(
                 "Ce code de reconnexion est inconnu, déjà utilisé ou expiré.",
             ));

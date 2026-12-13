@@ -193,9 +193,20 @@ pub fn peer_ip(peer: SocketAddr) -> IpAddr {
     peer.ip().to_canonical()
 }
 
+/// Calculs Argon2 simultanés, au plus. Chacun réserve une vingtaine de
+/// mégaoctets : sans limite, un afflux de tentatives de connexion (même
+/// refusées ensuite par le quota) épuiserait la mémoire du serveur.
+const ARGON2_CONCURRENCY: usize = 2;
+
+async fn argon2_turn() -> Option<tokio::sync::SemaphorePermit<'static>> {
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(ARGON2_CONCURRENCY);
+    TURNS.acquire().await.ok()
+}
+
 /// Calcule l'empreinte Argon2id d'un mot de passe (hors de la boucle des
 /// requêtes : le calcul est volontairement coûteux).
 pub async fn hash_password(password: String) -> Result<String, AppError> {
+    let _turn = argon2_turn().await;
     tokio::task::spawn_blocking(move || hash_password_blocking(&password))
         .await
         .map_err(|error| AppError::Internal(format!("calcul d'empreinte interrompu : {error}")))?
@@ -211,6 +222,7 @@ pub fn hash_password_blocking(password: &str) -> Result<String, AppError> {
 
 /// Vérifie un mot de passe contre son empreinte.
 pub async fn verify_password(password: String, hash: String) -> Result<bool, AppError> {
+    let _turn = argon2_turn().await;
     tokio::task::spawn_blocking(move || {
         let parsed = PasswordHash::new(&hash)
             .map_err(|error| AppError::Internal(format!("empreinte illisible : {error}")))?;
@@ -249,39 +261,46 @@ impl RateLimiter {
         }
     }
 
-    /// Refuse si le quota de cette adresse est épuisé.
-    pub fn check(&self, ip: IpAddr) -> Result<(), AppError> {
-        let windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(window) = windows.get(&ip) {
-            let elapsed = window.started.elapsed();
-            if elapsed < self.period && window.count >= self.max {
-                let minutes = (self.period - elapsed).as_secs().div_ceil(60).max(1);
-                return Err(AppError::TooManyRequests(format!(
-                    "Trop de tentatives depuis cette adresse. Réessayez dans {minutes} minute{}.",
-                    if minutes > 1 { "s" } else { "" }
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    /// Compte un événement pour cette adresse.
-    pub fn hit(&self, ip: IpAddr) {
+    /// Réserve une tentative pour cette adresse, ou refuse si son quota est
+    /// épuisé.
+    ///
+    /// La tentative est comptée avant d'être jugée, en une seule opération :
+    /// des requêtes simultanées ne peuvent pas toutes passer avant que le
+    /// premier échec soit compté. Une tentative réussie se rend avec
+    /// [`refund`](Self::refund) ou [`clear`](Self::clear).
+    pub fn take(&self, ip: IpAddr) -> Result<(), AppError> {
+        let key = limit_key(ip);
         let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
         if windows.len() >= RATE_LIMITER_MAX_ENTRIES {
             windows.retain(|_, window| window.started.elapsed() < self.period);
         }
-        let window = windows.entry(ip).or_insert(Window {
+        let window = windows.entry(key).or_insert(Window {
             count: 0,
             started: Instant::now(),
         });
-        if window.started.elapsed() >= self.period {
+        let elapsed = window.started.elapsed();
+        if elapsed >= self.period {
             *window = Window {
                 count: 0,
                 started: Instant::now(),
             };
+        } else if window.count >= self.max {
+            let minutes = (self.period - elapsed).as_secs().div_ceil(60).max(1);
+            return Err(AppError::TooManyRequests(format!(
+                "Trop de tentatives depuis cette adresse. Réessayez dans {minutes} minute{}.",
+                if minutes > 1 { "s" } else { "" }
+            )));
         }
         window.count += 1;
+        Ok(())
+    }
+
+    /// Rend une tentative réservée qui a réussi.
+    pub fn refund(&self, ip: IpAddr) {
+        let mut windows = self.windows.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(window) = windows.get_mut(&limit_key(ip)) {
+            window.count = window.count.saturating_sub(1);
+        }
     }
 
     /// Remet le compteur de cette adresse à zéro (connexion réussie).
@@ -289,7 +308,20 @@ impl RateLimiter {
         self.windows
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&ip);
+            .remove(&limit_key(ip));
+    }
+}
+
+/// Adresse comptée par les quotas : une adresse IPv6 est ramenée à son
+/// préfixe /64, que son titulaire peut parcourir à volonté.
+fn limit_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => {
+            let mut segments = v6.segments();
+            segments[4..].fill(0);
+            IpAddr::V6(std::net::Ipv6Addr::from(segments))
+        }
+        v4 => v4,
     }
 }
 
@@ -317,6 +349,36 @@ impl Default for Limits {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attempts_are_counted_before_they_are_judged() {
+        let limiter = RateLimiter::new(3, Duration::from_secs(60));
+        let ip: IpAddr = "203.0.113.7".parse().unwrap();
+        for _ in 0..3 {
+            limiter.take(ip).unwrap();
+        }
+        // Les trois tentatives sont en cours ou ont échoué : la quatrième est
+        // refusée sans attendre leur verdict.
+        limiter.take(ip).unwrap_err();
+        // Une réussite rend sa place.
+        limiter.refund(ip);
+        limiter.take(ip).unwrap();
+        limiter.take(ip).unwrap_err();
+        limiter.clear(ip);
+        limiter.take(ip).unwrap();
+    }
+
+    #[test]
+    fn an_ipv6_prefix_shares_one_quota() {
+        let limiter = RateLimiter::new(2, Duration::from_secs(60));
+        let first: IpAddr = "2001:db8:1:2::1".parse().unwrap();
+        let sibling: IpAddr = "2001:db8:1:2:ffff:ffff:ffff:ffff".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        limiter.take(first).unwrap();
+        limiter.take(sibling).unwrap();
+        limiter.take(first).unwrap_err();
+        limiter.take(other).unwrap();
+    }
 
     #[test]
     fn tokens_are_random_and_hashes_stable() {
@@ -403,18 +465,16 @@ mod tests {
         let ip: IpAddr = "192.168.1.20".parse().unwrap();
         let other: IpAddr = "192.168.1.21".parse().unwrap();
 
-        limiter.check(ip).unwrap();
-        limiter.hit(ip);
-        limiter.check(ip).unwrap();
-        limiter.hit(ip);
+        limiter.take(ip).unwrap();
+        limiter.take(ip).unwrap();
         assert!(matches!(
-            limiter.check(ip),
+            limiter.take(ip),
             Err(AppError::TooManyRequests(_))
         ));
         // Les autres adresses ne sont pas touchées.
-        limiter.check(other).unwrap();
+        limiter.take(other).unwrap();
         // Une réussite efface l'ardoise.
         limiter.clear(ip);
-        limiter.check(ip).unwrap();
+        limiter.take(ip).unwrap();
     }
 }

@@ -302,7 +302,7 @@ function Assert-ServerWorks {
 
     function Start-Server {
         $process = Start-Process -FilePath $Path -PassThru -WindowStyle Hidden `
-            -ArgumentList '--bind', $address, '--data-dir', "`"$data`""
+            -ArgumentList '--bind', $address, '--data-dir', "`"$data`"", '--local-gm-login', 'true'
         foreach ($attempt in 1..40) {
             try {
                 $null = Invoke-RestMethod -Uri "$base/api/health" -TimeoutSec 2

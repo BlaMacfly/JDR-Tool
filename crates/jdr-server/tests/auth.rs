@@ -400,3 +400,135 @@ async fn exposed_server_refuses_writes_from_foreign_pages() {
     .await
     .expect(StatusCode::CREATED);
 }
+
+/// Routes de l'API, lues dans le code du serveur : `(méthode, chemin)`.
+///
+/// Lire le code plutôt que tenir une liste à la main : une route ajoutée plus
+/// tard est vérifiée d'office.
+fn declared_routes() -> Vec<(Method, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/api");
+    let mut routes = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let source = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let mut rest = source.as_str();
+        while let Some(start) = rest.find(".route(") {
+            rest = &rest[start + ".route(".len()..];
+            let open = rest.find('"').unwrap();
+            let close = open + 1 + rest[open + 1..].find('"').unwrap();
+            let path = rest[open + 1..close].to_owned();
+            // Les méthodes : jusqu'à la parenthèse qui ferme `.route(`.
+            let mut depth = 1;
+            let mut end = close + 1;
+            for (offset, c) in rest[close + 1..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                if depth == 0 {
+                    end = close + 1 + offset;
+                    break;
+                }
+            }
+            let handlers = &rest[close + 1..end];
+            for (name, method) in [
+                ("get(", Method::GET),
+                ("post(", Method::POST),
+                ("put(", Method::PUT),
+                ("delete(", Method::DELETE),
+            ] {
+                let called = handlers.match_indices(name).any(|(at, _)| {
+                    !handlers[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                });
+                if called {
+                    routes.push((method, path.clone()));
+                }
+            }
+            rest = &rest[end..];
+        }
+    }
+    routes
+}
+
+/// Toute route de l'espace MJ refuse un joueur, même membre de la campagne
+/// visée, et un visiteur anonyme ; et rien n'est modifié.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_gm_route_refuses_players_and_visitors() {
+    let server = TestServer::new().await;
+    let gm = server.gm().await;
+    let campaign = gm.create_campaign("Réservée").await;
+    gm.put(
+        &format!("/api/campaigns/{}", campaign.id),
+        json!({ "name": "Réservée", "status": "active" }),
+    )
+    .await
+    .expect(StatusCode::OK);
+    gm.put(
+        &format!("/api/campaigns/{}/access", campaign.id),
+        json!({ "join_policy": "open", "players_see_party": true }),
+    )
+    .await
+    .expect(StatusCode::OK);
+    let member = server.player("Membre").await;
+    member
+        .post(
+            "/api/join",
+            json!({ "code": campaign.access_code.to_string() }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    let anonymous = server.lan_browser();
+
+    let gm_space = [
+        "/campaigns",
+        "/backups",
+        "/library",
+        "/network",
+        "/remote",
+        "/history",
+        "/packs",
+    ];
+    let routes: Vec<_> = declared_routes()
+        .into_iter()
+        .filter(|(_, path)| {
+            gm_space
+                .iter()
+                .any(|prefix| path == prefix || path.starts_with(&format!("{prefix}/")))
+                // Fichiers d'un pack : servis aussi aux joueurs de la campagne.
+                && !path.starts_with("/packs/{pack}/files/")
+        })
+        .collect();
+    assert!(routes.len() > 120, "{} routes seulement", routes.len());
+
+    // Un identifiant valide, qui ne désigne rien.
+    let other = "6f1c0e2a-9b7d-4c3e-8a5f-1d2e3f4a5b6c";
+    for (method, path) in &routes {
+        let uri = format!(
+            "/api{}",
+            path.replace("{id}", &campaign.id.to_string())
+                .replace("{name}", "sauvegarde.zip")
+                .split('/')
+                .map(|segment| if segment.starts_with('{') {
+                    other
+                } else {
+                    segment
+                })
+                .collect::<Vec<_>>()
+                .join("/")
+        );
+        for browser in [&member, &anonymous] {
+            let body = (*method != Method::GET && *method != Method::DELETE).then(|| json!({}));
+            let reply = browser.request(method.clone(), &uri, body, &[]).await;
+            assert_eq!(
+                reply.status,
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} : {}",
+                reply.text()
+            );
+        }
+    }
+
+    // Rien n'a bougé.
+    let reply = gm.get(&format!("/api/campaigns/{}", campaign.id)).await;
+    assert_eq!(reply.json::<jdr_core::Campaign>().name, "Réservée");
+}

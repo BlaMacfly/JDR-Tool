@@ -1,8 +1,13 @@
 //! Service de l'interface web embarquée dans le binaire.
 
 use axum::body::Body;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::sync::{Arc, LazyLock, Mutex, Once};
+
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, X_CONTENT_TYPE_OPTIONS,
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH, VARY,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
@@ -76,6 +81,8 @@ fn is_fingerprinted(path: &str) -> bool {
 
 fn file_response(path: &str, file: rust_embed::EmbeddedFile, headers: &HeaderMap) -> Response {
     let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let hash = file.metadata.sha256_hash();
+    let compressible = is_compressible(mime.essence_str()) && file.data.len() >= COMPRESS_MIN;
 
     // Les fichiers à empreinte sont gardés indéfiniment ; tous les autres sont
     // revalidés à chaque chargement, au moyen de l'empreinte de leur contenu
@@ -87,38 +94,292 @@ fn file_response(path: &str, file: rust_embed::EmbeddedFile, headers: &HeaderMap
     } else {
         "no-cache"
     };
-    let hash = file.metadata.sha256_hash();
+
+    // La version compressée que le navigateur accepte, si elle est prête
+    // (sinon le fichier part tel quel, et sa compression est lancée).
+    let encoded = if compressible {
+        accepted_encoding(headers).and_then(|encoding| {
+            compressed(hash, &file.data)
+                .and_then(|variants| variants.get(encoding).map(|body| (encoding, body)))
+        })
+    } else {
+        None
+    };
+    // Chaque version a son ETag : un cache ne doit pas les confondre.
     let etag = format!(
-        "\"{}\"",
+        "\"{}{}\"",
         hash[..16]
             .iter()
             .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
+            .collect::<String>(),
+        encoded
+            .as_ref()
+            .map_or("", |(encoding, _)| encoding.etag_suffix())
     );
 
     let unchanged = headers
         .get(IF_NONE_MATCH)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.split(',').any(|tag| tag.trim() == etag));
-    let builder = Response::builder()
+    let mut builder = Response::builder()
         .header(CACHE_CONTROL, cache)
         .header(ETAG, &etag)
         .header(X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if compressible {
+        builder = builder.header(VARY, "accept-encoding");
+    }
     if unchanged {
         return builder
             .status(StatusCode::NOT_MODIFIED)
             .body(Body::empty())
             .expect("en-têtes statiques valides");
     }
-    builder
-        .header(CONTENT_TYPE, mime.as_ref())
-        .body(Body::from(file.data.into_owned()))
-        .expect("en-têtes statiques valides")
+    let builder = builder.header(CONTENT_TYPE, mime.as_ref());
+    match encoded {
+        Some((encoding, body)) => builder
+            .header(CONTENT_ENCODING, encoding.token())
+            .body(Body::from(body)),
+        None => builder.body(Body::from(file.data.into_owned())),
+    }
+    .expect("en-têtes statiques valides")
+}
+
+// --------------------------------------------------------------------------
+// Compression
+//
+// L'interface pèse plusieurs mégaoctets, que chaque joueur télécharge, parfois
+// par un relais. Chaque fichier compressible est compressé une seule fois, en
+// arrière-plan, et gardé en mémoire : Brotli pour les navigateurs qui
+// l'acceptent (en HTTPS), gzip pour les autres (en HTTP, sur le réseau local,
+// les navigateurs n'annoncent pas Brotli). Tant que la version compressée
+// n'est pas prête, le fichier part tel quel.
+// --------------------------------------------------------------------------
+
+/// En dessous, la compression ne vaut pas l'en-tête qu'elle ajoute.
+const COMPRESS_MIN: usize = 1024;
+
+/// Qualité Brotli : proche du maximum pour une fraction du temps (le niveau
+/// 11 prend plus d'une demi-minute pour le module WebAssembly).
+const BROTLI_QUALITY: u32 = 9;
+const BROTLI_WINDOW: u32 = 22;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Brotli,
+    Gzip,
+}
+
+impl Encoding {
+    fn token(self) -> &'static str {
+        match self {
+            Encoding::Brotli => "br",
+            Encoding::Gzip => "gzip",
+        }
+    }
+
+    fn etag_suffix(self) -> &'static str {
+        match self {
+            Encoding::Brotli => "-br",
+            Encoding::Gzip => "-gz",
+        }
+    }
+}
+
+/// Les versions compressées d'un fichier ; une version absente n'était pas
+/// plus petite que l'original.
+#[derive(Default)]
+struct Variants {
+    brotli: Option<bytes::Bytes>,
+    gzip: Option<bytes::Bytes>,
+}
+
+impl Variants {
+    fn get(&self, encoding: Encoding) -> Option<bytes::Bytes> {
+        match encoding {
+            Encoding::Brotli => self.brotli.clone(),
+            Encoding::Gzip => self.gzip.clone(),
+        }
+    }
+}
+
+/// Versions compressées, par empreinte du contenu : en développement, où les
+/// fichiers sont relus sur le disque, un fichier modifié est recompressé.
+#[derive(Default)]
+struct Cache {
+    ready: HashMap<[u8; 32], Arc<Variants>>,
+    pending: HashSet<[u8; 32]>,
+}
+
+static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+
+fn is_compressible(essence: &str) -> bool {
+    essence.starts_with("text/")
+        || matches!(
+            essence,
+            "application/javascript" | "application/wasm" | "application/json" | "image/svg+xml"
+        )
+}
+
+/// L'encodage à employer d'après `Accept-Encoding` : Brotli d'abord.
+fn accepted_encoding(headers: &HeaderMap) -> Option<Encoding> {
+    let accepted: Vec<&str> = headers
+        .get_all(ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|item| {
+            let mut parts = item.split(';');
+            let token = parts.next()?.trim();
+            let refused = parts.any(|param| {
+                param
+                    .trim()
+                    .strip_prefix("q=")
+                    .and_then(|q| q.trim().parse::<f32>().ok())
+                    .is_some_and(|q| q <= 0.0)
+            });
+            (!refused).then_some(token)
+        })
+        .collect();
+    let accepts = |token: &str| accepted.iter().any(|item| item.eq_ignore_ascii_case(token));
+    if accepts("br") {
+        Some(Encoding::Brotli)
+    } else if accepts("gzip") {
+        Some(Encoding::Gzip)
+    } else {
+        None
+    }
+}
+
+/// Les versions compressées si elles sont prêtes ; sinon lance leur calcul.
+fn compressed(hash: [u8; 32], data: &[u8]) -> Option<Arc<Variants>> {
+    {
+        let mut cache = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(ready) = cache.ready.get(&hash) {
+            return Some(ready.clone());
+        }
+        if !cache.pending.insert(hash) {
+            return None;
+        }
+    }
+    let data = data.to_vec();
+    std::thread::spawn(move || store(hash, &data));
+    None
+}
+
+fn store(hash: [u8; 32], data: &[u8]) {
+    let variants = Arc::new(compress(data));
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.pending.remove(&hash);
+    cache.ready.insert(hash, variants);
+}
+
+fn compress(data: &[u8]) -> Variants {
+    let smaller = |body: Vec<u8>| (body.len() < data.len()).then(|| bytes::Bytes::from(body));
+
+    let mut brotli_out = Vec::new();
+    {
+        let mut writer = brotli::CompressorWriter::new(
+            &mut brotli_out,
+            64 * 1024,
+            BROTLI_QUALITY,
+            BROTLI_WINDOW,
+        );
+        // L'écriture vers un Vec ne peut pas échouer.
+        let _ = writer.write_all(data);
+    }
+
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    let gzip_out = gzip.write_all(data).and_then(|()| gzip.finish()).ok();
+
+    Variants {
+        brotli: smaller(brotli_out),
+        gzip: gzip_out.and_then(smaller),
+    }
+}
+
+/// Compresse d'avance tous les fichiers de l'interface, dans un fil à part,
+/// une seule fois par processus : le premier joueur après un démarrage reçoit
+/// déjà les versions compressées, ou presque.
+pub fn precompress_in_background() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            for path in Assets::iter() {
+                let Some(file) = Assets::get(&path) else {
+                    continue;
+                };
+                let mime = mime_guess::from_path(path.as_ref()).first_or_octet_stream();
+                if !is_compressible(mime.essence_str()) || file.data.len() < COMPRESS_MIN {
+                    continue;
+                }
+                let hash = file.metadata.sha256_hash();
+                let claimed = CACHE
+                    .lock()
+                    .map(|mut cache| !cache.ready.contains_key(&hash) && cache.pending.insert(hash))
+                    .unwrap_or(false);
+                if claimed {
+                    store(hash, &file.data);
+                }
+            }
+        });
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
+
+    fn accept(value: &str) -> Option<Encoding> {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT_ENCODING, value.parse().unwrap());
+        accepted_encoding(&headers)
+    }
+
+    #[test]
+    fn brotli_is_preferred_then_gzip() {
+        assert_eq!(accept("gzip, deflate, br, zstd"), Some(Encoding::Brotli));
+        assert_eq!(accept("gzip, deflate"), Some(Encoding::Gzip));
+        assert_eq!(accept("GZIP"), Some(Encoding::Gzip));
+        assert_eq!(accept("br;q=0, gzip;q=0.5"), Some(Encoding::Gzip));
+        assert_eq!(accept("br;q=0,gzip;q=0"), None);
+        assert_eq!(accept("identity"), None);
+        assert_eq!(accept("*"), None);
+        assert_eq!(accepted_encoding(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn compressed_versions_decode_to_the_original() {
+        let data = "fn main() { println!(\"Bonjour, aventuriers\"); }\n".repeat(400);
+        let variants = compress(data.as_bytes());
+
+        let brotli = variants.get(Encoding::Brotli).expect("Brotli plus petit");
+        assert!(brotli.len() < data.len() / 10);
+        let mut decoded = Vec::new();
+        brotli::Decompressor::new(&brotli[..], 4096)
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, data.as_bytes());
+
+        let gzip = variants.get(Encoding::Gzip).expect("gzip plus petit");
+        let mut decoded = Vec::new();
+        flate2::read::GzDecoder::new(&gzip[..])
+            .read_to_end(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, data.as_bytes());
+    }
+
+    #[test]
+    fn incompressible_data_is_sent_as_is() {
+        let noise: Vec<u8> = (0..4096).map(|_| rand::random::<u8>()).collect();
+        let variants = compress(&noise);
+        assert!(variants.get(Encoding::Brotli).is_none());
+        assert!(variants.get(Encoding::Gzip).is_none());
+    }
 
     #[test]
     fn only_trunk_fingerprinted_files_are_immutable() {

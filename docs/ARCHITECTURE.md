@@ -209,12 +209,13 @@ Exemple : le MJ crée une campagne.
 | Accès aux données du MJ par quelqu'un d'autre | chaque route du MJ exige une session de MJ (cookie `jdr_mj`) ; chaque campagne est vérifiée comme étant la sienne |
 | Joueur se faisant passer pour le MJ | cookies distincts par rôle ; un jeton de joueur présenté comme jeton de MJ est refusé (tests de permissions) |
 | Vol de jeton | jeton aléatoire de 256 bits dans un cookie `HttpOnly` et `SameSite=Strict` ; seule son empreinte SHA-256 est en base |
-| Connexion sans mot de passe détournée | réservée aux requêtes directes depuis la machine du serveur (adresse de l'appelant, en-tête `Host`, absence d'en-têtes de relais) ; désactivable |
-| Devinette du mot de passe du MJ | Argon2id ; 5 échecs par quart d'heure et par adresse, puis refus |
-| Devinette d'un code d'accès ou de reconnexion | environ 8,5 × 10¹¹ combinaisons ; 20 échecs par quart d'heure et par adresse, puis refus ; code de reconnexion à usage unique, valable 24 heures, stocké sous forme d'empreinte |
+| Connexion sans mot de passe détournée | réservée aux requêtes directes depuis la machine du serveur (adresse de l'appelant, en-tête `Host`, absence d'en-têtes de relais), et seulement sur une écoute locale : jamais par le partage sur le réseau ni par le tunnel des joueurs, qu'un relais ou un tunnel installé sur la même machine ferait passer pour locaux ; désactivée par défaut pour le serveur en ligne de commande |
+| Devinette du mot de passe du MJ | Argon2id ; 5 tentatives par quart d'heure et par adresse (un préfixe /64 en IPv6), comptées avant d'être jugées : des requêtes simultanées ne passent pas toutes ; une réussite rend sa place |
+| Saturation de la mémoire par des connexions | deux calculs Argon2 au plus à la fois (une vingtaine de Mo chacun) ; messages du canal temps réel limités à 4 Kio |
+| Devinette d'un code d'accès ou de reconnexion | environ 8,5 × 10¹¹ combinaisons ; 20 échecs par quart d'heure et par adresse, comptés avant d'être jugés, puis refus ; code de reconnexion à usage unique, valable 24 heures, stocké sous forme d'empreinte |
 | Joueur exclu qui revient | l'exclusion est gardée par le serveur : nouvelle demande refusée même avec le bon code, même si le joueur « quitte » la campagne |
 | Page web malveillante visant le serveur local (« DNS rebinding ») | contrôle de l'en-tête `Host` : seuls `127.0.0.1`, `localhost`, `::1` |
-| Page web malveillante envoyant des requêtes au serveur | contrôle de l'en-tête `Origin` (page locale en écoute locale, même origine sinon) ; écritures acceptées en JSON uniquement (donc soumises au contrôle préalable du navigateur) ; cookies `SameSite=Strict` |
+| Page web malveillante envoyant des requêtes au serveur | contrôle de l'en-tête `Origin` (ce serveur même, port compris, en écoute locale : une page d'un autre programme local est refusée ; même origine sinon) ; écritures acceptées en JSON uniquement (donc soumises au contrôle préalable du navigateur) ; cookies `SameSite=Strict` |
 | Écoute des échanges sur le réseau | HTTPS intégré (`--acme-domain` : certificat Let's Encrypt automatique ; `--tls-cert` : certificat fourni), cookies `Secure`, `Strict-Transport-Security` ; la connexion à distance (iroh) est chiffrée de bout en bout ; sans HTTPS, le serveur avertit au démarrage dès qu'il est ouvert au réseau (voir TECHNICAL_DECISIONS.md, décision 29) |
 | Données invalides ou malformées | validation serveur systématique, erreurs typées |
 | Fuite d'informations du MJ vers un joueur | types de réponse dédiés (`CampaignPublicSummary`, `PlayerCampaignView`, `OwnCharacter`, `CharacterCard`), construits champ par champ : la description du MJ, ses notes sur les personnages et le code d'accès n'y figurent jamais, et un champ ajouté à la campagne ou au personnage n'est pas exposé par accident ; séances, personnages et groupe ne sont donnés qu'aux joueurs acceptés, le groupe seulement si le MJ l'autorise |
@@ -231,6 +232,9 @@ Exemple : le MJ crée une campagne.
 | Export emportant des données privées | export réservé au MJ de la campagne ; le fichier contient ses notes privées mais ni joueurs ni code d'accès ; non mis en cache (`no-store`) |
 | Injection SQL | requêtes paramétrées exclusivement |
 | Détails internes dans les erreurs | les erreurs de base sont journalisées, jamais renvoyées au client |
+| Pion révélant un PNJ inconnu | la carte d'un joueur ne dit pas quel personnage un pion représente |
+| Route du MJ oubliée sans contrôle | un test lit toutes les routes déclarées dans le code et vérifie que chacune (138) refuse un joueur, même membre de la campagne, et un visiteur anonyme |
+| Dépendance porteuse d'une faille connue | `cargo audit` (base RustSec) à chaque envoi et chaque semaine, en intégration continue |
 | Interface périmée après une mise à jour | seuls les fichiers dont le nom porte l'empreinte de leur contenu sont gardés en cache ; les autres sont revalidés (`ETag`) à chaque chargement |
 
 Le détail des identités et de la connexion est dans

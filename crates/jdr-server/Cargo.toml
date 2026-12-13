@@ -32,6 +32,10 @@ blake3 = "1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rust-embed = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess = "2"
+# Compression des fichiers de l'interface (déjà employés par d'autres dépendances).
+brotli = "9"
+flate2 = "1"
+bytes = "1"
 clap = { version = "4", features = ["derive", "env"] }
 sha2 = "0.11.3"
 argon2 = "0.6.0"

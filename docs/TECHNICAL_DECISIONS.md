@@ -35,8 +35,10 @@ Sommaire :
 27. [Temps réel : des avis, pas des données](#27-temps-réel--des-avis-pas-des-données)
 28. [PostgreSQL : un seul code, deux moteurs](#28-postgresql--un-seul-code-deux-moteurs)
 29. [HTTPS intégré au serveur](#29-https-intégré-au-serveur)
-30. [Décisions ouvertes](#30-décisions-ouvertes)
-31. [Risques techniques identifiés](#31-risques-techniques-identifiés)
+30. [Packs de contenu : fusion par nom](#30-packs-de-contenu--fusion-par-nom)
+31. [Interface : plus légère, compressée, servie avec soin](#31-interface--plus-légère-compressée-servie-avec-soin)
+32. [Décisions ouvertes](#32-décisions-ouvertes)
+33. [Risques techniques identifiés](#33-risques-techniques-identifiés)
 
 ---
 
@@ -212,14 +214,26 @@ demander de créer un compte en ligne : il n'y a aucun service central.
   connecté est signalée comme introuvable.
 - **Connexion locale** acceptée seulement si l'appelant est la machine
   elle-même (adresse de bouclage), que la requête vise un nom local et qu'elle
-  ne porte aucun en-tête de relais (`Forwarded`, `X-Forwarded-For`…). Elle est
-  désactivable (`--local-gm-login false`), et désactivée par défaut quand le
-  serveur est ouvert au réseau.
+  ne porte aucun en-tête de relais (`Forwarded`, `X-Forwarded-For`…). Ces
+  indices ne suffisent pas face à un relais installé sur la même machine
+  (nginx avec un simple `proxy_pass`, tunnel SSH, ngrok) : la requête arrive
+  alors de 127.0.0.1, adressée à `127.0.0.1`, sans en-tête de relais. D'où,
+  depuis l'audit de la phase 9 : une écoute ouverte au réseau (partage sur le
+  réseau, tunnel des joueurs, serveur installé) ne l'accorde jamais, et le
+  serveur en ligne de commande ne l'active que sur demande
+  (`--local-gm-login true`). L'application de bureau l'active sur sa seule
+  écoute locale.
 - **Mot de passe du MJ** : Argon2id ; changer ou supprimer le mot de passe exige
   l'actuel et déconnecte les autres appareils ; 5 échecs de connexion par quart
-  d'heure et par adresse, puis refus.
-- **Garde-fous réseau** conservés : en écoute locale, `Host` et `Origin` doivent
-  désigner la machine ; ouvert au réseau, une requête émise par une page doit
+  d'heure et par adresse, puis refus. Chaque tentative est comptée avant
+  d'être jugée (des requêtes simultanées ne passent pas toutes), une adresse
+  IPv6 compte pour son préfixe /64, et deux calculs Argon2 au plus tournent à
+  la fois (une vingtaine de mégaoctets chacun).
+- **Garde-fous réseau** conservés : en écoute locale, `Host` doit désigner la
+  machine et `Origin`, s'il est présent, ce serveur même, port compris (une
+  page d'un autre programme local recevrait sinon le cookie du MJ, que
+  `SameSite` ne distingue pas par port ; en compilation de développement, tout
+  port local, pour `trunk serve`) ; ouvert au réseau, une requête émise par une page doit
   venir d'une page de ce même serveur (`Origin` identique à `Host`). Toute
   écriture exige un corps JSON.
 
@@ -1211,7 +1225,7 @@ la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
   le destinataire seulement, et reste lisible ensuite.
 
 **Pourquoi pas des événements chargés de données**, avec un journal numéroté
-où le client demande ce qu'il a manqué (piste d'origine, §31) ? Il aurait fallu,
+où le client demande ce qu'il a manqué (piste d'origine, §32) ? Il aurait fallu,
 pour chaque type de changement, une version des données par lecteur (MJ,
 joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
 visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
@@ -1433,7 +1447,49 @@ dupliquer sa « Force », ne rien casser de ce qu'il a réglé.
 - Un pack fait d'une campagne reprend toutes ses règles, même celles que ses
   personnages n'utilisent pas.
 
-## 31. Décisions ouvertes
+## 31. Interface : plus légère, compressée, servie avec soin
+
+**Décision.**
+
+- Le serveur compresse les fichiers de l'interface (page, scripts,
+  WebAssembly, styles) une seule fois, en arrière-plan dès le démarrage, et
+  garde les versions compressées en mémoire : Brotli (qualité 9) pour les
+  navigateurs qui l'annoncent, c'est-à-dire en HTTPS, gzip pour les autres
+  (en HTTP sur le réseau local, les navigateurs n'annoncent pas Brotli).
+  Tant qu'une version n'est pas prête, le fichier part tel quel.
+- Chaque version a son propre `ETag` (suffixe `-br`, `-gz`) et la réponse
+  porte `Vary: accept-encoding` : un cache ne les confond pas.
+- Les fichiers de moins de 1 Kio, et une version compressée qui ne serait pas
+  plus petite, ne sont pas compressés.
+- Le WebAssembly reste compilé pour la vitesse (profil `release`, puis
+  `wasm-opt -Oz`).
+
+**Mesures** (décembre 2026). Le fichier WebAssembly pèse 12,3 Mo ; il part en
+2,4 Mo avec Brotli et 3,5 Mo avec gzip. Compilé pour la taille
+(`opt-level = "s"`, édition de liens complète), il tombait à 7,1 Mo, mais les
+cartes passaient de 52–58 à 37–54 images par seconde sur le banc
+`/banc/cartes` en émulation de téléphone (processeur ralenti quatre fois) :
+la fluidité des cartes est une exigence du cahier des charges, le gain de
+taille ne la vaut pas une fois le fichier compressé. L'édition de liens
+complète seule ne retirait que 0,5 Mo, pour un effet sur la vitesse que le
+banc ne permettait pas de trancher : écartée.
+
+**Pourquoi.** Chaque joueur télécharge l'interface, parfois par le relais de
+la connexion à distance ; c'est le plus gros transfert de l'application, et
+il se compresse d'un facteur cinq. Compresser d'avance plutôt qu'à chaque
+requête : compresser plusieurs mégaoctets au niveau de Brotli retenu coûte
+cher en calcul, et le fichier ne change qu'avec une nouvelle version du
+programme.
+
+**Écarté.**
+
+- *Compression à la volée par requête* (couche `tower-http`) : le calcul
+  serait refait pour chaque joueur, ou à un niveau de compression bien
+  moindre.
+- *Fichiers compressés produits à la compilation* : il faudrait un outil de
+  plus dans la chaîne de Trunk, pour quelques secondes gagnées au démarrage.
+
+## 32. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1478,7 +1534,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 32. Risques techniques identifiés
+## 33. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

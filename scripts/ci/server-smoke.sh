@@ -13,7 +13,9 @@ server=""
 trap 'if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi' EXIT
 
 start() {
-    "$binary" --bind 127.0.0.1:17979 --data-dir "$data" &
+    # Essai sur une seule machine : la connexion du MJ sans mot de passe est
+    # demandée explicitement (elle est désactivée par défaut).
+    "$binary" --bind 127.0.0.1:17979 --data-dir "$data" --local-gm-login true &
     server=$!
     for _ in $(seq 1 40); do
         if curl -fsS "$base/api/health" > /dev/null 2>&1; then
@@ -68,6 +70,24 @@ etag="$(header / etag)"
 status="$(curl -sS -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$base/")"
 [ "$status" = 304 ]
 
+echo "== Compression"
+# Compressé en arrière-plan au démarrage : quelques secondes au plus.
+encoding=""
+for _ in $(seq 1 40); do
+    encoding="$(curl -fsS -o /dev/null -D - -H 'Accept-Encoding: gzip' "$base$wasm" \
+        | tr -d '\r' | grep -i '^content-encoding:' | cut -d' ' -f2- || true)"
+    [ "$encoding" = gzip ] && break
+    sleep 0.5
+done
+if [ "$encoding" != gzip ]; then
+    echo "Le fichier WebAssembly n'est jamais servi compressé." >&2
+    exit 1
+fi
+compressed="$(curl -fsS -H 'Accept-Encoding: gzip' "$base$wasm" | wc -c)"
+echo "$wasm compressé : $compressed octets"
+[ "$compressed" -lt "$size" ]
+[ "$(curl -fsS --compressed "$base$wasm" | wc -c)" = "$size" ]
+
 echo "== Routes du MJ fermées sans session"
 status="$(curl -sS -o /dev/null -w '%{http_code}' "$base/api/campaigns")"
 if [ "$status" != 401 ]; then
@@ -101,7 +121,7 @@ tls="$(mktemp -d)"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
     -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" \
     -keyout "$tls/privkey.pem" -out "$tls/fullchain.pem" 2> /dev/null
-"$binary" --bind 127.0.0.1:17980 --data-dir "$data" \
+"$binary" --bind 127.0.0.1:17980 --data-dir "$data" --local-gm-login true \
     --tls-cert "$tls/fullchain.pem" --tls-key "$tls/privkey.pem" \
     --http-redirect 127.0.0.1:17981 &
 server=$!
