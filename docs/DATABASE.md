@@ -595,28 +595,49 @@ Une entrée sans personnage est forcément une publication publique du MJ
   `author_name` garde le nom ; `by_game_master` laisse au MJ qui importe la
   main sur les publications du MJ.
 
-### Musique d'ambiance : `campaign_ambiance`
+### Musique d'ambiance : `campaign_music`, `campaign_ambiance`
 
-La musique que le MJ fait entendre à sa table, une à la fois :
+Les musiques que le MJ apporte à sa campagne (migration `0020_music.sql`,
+qui remplace la banque de pistes autrefois livrée avec l'interface) :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `campaign_id` | TEXT | → `campaigns`, cascade ; indexée avec `created_at` | campagne |
+| `title` | TEXT | non vide, 80 caractères au plus (validé par `jdr-core`) | titre affiché |
+| `format` | TEXT | `mp3`, `ogg`, `wav`, `flac`, `m4a`, `webm` | format reconnu au contenu, pas à l'extension |
+| `byte_size` | INTEGER (BIGINT) | > 0, 50 Mo au plus | poids |
+| `sha256` | TEXT | | empreinte (en-tête `ETag`) |
+| `data` | BLOB (BYTEA) | | le fichier |
+| `created_at` | TEXT | | date d'ajout (ordre d'affichage) |
+
+- Au plus 100 musiques et 300 Mo par campagne : elles sont dans chaque
+  sauvegarde.
+- Le fichier se lit par plages (`substr`), pour les requêtes `Range` des
+  navigateurs.
+
+La musique que le MJ fait entendre à sa table, une à la fois
+(`campaign_ambiance`) :
 
 | Colonne | Type | Contraintes | Description |
 |---|---|---|---|
 | `campaign_id` | TEXT | clé primaire, → `campaigns`, cascade | campagne |
-| `track` | TEXT | non vide | code d'une piste de la banque intégrée (`tavern`, `haunted-manor`…) |
+| `music_id` | TEXT | → `campaign_music`, cascade ; indexée | musique diffusée |
 | `started_at` | TEXT | | moment où le MJ l'a lancée |
 
 - **Pas de ligne** : aucune musique. Le MJ en choisit une autre : la ligne est
   remplacée ; il relance la même : elle repart du début (`started_at` change).
-- **Les fichiers ne sont pas dans la base** : la banque est livrée avec
-  l'interface (`apps/frontend/assets/sounds/ambiance/`), la liste des pistes
-  est dans `jdr-core` (`ambiance.rs`) ; le serveur refuse un code qui n'y
-  figure pas.
+  Retirer la musique diffusée la coupe.
+- **Accès au fichier** : le MJ de la campagne, toutes ; un joueur accepté,
+  seulement celle qui est diffusée.
 - **Synchronisation** : chaque appareil joue la piste en boucle à la position
   `(maintenant − started_at) modulo durée` ; tous entendent à peu près le même
   passage sans échanger de flux audio.
 - **Lecture** : le MJ, et les joueurs acceptés avec la vue de la campagne.
-- **Historique et export** : ni l'un ni l'autre ; c'est un état du moment, pas
-  une donnée de la campagne.
+- **Historique** : l'ajout et le retrait d'une musique y sont notés, pas le
+  choix de la musique diffusée (un état du moment).
+- **Export** : ni les musiques (trop lourdes pour le fichier d'export ; elles
+  restent dans les sauvegardes) ni la musique diffusée.
 
 ### Univers et cartes : `location_types`, `locations`, `location_neighbors`, `maps`, `map_tiles`, `map_layers`, `map_elements`, `map_fog_players`
 

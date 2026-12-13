@@ -4,7 +4,8 @@
 //! navigateur, jamais envoyés au serveur. La lecture passe par le navigateur
 //! (`js.rs`).
 
-use jdr_core::{Ambiance, AmbianceTrack};
+use jdr_core::Ambiance;
+use jdr_shared::routes;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::components::A;
@@ -185,10 +186,11 @@ impl Audio {
         Effect::new(move |_| {
             let settings = audio.settings.get();
             let wanted = audio.ambiance.with(|ambiance| {
-                ambiance.as_ref().and_then(|ambiance| {
-                    ambiance
-                        .track()
-                        .map(|track| (track.path(), ambiance.started_at.timestamp_millis() as f64))
+                ambiance.as_ref().map(|ambiance| {
+                    (
+                        routes::music_file(ambiance.music),
+                        ambiance.started_at.timestamp_millis() as f64,
+                    )
                 })
             });
             let (src, started) = wanted.unwrap_or_default();
@@ -211,10 +213,10 @@ impl Audio {
         }
     }
 
-    /// La piste diffusée par la page affichée.
-    pub fn now_playing(self) -> Option<&'static AmbianceTrack> {
+    /// Le titre de la musique diffusée par la page affichée.
+    pub fn now_playing(self) -> Option<String> {
         self.ambiance
-            .with(|ambiance| ambiance.as_ref().and_then(Ambiance::track))
+            .with(|ambiance| ambiance.as_ref().map(|ambiance| ambiance.title.clone()))
     }
 
     /// Relance la musique après un clic, quand le navigateur l'a refusée.
@@ -249,7 +251,7 @@ pub fn use_audio() -> Audio {
 pub fn AmbianceNotice() -> impl IntoView {
     let audio = use_audio();
     move || {
-        audio.now_playing().map(|track| {
+        audio.now_playing().map(|title| {
             let state = move || {
                 if !audio.settings.with(|settings| settings.music) {
                     view! {
@@ -276,7 +278,7 @@ pub fn AmbianceNotice() -> impl IntoView {
             view! {
                 <p class="ambiance-notice" role="status">
                     <span class="ambiance-note" aria-hidden="true">"♪"</span>
-                    <span>"Ambiance : " <strong>{track.title}</strong></span>
+                    <span>"Ambiance : " <strong>{title}</strong></span>
                     {state}
                 </p>
             }

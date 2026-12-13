@@ -794,10 +794,17 @@ navigateur ; la page « Réglages » est accessible à tous, sans compte.
   reproduction, ni modification, ni extraction des sons). Les révisions
   jusqu'à `bcdba17` restent sous licence MIT.
 
+**Révisé en phase 9.** La banque de musiques est retirée : chaque MJ ajoute
+ses propres fichiers à sa campagne (table `campaign_music`, dans la base
+comme les images, donc dans les sauvegardes), lus par les joueurs par plages
+(`Range`) et seulement tant qu'ils sont diffusés. Huit pistes d'une minute ne
+couvraient pas les goûts de chaque table ; le MJ choisit sa musique et répond
+du droit de la faire entendre. Les effets sonores restent fournis. Le reste
+de la décision (heure de départ, réglages par appareil) ne change pas.
+
 **Écarté.**
 
-- *Des fichiers fournis par le MJ* : prévu plus tard avec la bibliothèque de
-  ressources (phase 4) ; la banque intégrée sert de base.
+- *Des fichiers fournis par le MJ* : fait en phase 9 (ci-dessus).
 - *Un flux audio diffusé par le serveur* : coûteux en bande passante sur le
   réseau du MJ, pour un gain de synchronisation inaudible en ambiance.
 - *La Web Audio API* : un élément `<audio>` en boucle suffit pour une piste et

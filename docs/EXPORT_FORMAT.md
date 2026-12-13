@@ -31,7 +31,7 @@ d'une campagne à l'autre) en reprennent les structures.
 | fiche de jeu de chaque personnage : rangs et valeurs, capacités et maîtrise, inventaire et équipement | les **notes privées des joueurs** dans le journal : elles restent à leur auteur |
 | journal : publications du MJ (pour toute la table ou pour un personnage) et notes publiques des joueurs | les auteurs du journal en tant que comptes (seul leur nom reste) |
 | séances (numéro, titre, état, dates), illustration | les lancers de dés effectués (un fil du moment, pas une donnée de la campagne) |
-| historique de la campagne | la musique d'ambiance en cours (un état du moment) |
+| historique de la campagne | les **musiques d'ambiance** du MJ (trop lourdes : gardez vos fichiers ; elles restent dans les sauvegardes) et celle qui est diffusée |
 | univers : types de lieux, arbre des lieux (fiches, images, voisins, ce qui est montré aux joueurs) | le **brouillard propre à chaque joueur** (les joueurs ne voyagent pas avec la campagne) ; seul celui du groupe est exporté |
 | cartes : réglages, fond en tuiles, calques, éléments, brouillard du groupe | un fond de carte dont l'envoi n'était pas terminé (la carte est exportée vierge) |
 | rôle des personnages (PNJ, créatures, modèles, lieu où ils se trouvent), factions et emblèmes, relations, liens entre personnages | la date du prochain tour automatique (les tours reprennent à partir de l'import) |

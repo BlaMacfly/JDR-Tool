@@ -1,193 +1,285 @@
-//! Banque de musiques d'ambiance fournie avec JDR Tool, et ce qu'une campagne
-//! diffuse.
+//! Musiques d'ambiance : chaque campagne a les siennes, apportées par le MJ
+//! (fichiers de son appareil), et en diffuse une à toute la table.
 //!
-//! Chaque piste est un fichier de l'interface
-//! (`apps/frontend/assets/sounds/ambiance/<code>.mp3`), bouclé sans couture.
-//! Le MJ en choisit une ; chacun l'entend au volume réglé sur son appareil.
+//! JDR Tool ne fournit aucune musique : le MJ choisit les siennes, et répond
+//! du droit de les faire entendre. Chacun les entend au volume réglé sur son
+//! appareil.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::validation::{Collector, ValidationErrors};
+use crate::MusicId;
+use crate::validation::{Collector, ValidationErrors, collapse_spaces};
+
+/// Poids maximal d'une musique : 50 Mo (une heure en MP3 à 112 kbit/s, une
+/// dizaine de minutes en FLAC).
+pub const MUSIC_MAX_BYTES: u64 = 50 * 1024 * 1024;
+
+/// Nombre maximal de musiques dans une campagne.
+pub const MUSIC_PER_CAMPAIGN_MAX: usize = 100;
+
+/// Poids maximal de toutes les musiques d'une campagne : 300 Mo. Elles sont
+/// dans la base, donc dans chaque sauvegarde (dix gardées).
+pub const MUSIC_CAMPAIGN_MAX_BYTES: u64 = 300 * 1024 * 1024;
+
+/// Longueur maximale du titre d'une musique.
+pub const MUSIC_TITLE_MAX: usize = 80;
+
+/// Formats acceptés à l'envoi, tels qu'on les présente à l'utilisateur.
+pub const MUSIC_FORMATS_LABEL: &str = "MP3, OGG, Opus, WAV, FLAC, M4A ou WebM";
+
+/// Attribut `accept` du choix de fichier.
+pub const MUSIC_ACCEPT: &str = "audio/*,.mp3,.ogg,.oga,.opus,.wav,.flac,.m4a,.aac,.mp4,.webm,.weba";
 
 coded_enum! {
-    /// Genre d'une piste, pour ranger la banque.
-    AmbianceStyle {
-        Fantasy => "fantasy", "Médiéval fantastique", "Médiéval fantastique";
-        Horror => "horror", "Horreur", "Horreur";
-        ScienceFiction => "science_fiction", "Science-fiction", "Science-fiction";
-        Cyberpunk => "cyberpunk", "Cyberpunk", "Cyberpunk";
-        PostApocalyptic => "post_apocalyptic", "Post-apocalyptique", "Post-apocalyptique";
+    /// Format d'un fichier de musique, reconnu à son contenu.
+    AudioFormat {
+        Mp3 => "mp3", "MP3", "MP3";
+        Ogg => "ogg", "Ogg (Vorbis ou Opus)", "Ogg";
+        Wav => "wav", "WAV", "WAV";
+        Flac => "flac", "FLAC", "FLAC";
+        M4a => "m4a", "M4A (AAC)", "M4A";
+        Webm => "webm", "WebM", "WebM";
     }
 }
 
-/// Une piste de la banque.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AmbianceTrack {
-    /// Code stable : nom du fichier, et valeur enregistrée en base.
-    pub code: &'static str,
-    pub title: &'static str,
-    pub style: AmbianceStyle,
-    /// Ce qu'on y entend.
-    pub description: &'static str,
-}
-
-/// Toute la banque, dans l'ordre d'affichage.
-pub const AMBIANCE_TRACKS: [AmbianceTrack; 8] = [
-    AmbianceTrack {
-        code: "tavern",
-        title: "Taverne animée",
-        style: AmbianceStyle::Fantasy,
-        description: "Luth, violon, flûte et tambour sur un air de danse.",
-    },
-    AmbianceTrack {
-        code: "forest",
-        title: "Forêt paisible",
-        style: AmbianceStyle::Fantasy,
-        description: "Harpe, flûte de bois et cordes, calme et mystérieux.",
-    },
-    AmbianceTrack {
-        code: "dungeon",
-        title: "Donjon",
-        style: AmbianceStyle::Fantasy,
-        description: "Cordes graves, percussions lointaines, chœurs inquiétants.",
-    },
-    AmbianceTrack {
-        code: "battle",
-        title: "Bataille épique",
-        style: AmbianceStyle::Fantasy,
-        description: "Orchestre, tambours et cuivres, rythme soutenu.",
-    },
-    AmbianceTrack {
-        code: "haunted-manor",
-        title: "Manoir hanté",
-        style: AmbianceStyle::Horror,
-        description: "Cordes dissonantes, boîte à musique désaccordée, grondements.",
-    },
-    AmbianceTrack {
-        code: "starship",
-        title: "Vaisseau spatial",
-        style: AmbianceStyle::ScienceFiction,
-        description: "Nappes de synthétiseur, arpèges lents, ronronnement grave.",
-    },
-    AmbianceTrack {
-        code: "neon-city",
-        title: "Ville néon",
-        style: AmbianceStyle::Cyberpunk,
-        description: "Basse synthétique pulsée, batterie électronique, tension.",
-    },
-    AmbianceTrack {
-        code: "wasteland",
-        title: "Terres désolées",
-        style: AmbianceStyle::PostApocalyptic,
-        description: "Guitare slide solitaire, bourdons poussiéreux, mélancolie.",
-    },
-];
-
-impl AmbianceTrack {
-    /// La piste qui porte ce code.
-    pub fn find(code: &str) -> Option<&'static Self> {
-        AMBIANCE_TRACKS.iter().find(|track| track.code == code)
+impl AudioFormat {
+    /// Type MIME servi aux navigateurs.
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::Mp3 => "audio/mpeg",
+            Self::Ogg => "audio/ogg",
+            Self::Wav => "audio/wav",
+            Self::Flac => "audio/flac",
+            Self::M4a => "audio/mp4",
+            Self::Webm => "audio/webm",
+        }
     }
 
-    /// Les pistes d'un genre, dans l'ordre d'affichage.
-    pub fn of_style(style: AmbianceStyle) -> impl Iterator<Item = &'static Self> {
-        AMBIANCE_TRACKS
-            .iter()
-            .filter(move |track| track.style == style)
-    }
-
-    /// Adresse du fichier, servi avec l'interface.
-    pub fn path(&self) -> String {
-        format!("/assets/sounds/ambiance/{}.mp3", self.code)
-    }
-
-    /// Vérifie un code reçu (champ `track`).
-    pub fn validate(code: &str) -> Result<&'static Self, ValidationErrors> {
-        Self::find(code).ok_or_else(|| {
-            let mut errors = Collector::default();
-            errors.push("track", "Cette musique n'existe pas dans la banque.");
-            errors
-                .finish()
-                .expect_err("une erreur vient d'être ajoutée")
+    /// Format annoncé par un type MIME (en-tête `Content-Type`, type d'un
+    /// fichier choisi dans le navigateur).
+    pub fn from_media_type(value: &str) -> Option<Self> {
+        let essence = value.split(';').next()?.trim().to_ascii_lowercase();
+        Some(match essence.as_str() {
+            "audio/mpeg" | "audio/mp3" | "audio/mpeg3" | "audio/x-mpeg" | "audio/x-mp3" => {
+                Self::Mp3
+            }
+            "audio/ogg" | "audio/opus" | "audio/vorbis" | "application/ogg" => Self::Ogg,
+            "audio/wav" | "audio/wave" | "audio/x-wav" | "audio/vnd.wave" => Self::Wav,
+            "audio/flac" | "audio/x-flac" => Self::Flac,
+            "audio/mp4" | "audio/x-m4a" | "audio/m4a" | "audio/aac" | "audio/x-aac" => Self::M4a,
+            "audio/webm" | "video/webm" => Self::Webm,
+            _ => return None,
         })
     }
+
+    /// Format probable d'un fichier d'après son extension, quand le système
+    /// n'en donne pas le type.
+    pub fn from_file_name(name: &str) -> Option<Self> {
+        let (_, extension) = name.rsplit_once('.')?;
+        Some(match extension.to_ascii_lowercase().as_str() {
+            "mp3" => Self::Mp3,
+            "ogg" | "oga" | "opus" => Self::Ogg,
+            "wav" | "wave" => Self::Wav,
+            "flac" => Self::Flac,
+            "m4a" | "aac" | "mp4" => Self::M4a,
+            "webm" | "weba" => Self::Webm,
+            _ => return None,
+        })
+    }
+
+    /// Reconnaît le format au début du fichier. Le format retenu est toujours
+    /// celui du contenu, jamais celui annoncé.
+    pub fn sniff(data: &[u8]) -> Option<Self> {
+        let starts = |prefix: &[u8]| data.starts_with(prefix);
+        if starts(b"ID3") {
+            return Some(Self::Mp3);
+        }
+        if starts(b"OggS") {
+            return Some(Self::Ogg);
+        }
+        if starts(b"fLaC") {
+            return Some(Self::Flac);
+        }
+        if starts(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+            return Some(Self::Wav);
+        }
+        if starts(&[0x1A, 0x45, 0xDF, 0xA3]) {
+            return Some(Self::Webm);
+        }
+        if data.get(4..8) == Some(b"ftyp") {
+            return Some(Self::M4a);
+        }
+        // MP3 sans étiquette ID3 : mot de synchronisation d'une trame MPEG
+        // couche III (11 bits à 1, version connue, couche 01).
+        if let [first, second, ..] = data
+            && *first == 0xFF
+            && second & 0xE0 == 0xE0
+            && (second >> 3) & 0b11 != 0b01
+            && (second >> 1) & 0b11 == 0b01
+        {
+            return Some(Self::Mp3);
+        }
+        None
+    }
+}
+
+/// Pourquoi une musique est refusée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MusicError {
+    #[error("Le fichier est vide.")]
+    Empty,
+    #[error("Une musique ne doit pas dépasser 50 Mo.")]
+    TooLarge,
+    #[error("Format non reconnu : envoyez un fichier MP3, OGG, Opus, WAV, FLAC, M4A ou WebM.")]
+    UnsupportedFormat,
+}
+
+/// Vérifie le poids d'une musique avant même de l'envoyer.
+pub fn check_music_size(byte_size: u64) -> Result<(), MusicError> {
+    match byte_size {
+        0 => Err(MusicError::Empty),
+        size if size > MUSIC_MAX_BYTES => Err(MusicError::TooLarge),
+        _ => Ok(()),
+    }
+}
+
+/// Titre proposé pour un fichier : son nom sans l'extension, les `_` changés
+/// en espaces.
+pub fn music_title_from_file(name: &str) -> String {
+    let stem = match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() && AudioFormat::from_file_name(name).is_some() => stem,
+        _ => name,
+    };
+    let title: String = collapse_spaces(&stem.replace('_', " "))
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MUSIC_TITLE_MAX)
+        .collect();
+    let title = title.trim().to_owned();
+    if title.is_empty() {
+        "Musique".to_owned()
+    } else {
+        title
+    }
+}
+
+/// Vérifie le titre d'une musique et le renvoie nettoyé.
+pub fn validate_music_title(title: &str) -> Result<String, ValidationErrors> {
+    let title = collapse_spaces(title);
+    let mut errors = Collector::default();
+    if title.is_empty() {
+        errors.push("title", "Donnez un titre à la musique.");
+    }
+    errors.max_chars("title", &title, MUSIC_TITLE_MAX);
+    errors.no_control("title", &title);
+    errors.finish().map(|()| title)
+}
+
+/// Une musique de la campagne (sans son contenu).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicTrack {
+    pub id: MusicId,
+    pub title: String,
+    pub format: AudioFormat,
+    pub byte_size: u64,
+    pub created_at: DateTime<Utc>,
 }
 
 /// La musique que diffuse une campagne, et depuis quand.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ambiance {
-    /// Code de la piste ([`AmbianceTrack::code`]).
-    pub track: String,
+    pub music: MusicId,
+    pub title: String,
     pub started_at: DateTime<Utc>,
-}
-
-impl Ambiance {
-    /// La piste diffusée, si elle existe encore dans la banque.
-    pub fn track(&self) -> Option<&'static AmbianceTrack> {
-        AmbianceTrack::find(&self.track)
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-    use std::path::Path;
-
     use super::*;
 
     #[test]
-    fn every_track_has_a_unique_code_and_a_file() {
-        let codes: HashSet<_> = AMBIANCE_TRACKS.iter().map(|track| track.code).collect();
-        assert_eq!(codes.len(), AMBIANCE_TRACKS.len());
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/frontend/assets");
-        for track in &AMBIANCE_TRACKS {
-            assert!(
-                track
-                    .code
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c == '-'),
-                "{}",
-                track.code
+    fn formats_are_recognised_by_their_content() {
+        let wav = [b"RIFF".as_slice(), &[0, 0, 0, 0], b"WAVE"].concat();
+        let m4a = [[0u8, 0, 0, 0x20].as_slice(), b"ftypM4A "].concat();
+        let cases: [(&[u8], Option<AudioFormat>); 9] = [
+            (b"ID3\x04\x00", Some(AudioFormat::Mp3)),
+            (&[0xFF, 0xFB, 0x90, 0x64], Some(AudioFormat::Mp3)),
+            (b"OggS\x00\x02", Some(AudioFormat::Ogg)),
+            (b"fLaC\x00", Some(AudioFormat::Flac)),
+            (&wav, Some(AudioFormat::Wav)),
+            (&[0x1A, 0x45, 0xDF, 0xA3, 0x01], Some(AudioFormat::Webm)),
+            (&m4a, Some(AudioFormat::M4a)),
+            (b"\x89PNG\r\n\x1a\n", None),
+            (b"RIFF\x00\x00\x00\x00AVI ", None),
+        ];
+        for (data, expected) in cases {
+            assert_eq!(AudioFormat::sniff(data), expected, "{data:?}");
+        }
+        // Une trame MPEG d'une autre couche n'est pas du MP3.
+        assert_eq!(AudioFormat::sniff(&[0xFF, 0xFD, 0x90]), None);
+        assert_eq!(AudioFormat::sniff(&[]), None);
+    }
+
+    #[test]
+    fn media_types_and_extensions() {
+        for format in AudioFormat::ALL {
+            assert_eq!(
+                AudioFormat::from_media_type(format.media_type()),
+                Some(format)
             );
-            let file = folder.join(track.path().trim_start_matches("/assets/"));
-            assert!(file.is_file(), "fichier manquant : {}", file.display());
         }
+        assert_eq!(
+            AudioFormat::from_media_type("Audio/MPEG; charset=binary"),
+            Some(AudioFormat::Mp3)
+        );
+        assert_eq!(AudioFormat::from_media_type("text/plain"), None);
+        assert_eq!(
+            AudioFormat::from_file_name("Thème.OPUS"),
+            Some(AudioFormat::Ogg)
+        );
+        assert_eq!(AudioFormat::from_file_name("sans extension"), None);
     }
 
     #[test]
-    fn every_style_has_tracks() {
-        for style in AmbianceStyle::ALL {
-            assert!(AmbianceTrack::of_style(style).next().is_some(), "{style:?}");
-        }
+    fn titles_come_from_file_names() {
         assert_eq!(
-            AmbianceStyle::ALL
-                .iter()
-                .map(|style| AmbianceTrack::of_style(*style).count())
-                .sum::<usize>(),
-            AMBIANCE_TRACKS.len()
+            music_title_from_file("Taverne_du_port.mp3"),
+            "Taverne du port"
+        );
+        assert_eq!(
+            music_title_from_file("  Combat final .flac"),
+            "Combat final"
+        );
+        assert_eq!(music_title_from_file(".mp3"), ".mp3");
+        assert_eq!(
+            music_title_from_file("Thème v1.2 remix"),
+            "Thème v1.2 remix"
+        );
+        assert_eq!(music_title_from_file("Thème v1.2.ogg"), "Thème v1.2");
+        assert_eq!(music_title_from_file("___.mp3"), "Musique");
+        assert_eq!(
+            music_title_from_file(&format!("{}.mp3", "a".repeat(200)))
+                .chars()
+                .count(),
+            MUSIC_TITLE_MAX
         );
     }
 
     #[test]
-    fn codes_are_checked() {
+    fn titles_and_sizes_are_checked() {
         assert_eq!(
-            AmbianceTrack::validate("tavern").unwrap().title,
-            "Taverne animée"
+            validate_music_title("  Forêt   la nuit "),
+            Ok("Forêt la nuit".to_owned())
         );
-        let errors = AmbianceTrack::validate("../secret").unwrap_err();
-        assert!(errors.message_for("track").is_some());
-        assert!(AmbianceTrack::find("").is_none());
-    }
-
-    #[test]
-    fn an_ambiance_names_its_track() {
-        let ambiance = |track: &str| Ambiance {
-            track: track.into(),
-            started_at: DateTime::UNIX_EPOCH,
-        };
-        assert_eq!(ambiance("forest").track().unwrap().title, "Forêt paisible");
-        // Piste retirée d'une version ultérieure de la banque.
-        assert_eq!(ambiance("old-track").track(), None);
+        assert!(validate_music_title("   ").is_err());
+        assert!(validate_music_title(&"a".repeat(MUSIC_TITLE_MAX + 1)).is_err());
+        assert!(validate_music_title("deux\u{7}lignes").is_err());
+        assert_eq!(check_music_size(0), Err(MusicError::Empty));
+        assert_eq!(check_music_size(MUSIC_MAX_BYTES), Ok(()));
+        assert_eq!(
+            check_music_size(MUSIC_MAX_BYTES + 1),
+            Err(MusicError::TooLarge)
+        );
     }
 }

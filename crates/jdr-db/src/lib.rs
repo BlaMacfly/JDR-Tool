@@ -36,6 +36,7 @@ mod stats;
 mod users;
 mod world;
 
+pub use ambiance::{MusicUsage, NewMusic, StoredMusic};
 pub use assets::{NewImage, StoredImage};
 pub use backup::{BackupProblem, backup_before_upgrade};
 pub use characters::OwnedCharacter;
@@ -395,6 +396,31 @@ async fn sqlite_pool(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sous PostgreSQL, toute clé étrangère doit être `DEFERRABLE` : la
+    /// restauration d'une sauvegarde copie les tables par ordre alphabétique
+    /// et ne vérifie les liens qu'à la fin. (La migration 0019 l'avait
+    /// oublié une fois ; la 0020 le rattrape.)
+    #[test]
+    fn postgres_foreign_keys_are_deferrable() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations-postgres");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in text.lines().filter(|line| line.contains("REFERENCES")) {
+                checked += 1;
+                let fixed_later = name.starts_with("0019_")
+                    && line.contains("campaign_id TEXT NOT NULL REFERENCES campaigns");
+                assert!(
+                    line.contains("DEFERRABLE") || fixed_later,
+                    "{name} : clé étrangère non DEFERRABLE : {line}"
+                );
+            }
+        }
+        assert!(checked > 100, "{checked} clés étrangères seulement");
+    }
 
     fn file_options(path: &Path) -> SqliteConnectOptions {
         tuned(

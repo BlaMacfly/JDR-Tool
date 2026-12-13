@@ -46,7 +46,7 @@ d'abonnement, pas de serveur central.
 | Temps réel : chaque écran suit les changements des autres sans recharger, reconnexion automatique, notifications du MJ ; fiche modifiée à plusieurs sans rien écraser | |
 | Rejoindre par code ou lien ; accepter, refuser, exclure des joueurs | |
 | Séances : prévoir, ouvrir, mettre en pause, terminer | |
-| Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores et musiques d'ambiance par genre, choisies par le MJ, réglages du son sur chaque appareil | |
+| Personnages : fiche complète (identité, progression, état), portrait, attribution, transfert entre campagnes ; champs modifiables par le joueur au choix du MJ ; compétences et capacités avec rang de maîtrise ; inventaire et équipement (catalogue d'objets illustrés, emplacements personnalisables, glisser-déposer, effets sur les statistiques) ; statistiques qualitatives (échelles de rangs personnalisables, couleurs, icônes, valeurs internes facultatives) ; lanceur de dés (publics ou privés, lancers prédéfinis, historique de la table) ; journal personnel (notes privées ou publiques, quêtes et objectifs, publications du MJ) ; effets sonores ; musiques d'ambiance apportées par le MJ (ses propres fichiers) et entendues par toute la table ; réglages du son sur chaque appareil | |
 | Univers : arbre des lieux à types libres (de l'univers à la pièce), fiche de lieu, lieux voisins, ce que les joueurs en savent ; cartes : fond en tuiles jusqu'à 16 384 pixels, grille et échelle, zones, routes, rivières, villes, symboles et textes, calques, annulation, règle de mesure, cartes imbriquées avec fil d'Ariane, brouillard de guerre pour le groupe ou pour un joueur ; éditeur en plein écran et au doigt (pincement, poignées agrandies, rotation aimantée) ; carte vue du joueur ; banc de mesure des performances | |
 | Monde vivant : PNJ, marchands, gardes, monstres, créatures, ennemis et boss (même fiche que les personnages, lieu, comportement, répliques, danger, modèles à copier) ; factions (emblème, dirigeant, membres, territoire, puissance, stabilité) ; relations entre factions publiques ou secrètes, avec façade officielle, et graphe interactif ; liens entre personnages ; chronique d'événements aux effets annulables ; simulation du monde par règles, suspendue, validée ou automatique au choix du MJ ; vue « Le monde » des joueurs, limitée à ce qu'ils savent | |
 | Magie et règles : écoles (illustration, origine, conditions d'accès, maîtrise, statistique associée ou aucune ; 17 proposées au départ) et sorts (coût, portée, durée, incantation, effet, jet, conditions) ; le joueur ne lance que ce à quoi il a accès ; conditions de progression des rangs ; états personnalisés (empoisonné, béni…) aux effets sur les statistiques ; moteur de règles déclaratif, sans code, avec un éditeur qui se lit en français | |
@@ -247,9 +247,10 @@ reproduction, sa modification et sa redistribution ne sont pas permises sans
 l'autorisation de l'auteur. Les révisions publiées jusqu'au 9 décembre 2026
 (révision `bcdba17` incluse) restent sous licence MIT.
 
-Les effets sonores et les musiques d'ambiance ont été générés avec
-[ElevenLabs](https://elevenlabs.io) ; ils ne sont fournis que pour être
-utilisés dans JDR Tool.
+Les effets sonores ont été générés avec [ElevenLabs](https://elevenlabs.io) ;
+ils ne sont fournis que pour être utilisés dans JDR Tool. Aucune musique
+n'est fournie : chaque MJ ajoute les siennes, dont il doit avoir le droit
+de les faire entendre.
 
 La police des titres, [Cinzel](https://github.com/NDISCOVER/Cinzel), est
 distribuée sous licence SIL Open Font License 1.1.

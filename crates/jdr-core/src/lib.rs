@@ -43,7 +43,7 @@ pub use abilities::{
     AbilityDefinition, AbilityDraft, AbilityKind, AbilityLine, CharacterAbility, PlayerAbility,
 };
 pub use access_code::{AccessCode, AccessCodeError};
-pub use ambiance::{AMBIANCE_TRACKS, Ambiance, AmbianceStyle, AmbianceTrack};
+pub use ambiance::{Ambiance, AudioFormat, MusicError, MusicTrack};
 pub use campaign::{Campaign, CampaignDraft, CampaignStatus, CampaignUpdate};
 pub use character::{Character, CharacterDraft, CharacterProfile, EditConflict, Keep};
 pub use chronicle::{
@@ -58,7 +58,7 @@ pub use history::{ChangeAction, ChangeEntry};
 pub use id::{
     AbilityId, AssetId, BackupId, CampaignId, CharacterId, DiceRollId, EquipmentSlotId,
     GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LocationId, LocationTypeId,
-    LogEntryId, MapElementId, MapId, MapLayerId, RankId, RankScaleId, StatId, UserId,
+    LogEntryId, MapElementId, MapId, MapLayerId, MusicId, RankId, RankScaleId, StatId, UserId,
 };
 pub use id::{BondId, FactionId, NotificationId, SchoolId, SpellId, StateId, WorldEventId};
 pub use image::{ImageError, ImageFormat, ImageInfo};

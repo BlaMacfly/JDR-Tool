@@ -160,6 +160,8 @@ actions! {
     ContentPackInstalled => "content_pack_installed", "pack de contenu ajouté à la bibliothèque";
     ContentPackRemoved => "content_pack_removed", "pack de contenu retiré de la bibliothèque";
     ContentPackApplied => "content_pack_applied", "pack de contenu ajouté à la campagne";
+    MusicAdded => "music_added", "musique d'ambiance ajoutée";
+    MusicRemoved => "music_removed", "musique d'ambiance retirée";
 }
 
 /// Une entrée de l'historique.

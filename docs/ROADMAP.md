@@ -179,13 +179,15 @@ l'application complète).
   moins d'animations) ; dés tirés par le serveur
 - ✅ Son (ajout au cahier des charges) : effets sonores pour les lancers de
   dés, les nouvelles entrées du journal, les demandes des joueurs (MJ) et le
-  début d'une séance (joueurs) ; banque de huit musiques d'ambiance d'environ
-  une minute, en boucle, rangées par genre (médiéval fantastique, horreur,
-  science-fiction, cyberpunk, post-apocalyptique), choisies par le MJ et
-  entendues en même temps par les joueurs acceptés ; page « Réglages » propre
-  à chaque appareil (volume général, effets et musique, chaque bruitage).
-  Sons générés avec ElevenLabs, fournis dans le dépôt sous la licence du
-  programme. Vérifié dans le navigateur côté MJ et côté joueur ; la reprise
+  début d'une séance (joueurs) ; musique d'ambiance choisie par le MJ, en
+  boucle, entendue en même temps par les joueurs acceptés ; page « Réglages »
+  propre à chaque appareil (volume général, effets et musique, chaque
+  bruitage). Effets générés avec ElevenLabs, fournis dans le dépôt sous la
+  licence du programme. *Phase 9* : la banque de huit musiques fournies est
+  retirée ; le MJ ajoute ses propres fichiers (MP3, OGG, Opus, WAV, FLAC,
+  M4A, WebM ; 50 Mo chacun, 100 musiques et 300 Mo par campagne), les
+  renomme, les retire ; les joueurs ne reçoivent que celle qui est diffusée,
+  lue par plages (`Range`). Vérifié dans le navigateur côté MJ et côté joueur ; la reprise
   après un blocage de la lecture automatique n'a pas pu être provoquée dans
   le navigateur d'essai
 - ✅ Export et import des ajouts de la phase 3 : règles (échelles,
@@ -468,4 +470,8 @@ des conteneurs avec affichage virtuel, Chromium et WebView2.
   - l'import d'une campagne passe par la même fusion (décision 30)
   - pas encore : packs d'univers et de cartes, choix élément par élément,
     boutique ; aucune extension de code
+- ✅ Musiques d'ambiance apportées par le MJ, à la place de la banque
+  fournie (voir phase 3) ; la migration 0020 corrige aussi une clé étrangère
+  de la migration 0019 sous PostgreSQL (restauration d'une sauvegarde),
+  désormais vérifiée par un test
 - ⬜ Vérification de l'expérience utilisateur de bout en bout

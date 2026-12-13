@@ -242,8 +242,8 @@ Le détail des identités et de la connexion est dans
 apps/frontend/
 ├── index.html            point d'entrée Trunk
 ├── styles/main.css       thème « grimoire nocturne » (variables CSS)
-├── assets/               logo, police Cinzel (licence OFL), sons : effets et
-│                         musiques d'ambiance (`sounds/`, générés avec ElevenLabs)
+├── assets/               logo, police Cinzel (licence OFL), effets sonores
+│                         (`sounds/`, générés avec ElevenLabs)
 └── src/
     ├── main.rs           montage de l'application
     ├── app.rs            routes, en-tête, pied de page (état du serveur)

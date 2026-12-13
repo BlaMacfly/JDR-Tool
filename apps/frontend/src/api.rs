@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use gloo_net::http::{Request, RequestBuilder, Response};
+use jdr_core::ambiance::check_music_size;
 use jdr_core::export::IMPORT_MAX_BYTES;
 use jdr_core::image::check_byte_size;
-use jdr_core::{FieldError, ImageError, ImageFormat};
+use jdr_core::{AudioFormat, FieldError, ImageError, ImageFormat, MusicError};
 use jdr_shared::{ApiError, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -165,6 +166,29 @@ pub async fn upload_image<T: DeserializeOwned>(
     // La taille d'un `File` est un nombre JavaScript, entier et positif.
     check_byte_size(file.size() as u64).map_err(|error| ClientError::message(error.to_string()))?;
     let request = Request::put(path)
+        .header("Content-Type", format.media_type())
+        .body(file.clone())
+        .map_err(|error| {
+            ClientError::message(format!("Requête impossible à construire ({error})."))
+        })?;
+    let response = send(request).await.map_err(field_reason)?;
+    decode(response).await
+}
+
+/// Envoie une musique choisie par l'utilisateur (`POST`, le fichier tel quel
+/// en corps, son type en `Content-Type`). Le type vient du système, ou à
+/// défaut de l'extension ; le serveur reconnaît le vrai format au contenu.
+pub async fn upload_audio<T: DeserializeOwned>(
+    path: &str,
+    file: &web_sys::File,
+) -> Result<T, ClientError> {
+    let format = AudioFormat::from_media_type(&file.type_())
+        .or_else(|| AudioFormat::from_file_name(&file.name()))
+        .ok_or_else(|| ClientError::message(MusicError::UnsupportedFormat.to_string()))?;
+    // La taille d'un `File` est un nombre JavaScript, entier et positif.
+    check_music_size(file.size() as u64)
+        .map_err(|error| ClientError::message(error.to_string()))?;
+    let request = Request::post(path)
         .header("Content-Type", format.media_type())
         .body(file.clone())
         .map_err(|error| {

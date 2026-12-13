@@ -7,8 +7,8 @@
 //!
 //! Ce qui n'est **pas** exporté : les joueurs (leurs identités n'ont de sens que
 //! sur leur serveur), le code d'accès (un nouveau est tiré à l'import), les
-//! notes privées des joueurs (le MJ ne les lit pas), les lancers de dés et la
-//! musique d'ambiance en cours.
+//! notes privées des joueurs (le MJ ne les lit pas), les lancers de dés et les
+//! musiques d'ambiance (trop lourdes, elles restent dans les sauvegardes).
 //!
 //! Dans les règles et les fiches, un élément en désigne un autre par sa place
 //! dans sa liste, à partir de 0 : les identifiants ne quittent pas le serveur.

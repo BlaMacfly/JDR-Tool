@@ -192,6 +192,11 @@ typed_id!(
     NotificationId
 );
 
+typed_id!(
+    /// Identifiant d'une musique d'ambiance apportée par le MJ.
+    MusicId
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

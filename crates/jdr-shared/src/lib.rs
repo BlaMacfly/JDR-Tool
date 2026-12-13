@@ -15,8 +15,8 @@ use jdr_core::{
     CampaignStatus, ChangeEntry, Character, CharacterId, CharacterSheet, DiceRollId, EquipmentSlot,
     EquipmentSlotId, FieldError, GameSession, GameSessionStatus, InventoryLine, ItemDefinition,
     ItemId, JoinPolicy, JournalCategory, JournalEntry, JournalEntryId, JournalStatus,
-    JournalVisibility, LogEntryId, MembershipStatus, PlayerCounts, RankId, RankScaleId, Role,
-    RollVisibility, SheetFields, StatDefinition, StatId, StatLine, StatSheet, User, UserId,
+    JournalVisibility, LogEntryId, MembershipStatus, MusicId, PlayerCounts, RankId, RankScaleId,
+    Role, RollVisibility, SheetFields, StatDefinition, StatId, StatLine, StatSheet, User, UserId,
 };
 use jdr_core::{
     Bond, CharacterDraft, CharacterKind, CharacterRole, EventDecision, Faction, FactionRelation,
@@ -240,6 +240,28 @@ pub mod routes {
     /// campagne.
     pub fn campaign_ambiance(id: impl std::fmt::Display) -> String {
         format!("{CAMPAIGNS}/{id}/ambiance")
+    }
+
+    /// Musiques d'une campagne, côté MJ : liste (`GET`) et envoi d'un
+    /// fichier (`POST`, le fichier tel quel en corps, son titre en
+    /// paramètre `title`).
+    pub fn campaign_music(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/music")
+    }
+
+    /// Une musique d'une campagne, côté MJ : nouveau titre (`PUT`), retrait
+    /// (`DELETE`).
+    pub fn campaign_music_track(
+        campaign: impl std::fmt::Display,
+        music: impl std::fmt::Display,
+    ) -> String {
+        format!("{CAMPAIGNS}/{campaign}/music/{music}")
+    }
+
+    /// Le fichier d'une musique : au MJ de la campagne, et aux joueurs
+    /// acceptés tant qu'elle est diffusée. Requêtes `Range` acceptées.
+    pub fn music_file(id: impl std::fmt::Display) -> String {
+        format!("/api/music/{id}")
     }
 
     /// Journal de la campagne, côté MJ : lecture et publication (`GET`,
@@ -1241,11 +1263,17 @@ pub struct JournalRecipient {
     pub name: String,
 }
 
-/// Choix du MJ : la piste de la banque à diffuser, ou `None` pour couper la
-/// musique.
+/// Choix du MJ : la musique de la campagne à diffuser (depuis le début, même
+/// si c'était déjà elle), ou `None` pour couper la musique.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AmbianceChange {
-    pub track: Option<String>,
+    pub music: Option<MusicId>,
+}
+
+/// Nouveau titre d'une musique.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MusicRename {
+    pub title: String,
 }
 
 /// Le journal d'une campagne, tel que le lit le MJ ou un joueur.

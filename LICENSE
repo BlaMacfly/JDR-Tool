@@ -4,8 +4,8 @@ Version 1.0 du 10 décembre 2026
 Copyright (c) 2026 BlaMacfly. Tous droits réservés.
 
 Le « Logiciel » désigne JDR Tool : son code source, sa documentation, ses
-fichiers de construction, ses images, ses sons et ses musiques, ainsi que les
-versions compilées publiées par l'auteur.
+fichiers de construction, ses images et ses sons, ainsi que les versions
+compilées publiées par l'auteur.
 
 
 1. Ce qui est permis
@@ -37,8 +37,8 @@ versions compilées publiées par l'auteur.
    c. Modifier le Logiciel, le traduire, l'adapter ou en créer une œuvre
       dérivée.
 
-   d. Extraire les sons, les musiques, les images ou le logo pour les utiliser
-      hors du Logiciel, ou les diffuser séparément.
+   d. Extraire les sons, les images ou le logo pour les utiliser hors du
+      Logiciel, ou les diffuser séparément.
 
    e. Vendre, louer ou sous-licencier le Logiciel, ou un accès à celui-ci.
 
@@ -54,10 +54,14 @@ versions compilées publiées par l'auteur.
 
 4. Sons et musiques
 
-   Les effets sonores et les musiques d'ambiance du Logiciel ont été générés
-   avec ElevenLabs. Ils ne sont fournis que pour être utilisés dans le
-   Logiciel, restent soumis aux conditions d'utilisation d'ElevenLabs, et ne
-   peuvent être ni extraits, ni réutilisés, ni redistribués séparément.
+   Les effets sonores du Logiciel ont été générés avec ElevenLabs. Ils ne sont
+   fournis que pour être utilisés dans le Logiciel, restent soumis aux
+   conditions d'utilisation d'ElevenLabs, et ne peuvent être ni extraits, ni
+   réutilisés, ni redistribués séparément.
+
+   Le Logiciel ne fournit aucune musique. Les musiques qu'un utilisateur
+   ajoute à ses campagnes ne font pas partie du Logiciel : il lui appartient
+   d'avoir le droit de les utiliser et de les faire entendre.
 
 
 5. Composants de tiers
