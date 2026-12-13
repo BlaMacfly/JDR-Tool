@@ -25,6 +25,7 @@ use crate::pages::factions::FactionsPanel;
 use crate::pages::history::CampaignHistoryPanel;
 use crate::pages::items::ItemsPanel;
 use crate::pages::journal::{JournalPanel, JournalSide};
+use crate::pages::library::ContentPacksPanel;
 use crate::pages::magic::{MagicPanel, StatesPanel};
 use crate::pages::maps::MapsPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
@@ -394,6 +395,7 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
                 </div>
             </form>
             <CampaignPacksPanel campaign=initial.id />
+            <ContentPacksPanel campaign=initial.id />
             </div>
 
             <aside class="campaign-side">

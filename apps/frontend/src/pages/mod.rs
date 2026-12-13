@@ -12,6 +12,7 @@ pub mod home;
 pub mod inventory;
 pub mod items;
 pub mod journal;
+pub mod library;
 pub mod magic;
 pub mod map_bench;
 pub mod maps;

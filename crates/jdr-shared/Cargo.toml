@@ -13,6 +13,7 @@ jdr-core.workspace = true
 jdr-dice.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 serde.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -28,6 +28,7 @@ pub mod magic;
 pub mod maps;
 pub mod membership;
 pub mod notification;
+pub mod pack;
 pub mod rules;
 pub mod session;
 pub mod sheet;
@@ -76,6 +77,7 @@ pub use maps::{
 };
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use notification::{Notification, NotificationDraft};
+pub use pack::{ContentPack, PackContents, PackManifest};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
 pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};
 pub use society::{

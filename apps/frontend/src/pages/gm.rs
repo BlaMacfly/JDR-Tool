@@ -69,6 +69,7 @@ fn CampaignList() -> impl IntoView {
                 <div class="form-actions">
                     <A href="/mj/reglages" attr:class="button">"Réglages"</A>
                     <A href="/mj/sauvegardes" attr:class="button">"Sauvegardes"</A>
+                    <A href="/mj/packs" attr:class="button">"Packs de contenu"</A>
                     <FilePicker
                         label="Importer"
                         accept=".json,application/json"

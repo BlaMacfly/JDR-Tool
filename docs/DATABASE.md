@@ -953,6 +953,43 @@ Messages courts du MJ à la table ou à un joueur (migration
 - Au-delà de 200 par campagne, les plus anciens s'effacent.
 - Les notifications ne font pas partie de l'export d'une campagne.
 
+### `content_packs` et `campaign_content_packs`
+
+Packs de contenu (règles et personnages à partager, voir
+[PACK_FORMAT.md](PACK_FORMAT.md)), migration `0019_content_packs.sql`.
+
+`content_packs` est la bibliothèque du serveur : le fichier tel qu'il a été
+reçu, et de quoi le présenter sans le relire.
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | identifiant du pack (`pack.id` du fichier) |
+| `name`, `version`, `author`, `description`, `license` | TEXT | nom non vide | manifeste |
+| `contents` | TEXT | | ce que contient le pack, en JSON (nombre d'objets, de créatures…) |
+| `byte_size` | INTEGER | > 0 | taille du fichier |
+| `data` | BLOB (BYTEA) | | le fichier |
+| `installed_at` | TEXT | | date d'ajout |
+
+- Au plus 200 packs. Ranger un pack de même identifiant remplace l'ancien
+  (nouvelle version).
+- Un pack rangé est revérifié à chaque usage : une version antérieure du
+  programme a pu le ranger.
+
+`campaign_content_packs` note les packs ajoutés à une campagne (ou dont elle
+est issue).
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `campaign_id` | TEXT | → `campaigns`, cascade ; clé primaire avec `pack_id` | campagne |
+| `pack_id` | TEXT | sans lien vers `content_packs` | pack |
+| `name`, `version` | TEXT | | nom et version au moment de l'ajout |
+| `applied_at` | TEXT | | date du dernier ajout |
+
+- Un pack retiré de la bibliothèque reste noté ici, et ce qu'il a apporté
+  reste dans la campagne : l'ajout copie, il ne lie pas.
+- Ni la bibliothèque ni cette liste ne font partie de l'export d'une
+  campagne ; les sauvegardes contiennent les deux.
+
 ## Sauvegardes
 
 La base contient tout, images comprises. Les sauvegardes sont des **fichiers

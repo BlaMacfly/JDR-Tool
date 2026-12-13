@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use jdr_core::export::{ExportHeader, IMPORT_MAX_BYTES, export_file_name};
+use jdr_core::export::{ExportHeader, ExportedImage, IMPORT_MAX_BYTES, export_file_name};
 use jdr_core::maps::tile_pixels;
 use jdr_core::{Campaign, CampaignExport, ChangeAction, ImportError};
 use jdr_db::{NewChange, NewImage};
@@ -36,7 +36,7 @@ pub fn routes() -> Router<AppState> {
         )
 }
 
-fn generator() -> String {
+pub(super) fn generator() -> String {
     format!("JDR Tool {}", env!("CARGO_PKG_VERSION"))
 }
 
@@ -78,7 +78,7 @@ async fn export(
         .into_response())
 }
 
-fn import_error(error: ImportError) -> AppError {
+pub(super) fn import_error(error: ImportError) -> AppError {
     field_error(FILE_FIELD, &error.to_string())
 }
 
@@ -101,12 +101,16 @@ fn parse(body: &[u8]) -> Result<CampaignExport, ImportError> {
 /// Vérifie les images utilisées par l'export : base64, empreinte, format réel.
 fn checked_images(export: &CampaignExport) -> Result<HashMap<String, NewImage>, ImportError> {
     let used = export.used_images();
+    decoded_images(&export.images, |sha256| used.contains(sha256))
+}
+
+/// Décode et vérifie les images `exported` utilisées (`used`).
+pub(super) fn decoded_images(
+    exported: &[ExportedImage],
+    used: impl Fn(&str) -> bool,
+) -> Result<HashMap<String, NewImage>, ImportError> {
     let mut images = HashMap::new();
-    for exported in export
-        .images
-        .iter()
-        .filter(|image| used.contains(image.sha256.as_str()))
-    {
+    for exported in exported.iter().filter(|image| used(&image.sha256)) {
         let short = &exported.sha256[..12];
         let data = BASE64.decode(&exported.data).map_err(|_| {
             ImportError::Invalid(format!("Image {short}… : contenu base64 invalide."))
@@ -153,12 +157,11 @@ fn check_tiles(
     Ok(())
 }
 
-async fn import(
-    State(state): State<AppState>,
-    Gm(gm): Gm,
-    headers: HeaderMap,
+/// Le fichier JSON envoyé dans le corps d'une requête (export ou pack).
+pub(super) fn json_file(
+    headers: &HeaderMap,
     body: Result<Bytes, BytesRejection>,
-) -> ApiResult<(StatusCode, ApiJson<Campaign>)> {
+) -> ApiResult<Bytes> {
     // Comme pour toute écriture : un type JSON, que le navigateur ne laisse pas
     // envoyer d'un autre site sans contrôle préalable.
     let is_json = headers
@@ -168,10 +171,10 @@ async fn import(
         .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"));
     if !is_json {
         return Err(AppError::BadRequest(
-            "Envoyez le fichier d'export (en-tête Content-Type: application/json).".into(),
+            "Envoyez le fichier (en-tête Content-Type: application/json).".into(),
         ));
     }
-    let body = body.map_err(|rejection| {
+    body.map_err(|rejection| {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
             field_error(
                 FILE_FIELD,
@@ -183,8 +186,16 @@ async fn import(
         } else {
             AppError::BadRequest(format!("Fichier illisible : {}", rejection.body_text()))
         }
-    })?;
+    })
+}
 
+async fn import(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> ApiResult<(StatusCode, ApiJson<Campaign>)> {
+    let body = json_file(&headers, body)?;
     let export = parse(&body)
         .and_then(CampaignExport::validated)
         .map_err(import_error)?;

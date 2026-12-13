@@ -7,6 +7,8 @@ comprises. Il s'importe sur n'importe quel serveur JDR Tool (espace MJ, bouton
 
 Le format est défini par `crates/jdr-core/src/export.rs` ; ce document le
 décrit pour qui voudrait lire ou produire ces fichiers avec un autre outil.
+Les [packs de contenu](PACK_FORMAT.md) (règles et personnages à partager
+d'une campagne à l'autre) en reprennent les structures.
 
 ## En bref
 

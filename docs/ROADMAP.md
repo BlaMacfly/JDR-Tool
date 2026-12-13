@@ -454,5 +454,18 @@ des conteneurs avec affichage virtuel, Chromium et WebView2.
 
 - ⬜ Campagne de tests complète, optimisation, audit de sécurité
 - ⬜ Documentation utilisateur
-- ⬜ Bases techniques des extensions et packs de contenu
+- ✅ Bases techniques des extensions et packs de contenu
+  - format de pack (`jdr-tool/pack`, [PACK_FORMAT.md](PACK_FORMAT.md)) :
+    manifeste (identifiant stable, version, auteur, licence), règles et
+    personnages non joueurs, images ; refus expliqués (export de campagne,
+    version plus récente, personnage joueur)
+  - bibliothèque du serveur (page « Packs de contenu » de l'espace MJ) :
+    ajouter un fichier, télécharger, retirer, créer une campagne à partir
+    d'un pack
+  - dans une campagne : ajouter un pack (fusion par nom, rapport de ce qui
+    est ajouté, gardé, renommé ; un second ajout ne duplique rien) et faire
+    un pack de ses règles et des PNJ, créatures et modèles choisis
+  - l'import d'une campagne passe par la même fusion (décision 30)
+  - pas encore : packs d'univers et de cartes, choix élément par élément,
+    boutique ; aucune extension de code
 - ⬜ Vérification de l'expérience utilisateur de bout en bout

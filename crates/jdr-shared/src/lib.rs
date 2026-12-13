@@ -49,6 +49,9 @@ pub mod routes {
     pub const AUTH_PLAYER_RECONNECT: &str = "/api/auth/player/reconnect";
 
     pub const CAMPAIGN_IMPORT: &str = "/api/campaigns/import";
+    /// Bibliothèque des packs de contenu du serveur (règles et
+    /// personnages, à ne pas confondre avec les packs de ressources).
+    pub const LIBRARY: &str = "/api/library";
     pub const SERVER_HISTORY: &str = "/api/history";
     pub const BACKUPS: &str = "/api/backups";
     pub const NETWORK: &str = "/api/network";
@@ -101,6 +104,33 @@ pub mod routes {
 
     pub fn campaign_export(id: impl std::fmt::Display) -> String {
         format!("/api/campaigns/{id}/export")
+    }
+
+    /// Un pack de contenu de la bibliothèque (`DELETE` le retire).
+    pub fn library_pack(id: impl std::fmt::Display) -> String {
+        format!("{LIBRARY}/{id}")
+    }
+
+    /// Le fichier d'un pack de contenu, à télécharger.
+    pub fn library_pack_file(id: impl std::fmt::Display) -> String {
+        format!("{LIBRARY}/{id}/file")
+    }
+
+    /// `POST` : une nouvelle campagne à partir d'un pack de contenu.
+    pub fn library_pack_campaign(id: impl std::fmt::Display) -> String {
+        format!("{LIBRARY}/{id}/campaign")
+    }
+
+    /// Packs de contenu ajoutés à une campagne (`GET`) ; `POST` en ajoute
+    /// un.
+    pub fn campaign_content(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/content")
+    }
+
+    /// `POST` : un pack de contenu fait des règles et de personnages de la
+    /// campagne, ajouté à la bibliothèque.
+    pub fn campaign_content_pack(id: impl std::fmt::Display) -> String {
+        format!("/api/campaigns/{id}/content/pack")
     }
 
     pub fn campaign_history(id: impl std::fmt::Display) -> String {
@@ -1900,4 +1930,34 @@ pub struct ProfileUpdate {
     pub profile: jdr_core::CharacterProfile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<jdr_core::CharacterProfile>,
+}
+
+// --- Packs de contenu ---
+
+pub use jdr_core::pack::{AppliedPack, LibraryPack, PackReport};
+
+/// Ajouter un pack de la bibliothèque à une campagne.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApplyPackRequest {
+    pub pack: uuid::Uuid,
+}
+
+/// Faire un pack des règles d'une campagne et de certains de ses personnages
+/// (PNJ, créatures, modèles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackExportRequest {
+    /// L'identifiant d'un pack existant, pour en publier une nouvelle
+    /// version ; absent : un nouveau pack.
+    #[serde(default)]
+    pub id: Option<uuid::Uuid>,
+    pub name: String,
+    pub version: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub characters: Vec<CharacterId>,
 }

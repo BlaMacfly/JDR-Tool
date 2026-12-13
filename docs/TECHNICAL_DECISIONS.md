@@ -1204,7 +1204,7 @@ la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
   le destinataire seulement, et reste lisible ensuite.
 
 **Pourquoi pas des événements chargés de données**, avec un journal numéroté
-où le client demande ce qu'il a manqué (piste d'origine, §30) ? Il aurait fallu,
+où le client demande ce qu'il a manqué (piste d'origine, §31) ? Il aurait fallu,
 pour chaque type de changement, une version des données par lecteur (MJ,
 joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
 visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
@@ -1376,7 +1376,57 @@ un fichier de réglages ([INSTALLATION_SERVEUR.md](INSTALLATION_SERVEUR.md)).
 - Écouter sur le port 443 demande, sous Linux, le droit
   `CAP_NET_BIND_SERVICE` (donné par le service systemd du guide).
 
-## 30. Décisions ouvertes
+## 30. Packs de contenu : fusion par nom
+
+**Décision.**
+
+- Un pack de contenu ([PACK_FORMAT.md](PACK_FORMAT.md)) reprend les
+  structures de l'export d'une campagne (règles et personnages désignés par
+  leur place), précédées d'un **manifeste** : identifiant stable, nom,
+  version, auteur, licence. Le format a son propre nom (`jdr-tool/pack`) et
+  sa propre version.
+- La bibliothèque est dans la base (table `content_packs`), avec le fichier
+  tel qu'il a été reçu : elle suit les sauvegardes et fonctionne de la même
+  façon sous SQLite et PostgreSQL.
+- Ajouter un pack à une campagne **fusionne par nom** : ce que la campagne a
+  déjà est gardé tel quel, le reste est créé ; un nom pris par un élément de
+  forme différente donne « Nom (Pack) ». Les éléments ajoutés copient le
+  pack : aucun lien ne reste, retirer le pack ne retire rien.
+- L'import d'une campagne entière passe par la même fusion, dans une
+  campagne vide : un seul code pour recréer des règles à partir d'un fichier.
+- Un pack fait depuis une campagne en reprend **toutes** les règles, et les
+  personnages non joueurs choisis, sans leur lieu.
+
+**Pourquoi.** Le cahier des charges demande des « bases techniques » pour
+partager modules, bestiaires et systèmes de règles, et pour une future
+boutique d'extensions, sans la développer. Le manifeste (identifiant stable,
+version, licence) est ce qu'une boutique devra lister et mettre à jour. La
+fusion par nom est ce qu'attend un MJ qui ajoute un bestiaire : ne pas
+dupliquer sa « Force », ne rien casser de ce qu'il a réglé.
+
+**Écarté.**
+
+- *Lier la campagne au pack* (mises à jour propagées) : une modification du
+  MJ dans sa campagne serait écrasée, ou bloquerait la mise à jour ; c'est un
+  gestionnaire de versions, pas une base technique.
+- *Choisir élément par élément ce qu'on ajoute* : utile plus tard ; le
+  rapport (ajouté, gardé, renommé) le permettra sans changer le format.
+- *Packs d'univers (lieux, cartes, factions)* : leurs références croisées
+  (lieux parents, jetons de carte, membres de factions) demandent une fusion
+  bien plus délicate ; l'export de campagne couvre déjà le partage d'un monde
+  entier. Une version suivante du format pourra les ajouter.
+- *Extensions de code* (scripts) : aucune exécution de code venu d'un
+  fichier, par sécurité.
+
+**Ce que ça coûte.**
+
+- Deux éléments de même nom et de même forme sont considérés comme le même :
+  une « Épée » du pack aux effets différents de celle de la campagne n'est
+  pas ajoutée (elle figure dans « gardé » du rapport).
+- Un pack fait d'une campagne reprend toutes ses règles, même celles que ses
+  personnages n'utilisent pas.
+
+## 31. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1421,7 +1471,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 31. Risques techniques identifiés
+## 32. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

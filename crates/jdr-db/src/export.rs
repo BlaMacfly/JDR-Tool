@@ -15,17 +15,14 @@ use jdr_core::export::{
     ExportedRules, ExportedScale, ExportedSchool, ExportedSession, ExportedSlot, ExportedSpell,
     ExportedStat, ExportedState, ExportedTile, ExportedWorld,
 };
-use jdr_core::magic::{
-    CharacterMagic, CharacterSchool, CharacterSpell, MagicSchool, SchoolDraft, Spell,
-};
-use jdr_core::rules::{PlacedCondition, RuleCatalog};
-use jdr_core::states::{CharacterState, StateDefinition};
+use jdr_core::magic::{CharacterMagic, CharacterSchool, CharacterSpell};
+use jdr_core::rules::RuleCatalog;
+use jdr_core::states::CharacterState;
 use jdr_core::{
     AbilityId, BackgroundState, Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId,
-    ElementDraft, EquipmentSlotId, GameSessionId, GameSessionStatus, InventoryEntryId, ItemDraft,
-    ItemId, JournalEntryId, LayerDraft, LayersDraft, LocationDraft, LocationId, MapDraft,
-    MapElementId, MapId, RankDraft, RankId, RankScaleDraft, RankScaleId, StatId, StatModifier,
-    StatSheet, User,
+    ElementDraft, EquipmentSlotId, GameSessionId, GameSessionStatus, InventoryEntryId, ItemId,
+    JournalEntryId, LayerDraft, LayersDraft, LocationDraft, LocationId, MapDraft, MapElementId,
+    MapId, RankId, RankScaleId, StatId, StatSheet, User,
 };
 use jdr_core::{SchoolId, SpellId, StateId};
 use sqlx::AnyConnection;
@@ -36,28 +33,22 @@ use crate::campaigns::{
     CampaignRow, campaign_columns, fields_json, is_unique_violation_on, random_access_code,
 };
 use crate::characters::sheet_json;
-use crate::convert::{
-    corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp, store_rule,
-};
+use crate::content_packs::{PackError, merge_rules};
+use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, parse_timestamp};
 use crate::dice::dice_rules_of;
 use crate::export_society::{exported_role, import_roles, import_society, society_of};
 use crate::history::{NewChange, insert_change, known_actions};
-use crate::inventory::{
-    insert_item, insert_slot, inventory_of, items_of, seed_default_slots, slots_of,
-};
+use crate::inventory::{inventory_of, items_of, seed_default_slots, slots_of};
 use crate::journal::{JournalReader, journal_of};
 use crate::magic::{
-    character_magic_of, insert_school, insert_spell, schools_of, seed_default_schools, spells_of,
-    write_character_magic,
+    character_magic_of, schools_of, seed_default_schools, spells_of, write_character_magic,
 };
 use crate::maps::{
     elements_of, fog_of, insert_element, insert_map, insert_tile, layers_of, maps_of, tiles_of,
 };
 use crate::sql::{self, Flag};
-use crate::states::{
-    character_states_of, insert_state, seed_default_states, states_of, write_character_states,
-};
-use crate::stats::{character_stats_of, insert_scale, seed_default_sheet, stat_sheet_of};
+use crate::states::{character_states_of, seed_default_states, states_of, write_character_states};
+use crate::stats::{character_stats_of, seed_default_sheet, stat_sheet_of};
 use crate::world::{
     insert_location, insert_location_type, insert_neighbor, location_types_of, locations_of,
     seed_default_location_types,
@@ -172,16 +163,16 @@ fn rank_place(
 
 /// Identifiants donnés à l'import aux règles du fichier, par place.
 #[derive(Default)]
-struct ImportedRules {
+pub(crate) struct ImportedRules {
     /// Chaque échelle et ses rangs, du plus bas au plus haut.
-    scales: Vec<(RankScaleId, Vec<RankId>)>,
-    stats: Vec<StatId>,
-    abilities: Vec<AbilityId>,
-    slots: Vec<EquipmentSlotId>,
-    items: Vec<ItemId>,
-    schools: Vec<SchoolId>,
-    spells: Vec<SpellId>,
-    states: Vec<StateId>,
+    pub scales: Vec<(RankScaleId, Vec<RankId>)>,
+    pub stats: Vec<StatId>,
+    pub abilities: Vec<AbilityId>,
+    pub slots: Vec<EquipmentSlotId>,
+    pub items: Vec<ItemId>,
+    pub schools: Vec<SchoolId>,
+    pub spells: Vec<SpellId>,
+    pub states: Vec<StateId>,
 }
 
 /// Élément désigné par le fichier, déjà validé ([`CampaignExport::validated`]).
@@ -191,25 +182,9 @@ pub(crate) fn imported<T: Copy>(list: &[T], place: usize, context: &'static str)
         .ok_or_else(|| corrupt(context, place.to_string()))
 }
 
-/// Les éléments `all` lus en base, remis dans l'ordre du fichier (`ids`).
-fn in_file_order<K: PartialEq, T>(
-    ids: &[K],
-    all: Vec<(K, T)>,
-    context: &'static str,
-) -> DbResult<Vec<T>> {
-    let mut all: Vec<_> = all.into_iter().map(Some).collect();
-    ids.iter()
-        .map(|id| {
-            all.iter_mut()
-                .find(|entry| entry.as_ref().is_some_and(|(found, _)| found == id))
-                .and_then(Option::take)
-                .map(|(_, value)| value)
-                .ok_or_else(|| corrupt(context, "élément importé introuvable"))
-        })
-        .collect()
-}
-
-/// Écrit les règles d'un export dans la campagne `campaign`.
+/// Écrit les règles d'un export dans la campagne `campaign`, neuve : la
+/// fusion des packs de contenu, dans une campagne vide, ne garde ni ne
+/// renomme rien.
 async fn import_rules(
     conn: &mut AnyConnection,
     campaign: CampaignId,
@@ -225,300 +200,12 @@ async fn import_rules(
         .execute(&mut *conn)
         .await?;
 
-    let mut done = ImportedRules::default();
-    for scale in &rules.scales {
-        let draft = RankScaleDraft {
-            name: scale.name.clone(),
-            ranks: scale
-                .ranks
-                .iter()
-                .map(|rank| RankDraft {
-                    id: None,
-                    name: rank.name.clone(),
-                    description: rank.description.clone(),
-                    color: rank.color.clone(),
-                    icon: rank.icon.clone(),
-                    progression: rank.progression.clone(),
-                    // Écrite à la fin de l'import, une fois tout le catalogue
-                    // en place.
-                    condition: None,
-                    value: rank.value,
-                })
-                .collect(),
-        };
-        done.scales
-            .push(insert_scale(conn, campaign, &draft).await?);
-    }
-    let scale_id = |place: usize| -> DbResult<RankScaleId> {
-        done.scales
-            .get(place)
-            .map(|(id, _)| *id)
-            .ok_or_else(|| corrupt("export.rules.scales", place.to_string()))
+    let done = match merge_rules(conn, campaign, rules, images, "").await {
+        Ok(merged) => merged.done,
+        Err(PackError::Db(error)) => return Err(error),
+        // Un export validé respecte les limites d'une campagne.
+        Err(PackError::Refused(message)) => return Err(corrupt("export.rules", message)),
     };
-
-    for (position, stat) in rules.stats.iter().enumerate() {
-        let id = StatId::new();
-        sql::query(
-            "INSERT INTO stat_definitions \
-             (id, campaign_id, scale_id, position, name, description) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(id.to_string())
-        .bind(campaign.to_string())
-        .bind(scale_id(stat.scale)?.to_string())
-        .bind(position as i64)
-        .bind(&stat.name)
-        .bind(&stat.description)
-        .execute(&mut *conn)
-        .await?;
-        done.stats.push(id);
-    }
-
-    let now = now();
-    for ability in &rules.abilities {
-        let id = AbilityId::new();
-        let scale = ability.scale.map(scale_id).transpose()?;
-        sql::query(
-            "INSERT INTO ability_definitions \
-                 (id, campaign_id, kind, name, description, scale_id, open_to_players, \
-                  created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(id.to_string())
-        .bind(campaign.to_string())
-        .bind(ability.kind.code())
-        .bind(&ability.name)
-        .bind(&ability.description)
-        .bind(scale.map(|scale| scale.to_string()))
-        .bind(ability.open_to_players)
-        .bind(&now)
-        .bind(&now)
-        .execute(&mut *conn)
-        .await?;
-        done.abilities.push(id);
-    }
-
-    for (position, slot) in rules.slots.iter().enumerate() {
-        done.slots
-            .push(insert_slot(conn, campaign, position, &slot.name, slot.capacity).await?);
-    }
-
-    for item in &rules.items {
-        let id = ItemId::new();
-        let draft = ItemDraft {
-            category: item.category,
-            name: item.name.clone(),
-            description: item.description.clone(),
-            rarity: item.rarity,
-            weight: item.weight,
-            value: item.value,
-            properties: item.properties.clone(),
-            effects: item.effects.clone(),
-            conditions: item.conditions.clone(),
-            slots: item
-                .slots
-                .iter()
-                .map(|&place| imported(&done.slots, place, "export.rules.slots"))
-                .collect::<DbResult<_>>()?,
-            modifiers: item
-                .modifiers
-                .iter()
-                .map(|modifier| {
-                    Ok(StatModifier {
-                        stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
-                        ranks: modifier.ranks,
-                        value: modifier.value,
-                    })
-                })
-                .collect::<DbResult<_>>()?,
-            grants: item
-                .grants
-                .iter()
-                .map(|&place| imported(&done.abilities, place, "export.rules.abilities"))
-                .collect::<DbResult<_>>()?,
-        };
-        insert_item(conn, campaign, id, &draft).await?;
-        if let Some(key) = &item.image {
-            let asset = insert_image(conn, campaign, image_for(images, key)?).await?;
-            sql::query("UPDATE item_definitions SET image_id = ? WHERE id = ?")
-                .bind(asset.to_string())
-                .bind(id.to_string())
-                .execute(&mut *conn)
-                .await?;
-        }
-        done.items.push(id);
-    }
-
-    // États.
-    let mut states = Vec::new();
-    for state in rules.states.iter().flatten() {
-        let definition = StateDefinition {
-            id: StateId::new(),
-            kind: state.kind,
-            name: state.name.clone(),
-            icon: state.icon.clone(),
-            color: state.color.clone(),
-            description: state.description.clone(),
-            duration: state.duration.clone(),
-            modifiers: state
-                .modifiers
-                .iter()
-                .map(|modifier| {
-                    Ok(StatModifier {
-                        stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
-                        ranks: modifier.ranks,
-                        value: modifier.value,
-                    })
-                })
-                .collect::<DbResult<_>>()?,
-        };
-        insert_state(conn, campaign, &definition).await?;
-        done.states.push(definition.id);
-        states.push(definition);
-    }
-
-    // Écoles, leurs conditions d'accès ensuite (elles peuvent désigner une
-    // école plus loin dans la liste).
-    let mut schools = Vec::new();
-    for school in rules.schools.iter().flatten() {
-        let draft = SchoolDraft {
-            name: school.name.clone(),
-            family: school.family.clone(),
-            description: school.description.clone(),
-            origin: school.origin.clone(),
-            rules: school.rules.clone(),
-            scale: school.scale.map(scale_id).transpose()?,
-            stat: school
-                .stat
-                .map(|place| imported(&done.stats, place, "export.rules.stats"))
-                .transpose()?,
-            access: None,
-            access_note: school.access_note.clone(),
-        };
-        let image = match &school.image {
-            Some(key) => Some(insert_image(conn, campaign, image_for(images, key)?).await?),
-            None => None,
-        };
-        let id = insert_school(conn, campaign, &draft, image).await?;
-        done.schools.push(id);
-        schools.push(MagicSchool {
-            id,
-            name: draft.name,
-            family: draft.family,
-            description: draft.description,
-            origin: draft.origin,
-            rules: draft.rules,
-            image,
-            scale: draft.scale,
-            stat: draft.stat,
-            access: None,
-            access_note: draft.access_note,
-        });
-    }
-
-    // Le catalogue, dans l'ordre du fichier, pour traduire les conditions.
-    let sheet = stat_sheet_of(conn, campaign).await?;
-    let abilities = in_file_order(
-        &done.abilities,
-        abilities_of(conn, campaign)
-            .await?
-            .into_iter()
-            .map(|a| (a.id, a))
-            .collect(),
-        "ability_definitions.id",
-    )?;
-    let items = in_file_order(
-        &done.items,
-        items_of(conn, campaign)
-            .await?
-            .into_iter()
-            .map(|i| (i.id, i))
-            .collect(),
-        "item_definitions.id",
-    )?;
-    let catalog = RuleCatalog {
-        sheet: &sheet,
-        abilities: &abilities,
-        schools: &schools,
-        items: &items,
-        states: &states,
-    };
-    let condition = |placed: &PlacedCondition, context: &'static str| {
-        catalog
-            .unplace_condition(placed)
-            .map_err(|message| corrupt(context, message))
-    };
-
-    for (school, id) in rules.schools.iter().flatten().zip(&done.schools) {
-        if let Some(access) = &school.access {
-            let access = condition(access, "export.rules.schools.access")?;
-            sql::query("UPDATE magic_schools SET access = ? WHERE id = ?")
-                .bind(store_rule(Some(&access)))
-                .bind(id.to_string())
-                .execute(&mut *conn)
-                .await?;
-        }
-    }
-
-    // Sorts.
-    for spell in &rules.spells {
-        let school = imported(&done.schools, spell.school, "export.rules.schools")?;
-        let scale = schools[spell.school].scale;
-        let rank = spell
-            .rank
-            .map(|place| {
-                scale
-                    .and_then(|scale| sheet.scale(scale))
-                    .and_then(|scale| scale.ranks.get(place))
-                    .map(|rank| rank.id)
-                    .ok_or_else(|| corrupt("export.rules.spells.rank", place.to_string()))
-            })
-            .transpose()?;
-        let value = Spell {
-            id: SpellId::new(),
-            school,
-            name: spell.name.clone(),
-            icon: spell.icon.clone(),
-            description: spell.description.clone(),
-            rank,
-            cost: spell.cost.clone(),
-            range: spell.range.clone(),
-            duration: spell.duration.clone(),
-            casting_time: spell.casting_time.clone(),
-            effect: spell.effect.clone(),
-            roll: spell
-                .roll
-                .as_ref()
-                .map(|formula| {
-                    catalog
-                        .unplace_formula(formula)
-                        .map_err(|message| corrupt("export.rules.spells.roll", message))
-                })
-                .transpose()?,
-            conditions: spell
-                .conditions
-                .as_ref()
-                .map(|c| condition(c, "export.rules.spells.conditions"))
-                .transpose()?,
-            restrictions: spell.restrictions.clone(),
-        };
-        insert_spell(conn, campaign, &value).await?;
-        done.spells.push(value.id);
-    }
-
-    // Conditions des rangs, qui peuvent tout désigner.
-    for (scale, (_, ranks)) in rules.scales.iter().zip(&done.scales) {
-        for (rank, id) in scale.ranks.iter().zip(ranks) {
-            if let Some(placed) = &rank.condition {
-                let rule = condition(placed, "export.rules.scales.ranks.condition")?;
-                sql::query("UPDATE ranks SET condition = ? WHERE id = ?")
-                    .bind(store_rule(Some(&rule)))
-                    .bind(id.to_string())
-                    .execute(&mut *conn)
-                    .await?;
-            }
-        }
-    }
 
     // Fichier antérieur à la magie : écoles et états de départ.
     if rules.schools.is_none() {
@@ -532,7 +219,7 @@ async fn import_rules(
 
 /// Écrit la fiche (statistiques, capacités, inventaire) d'un personnage
 /// importé.
-async fn import_sheet(
+pub(crate) async fn import_sheet(
     conn: &mut AnyConnection,
     campaign: CampaignId,
     character: CharacterId,
@@ -659,6 +346,15 @@ impl Database {
         id: CampaignId,
         generator: &str,
     ) -> DbResult<CampaignExport> {
+        Ok(self.export_campaign_with_ids(id, generator).await?.0)
+    }
+
+    /// L'export, et l'identifiant de chaque personnage exporté, dans l'ordre.
+    pub(crate) async fn export_campaign_with_ids(
+        &self,
+        id: CampaignId,
+        generator: &str,
+    ) -> DbResult<(CampaignExport, Vec<CharacterId>)> {
         let mut tx = self.pool.begin().await?;
         let campaign: Campaign = sql::query_as::<CampaignRow>(concat!(
             "SELECT ",
@@ -1125,7 +821,7 @@ impl Database {
         .await?;
         tx.commit().await?;
 
-        Ok(CampaignExport {
+        let export = CampaignExport {
             format: EXPORT_FORMAT.into(),
             version: EXPORT_VERSION,
             exported_at: chrono::Utc::now(),
@@ -1148,7 +844,8 @@ impl Database {
             world: Some(world),
             society: Some(society),
             images: images.exported,
-        })
+        };
+        Ok((export, character_ids))
     }
 
     /// Crée une campagne à partir d'un export **déjà validé**

@@ -157,6 +157,9 @@ actions! {
     RemoteOpened => "remote_opened", "connexion à distance ouverte";
     RemoteClosed => "remote_closed", "connexion à distance fermée";
     PacksChanged => "packs_changed", "packs de ressources de la campagne modifiés";
+    ContentPackInstalled => "content_pack_installed", "pack de contenu ajouté à la bibliothèque";
+    ContentPackRemoved => "content_pack_removed", "pack de contenu retiré de la bibliothèque";
+    ContentPackApplied => "content_pack_applied", "pack de contenu ajouté à la campagne";
 }
 
 /// Une entrée de l'historique.

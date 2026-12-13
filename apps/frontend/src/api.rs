@@ -188,7 +188,7 @@ pub async fn put_blob(path: &str, blob: &web_sys::Blob) -> Result<(), ClientErro
 
 /// Un refus qui porte sur le fichier envoyé (champ `image` ou `file`) : son
 /// message est la vraie raison, à montrer telle quelle.
-fn field_reason(error: ClientError) -> ClientError {
+pub fn field_reason(error: ClientError) -> ClientError {
     match error.fields.first() {
         Some(field) => ClientError {
             message: field.message.clone(),
