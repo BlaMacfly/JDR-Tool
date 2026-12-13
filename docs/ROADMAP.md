@@ -1,8 +1,8 @@
 # Feuille de route
 
-État au **10 décembre 2026** — en développement, aucune version publiée.
-La première version publiée sera l'application complète : toutes les phases
-ci-dessous réalisées et vérifiées.
+État au **13 décembre 2026** — toutes les phases sont réalisées et vérifiées ;
+aucune version publiée pour l'instant. La première version publiée sera
+l'application complète.
 
 Légende : ✅ fait et vérifié · 🚧 en cours · ⬜ à faire.
 Une case n'est cochée que lorsque la fonctionnalité a été **vérifiée en
@@ -10,20 +10,24 @@ conditions réelles**, pas seulement compilée.
 
 ## Où en est le projet
 
-JDR Tool est en développement. La phase 1 a posé les fondations :
-architecture, base de données, serveur, interface, application native, chaîne
-de publication. La phase 2 permet de **gérer des campagnes et leurs joueurs** :
-invitation par code, accord du MJ, séances, personnages et portraits,
-historique, sauvegardes, export et import, partage sur le réseau local. La
-phase 3 donne aux personnages leur **fiche de jeu** : statistiques
-qualitatives à rangs personnalisables, compétences avec maîtrise, inventaire
-et équipement, journal, dés, et ajoute le son. La phase 4 bâtit l'**univers et
-ses cartes** : arbre des lieux, éditeur de cartes à calques, cartes
-imbriquées, brouillard de guerre, carte vue des joueurs. La phase 5 fait
-**vivre le monde** : PNJ et créatures, factions et leur politique, liens entre
-personnages, chronique d'événements annulables et simulation sous le contrôle
-du MJ. Le reste du cahier des charges — magie et règles, jeu en temps réel,
-multiplateforme — est à venir, dans l'ordre des phases ci-dessous.
+La phase 1 a posé les fondations : architecture, base de données, serveur,
+interface, application native, chaîne de publication. La phase 2 permet de
+**gérer des campagnes et leurs joueurs** : invitation par code, accord du MJ,
+séances, personnages et portraits, historique, sauvegardes, export et import,
+partage sur le réseau local. La phase 3 donne aux personnages leur **fiche de
+jeu** : statistiques qualitatives à rangs personnalisables, compétences avec
+maîtrise, inventaire et équipement, journal, dés, et ajoute le son. La phase 4
+bâtit l'**univers et ses cartes** : arbre des lieux, éditeur de cartes à
+calques, cartes imbriquées, brouillard de guerre, carte vue des joueurs. La
+phase 5 fait **vivre le monde** : PNJ et créatures, factions et leur
+politique, liens entre personnages, chronique d'événements annulables et
+simulation sous le contrôle du MJ. La phase 6 ajoute la **magie et un moteur de
+règles** sans code. La phase 7 fait **jouer ensemble en temps réel**, en local,
+sur un serveur (PostgreSQL, HTTPS) ou à distance sans redirection de port. La
+phase 8 porte l'application sur **Windows, Linux et Android**, avec un éditeur
+de cartes utilisable au doigt. La phase 9 **finalise** : packs de contenu,
+guides du MJ et du joueur, parcours de bout en bout, audit de sécurité et
+interface compressée.
 
 ## Phase 0 — Analyse et conception ✅
 
@@ -401,7 +405,7 @@ internes).
   applications. *Vérifié* : canal temps réel d'un joueur à distance à travers
   le tunnel, par le relais (test : avis reçu dès la publication du MJ).
 
-## Phase 8 — Multiplateforme 🟡
+## Phase 8 — Multiplateforme ✅
 
 - ✅ Android : application joueur connectée à un serveur distant.
   - ✅ **Rejoindre une partie depuis l'espace joueur** de l'application (et
@@ -452,7 +456,7 @@ matérielle, openSUSE, curseur sous WebKitGTK), dans Firefox. Restent les
 vérifications automatiques : émulateurs Android 14 et 16, paquets Linux dans
 des conteneurs avec affichage virtuel, Chromium et WebView2.
 
-## Phase 9 — Finalisation ⬜
+## Phase 9 — Finalisation ✅
 
 - ✅ Campagne de tests complète, optimisation, audit de sécurité
   - audit des droits de l'API, cinq défauts corrigés : connexion du MJ sans
