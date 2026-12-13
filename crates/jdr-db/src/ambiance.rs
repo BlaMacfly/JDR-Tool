@@ -102,7 +102,9 @@ impl Database {
     /// Nombre et poids des musiques de la campagne.
     pub async fn music_usage(&self, campaign: CampaignId) -> DbResult<MusicUsage> {
         let (count, bytes): (i64, Option<i64>) = sql::query_as(
-            "SELECT COUNT(*), SUM(byte_size) FROM campaign_music WHERE campaign_id = ?",
+            // Converti : sous PostgreSQL, la somme d'entiers est un `numeric`.
+            "SELECT COUNT(*), CAST(SUM(byte_size) AS BIGINT) FROM campaign_music \
+             WHERE campaign_id = ?",
         )
         .bind(campaign.to_string())
         .fetch_one(&self.pool)
@@ -121,7 +123,9 @@ impl Database {
         let bytes = u64::try_from(music.data.len()).unwrap_or(u64::MAX);
         let mut tx = self.pool.begin().await?;
         let (count, used): (i64, Option<i64>) = sql::query_as(
-            "SELECT COUNT(*), SUM(byte_size) FROM campaign_music WHERE campaign_id = ?",
+            // Converti : sous PostgreSQL, la somme d'entiers est un `numeric`.
+            "SELECT COUNT(*), CAST(SUM(byte_size) AS BIGINT) FROM campaign_music \
+             WHERE campaign_id = ?",
         )
         .bind(campaign.to_string())
         .fetch_one(&mut *tx)
