@@ -2,8 +2,8 @@
 //! écrite par le MJ, les séances, son personnage, le groupe.
 
 use jdr_core::{
-    CampaignId, CharacterId, CharacterProfile, CharacterSheet, FieldError, Keep, MembershipStatus,
-    SheetField,
+    CampaignId, CharacterId, CharacterProfile, CharacterSheet, FieldError, InventoryEntryId, Keep,
+    MembershipStatus, SheetField,
 };
 use jdr_shared::{
     CharacterCard, Empty, ErrorCode, OwnCharacter, PartyMember, PlayerCampaignView, ProfileUpdate,
@@ -642,6 +642,25 @@ fn MyCharacter(
         });
     };
 
+    let use_charge = Callback::new(move |entry: InventoryEntryId| {
+        if busy.get_untracked() {
+            return;
+        }
+        failure.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let path = routes::player_inventory_use(campaign, id, entry);
+            match api::post::<_, OwnCharacter>(&path, &Empty {}).await {
+                Ok(_) => on_changed(),
+                Err(error) => {
+                    auth.handle(&error);
+                    failure.set(Some(error));
+                }
+            }
+            busy.set(false);
+        });
+    });
+
     view! {
         <div class="my-character">
             <div class="character-identity">
@@ -807,7 +826,11 @@ fn MyCharacter(
                         when=move || arranging.get()
                         fallback=move || view! {
                             {move || view! {
-                                <InventoryView lines=inventory.get() slots=equipment_slots.get() />
+                                <InventoryView
+                                    lines=inventory.get()
+                                    slots=equipment_slots.get()
+                                    on_use=opens(SheetField::Inventory).then_some(use_charge)
+                                />
                             }}
                             <Show when=move || opens(SheetField::Inventory)>
                                 <div class="form-actions">

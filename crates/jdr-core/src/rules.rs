@@ -496,10 +496,23 @@ pub struct RuleBook {
     pub schools: Vec<MagicSchool>,
     pub spells: Vec<crate::magic::Spell>,
     pub items: Vec<ItemDefinition>,
+    #[serde(default)]
+    pub rarities: Vec<crate::rarity::Rarity>,
+    #[serde(default)]
+    pub qualities: Vec<crate::rarity::ItemQuality>,
     pub states: Vec<StateDefinition>,
 }
 
 impl RuleBook {
+    /// Les objets, avec ce qui dit ce que vaut chaque exemplaire.
+    pub fn item_rules(&self) -> crate::inventory::ItemRules<'_> {
+        crate::inventory::ItemRules {
+            items: &self.items,
+            rarities: &self.rarities,
+            qualities: &self.qualities,
+        }
+    }
+
     pub fn catalog(&self) -> RuleCatalog<'_> {
         RuleCatalog {
             sheet: &self.sheet,
@@ -549,11 +562,11 @@ impl CharacterRecord {
             .map(|entry| (entry.item, entry.slot.is_some()))
             .collect();
         let effects = crate::inventory::equipment_effects(
-            &book.items,
-            items
+            book.item_rules(),
+            inventory
                 .iter()
-                .filter(|(_, equipped)| *equipped)
-                .map(|(id, _)| *id),
+                .filter(|entry| entry.slot.is_some())
+                .map(Into::into),
         );
         let mut bonuses = effects.stats;
         crate::states::add_state_effects(&mut bonuses, &book.states, &states);

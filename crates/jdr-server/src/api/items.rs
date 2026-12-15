@@ -1,5 +1,5 @@
-//! Inventaire et équipement, côté maître du jeu : catalogue d'objets,
-//! emplacements d'équipement, inventaire de chaque personnage, dons. Les
+//! Inventaire et équipement, côté maître du jeu : catalogue d'objets, raretés,
+//! qualités d'exemplaire, emplacements d'équipement, inventaire de chaque personnage, dons. Les
 //! joueurs voient leur inventaire dans la vue de la campagne, et le rangent
 //! eux-mêmes si le MJ le permet (`player.rs`).
 
@@ -9,7 +9,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use jdr_core::inventory::{ITEMS_MAX, QUANTITY_MAX, check_inventory, normalize_inventory};
 use jdr_core::{
-    CampaignId, ChangeAction, InventoryEntry, InventoryEntryDraft, ItemDraft, ItemId, SlotsDraft,
+    CampaignId, ChangeAction, InventoryEntry, InventoryEntryDraft, ItemDraft, ItemId, ItemPick,
+    ItemRules, QualitiesDraft, RaritiesDraft, SlotsDraft, User,
 };
 use jdr_db::{DbError, NewChange};
 use jdr_shared::{Empty, GiveItem, ItemCatalogView};
@@ -39,6 +40,8 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/campaigns/{id}/items/{item}/give", post(give_item))
         .route("/campaigns/{id}/equipment-slots", put(set_slots))
+        .route("/campaigns/{id}/rarities", put(set_rarities))
+        .route("/campaigns/{id}/item-qualities", put(set_qualities))
         .route(
             "/campaigns/{id}/characters/{character}/inventory",
             get(get_inventory).put(set_inventory),
@@ -53,6 +56,9 @@ async fn catalog_view(state: &AppState, campaign: CampaignId) -> ApiResult<ItemC
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     Ok(ItemCatalogView {
         items: state.db.items(campaign).await?,
+        rarities: state.db.rarities(campaign).await?,
+        qualities: state.db.item_qualities(campaign).await?,
+        quality_usage: state.db.quality_usage(campaign).await?,
         slots: state.db.equipment_slots(campaign).await?,
         usage: state.db.item_usage(campaign).await?,
         slot_usage: state.db.slot_usage(campaign).await?,
@@ -66,14 +72,16 @@ fn item_id(raw: &str) -> ApiResult<ItemId> {
     raw.parse().map_err(|_| AppError::NotFound(ITEM_NOT_FOUND))
 }
 
-/// Saisie validée, dont les emplacements, statistiques et capacités sont
-/// bien ceux de la campagne.
+/// Saisie validée, dont les raretés, emplacements, statistiques et capacités
+/// sont bien ceux de la campagne.
 async fn checked_draft(
     state: &AppState,
     campaign: CampaignId,
     draft: ItemDraft,
 ) -> ApiResult<ItemDraft> {
-    let draft = draft.normalized()?;
+    let rarities = state.db.rarities(campaign).await?;
+    // Avant la validation : une variante ne reprend pas la rareté de base.
+    let draft = draft.with_default_rarity(&rarities).normalized()?;
     let sheet = state
         .db
         .stat_sheet(campaign)
@@ -81,7 +89,7 @@ async fn checked_draft(
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     let slots = state.db.equipment_slots(campaign).await?;
     let abilities = state.db.abilities(campaign).await?;
-    draft.check_references(&slots, &sheet, &abilities)?;
+    draft.check_references(&rarities, &slots, &sheet, &abilities)?;
     Ok(draft)
 }
 
@@ -231,17 +239,39 @@ async fn give_item(
         return Err(field_error("quantity", "De 1 à 1 000 000 exemplaires."));
     }
     let character = campaign_character(&state, id, &gift.character.to_string()).await?;
-    let name = state
-        .db
-        .items(id)
-        .await?
-        .into_iter()
-        .find(|candidate| candidate.id == item)
-        .map(|found| found.name)
-        .ok_or(AppError::NotFound(ITEM_NOT_FOUND))?;
+    let pick = ItemPick {
+        item,
+        rarity: gift.rarity,
+        quality: gift.quality,
+    };
+    let items = state.db.items(id).await?;
+    let rarities = state.db.rarities(id).await?;
+    let qualities = state.db.item_qualities(id).await?;
+    let rules = ItemRules {
+        items: &items,
+        rarities: &rarities,
+        qualities: &qualities,
+    };
+    let found = rules.item(item).ok_or(AppError::NotFound(ITEM_NOT_FOUND))?;
+    if gift.rarity.is_some_and(|rarity| !found.exists_at(rarity)) {
+        return Err(field_error(
+            "rarity",
+            "Cet objet n'existe pas à cette rareté : rechargez la page.",
+        ));
+    }
+    if gift
+        .quality
+        .is_some_and(|quality| rules.quality(quality).is_none())
+    {
+        return Err(field_error(
+            "quality",
+            "Cette qualité n'existe plus : rechargez la page.",
+        ));
+    }
+    let name = found.name.clone();
     state
         .db
-        .give_item(id, item, character.id, gift.quantity)
+        .give_item(id, pick, character.id, gift.quantity)
         .await
         .map_err(|e| match e {
             DbError::Conflict => AppError::Conflict(format!(
@@ -250,10 +280,14 @@ async fn give_item(
             )),
             other => AppError::from_db(other, ITEM_NOT_FOUND),
         })?;
-    let detail = if gift.quantity == 1 {
+    // « Elara (×2, Rare, Maudit) »
+    let count = (gift.quantity > 1).then(|| format!("×{}", gift.quantity));
+    let marks = Some(rules.marks(pick)).filter(|marks| !marks.is_empty());
+    let parts: Vec<String> = count.into_iter().chain(marks).collect();
+    let detail = if parts.is_empty() {
         character.name.clone()
     } else {
-        format!("{} (×{})", character.name, gift.quantity)
+        format!("{} ({})", character.name, parts.join(", "))
     };
     state
         .record(
@@ -276,19 +310,66 @@ async fn set_slots(
         .set_equipment_slots(id, &draft)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    record_settings(&state, id, &gm, ChangeAction::EquipmentSlotsChanged).await?;
+    Ok(ApiJson(catalog_view(&state, id).await?))
+}
+
+/// Note dans l'historique un changement de réglage des objets, sous le nom de
+/// la campagne.
+async fn record_settings(
+    state: &AppState,
+    id: CampaignId,
+    gm: &User,
+    action: ChangeAction,
+) -> ApiResult<()> {
     let campaign = state
         .db
         .campaign(id)
         .await
         .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
     state
-        .record(NewChange::in_campaign(
-            id,
-            &gm,
-            ChangeAction::EquipmentSlotsChanged,
-            &campaign.name,
-        ))
+        .record(NewChange::in_campaign(id, gm, action, &campaign.name))
         .await;
+    Ok(())
+}
+
+async fn set_rarities(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path(id): Path<String>,
+    ApiJson(draft): ApiJson<RaritiesDraft>,
+) -> ApiResult<ApiJson<ItemCatalogView>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let draft = draft.normalized()?;
+    state
+        .db
+        .set_rarities(id, &draft)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    record_settings(&state, id, &gm, ChangeAction::RaritiesChanged).await?;
+    Ok(ApiJson(catalog_view(&state, id).await?))
+}
+
+async fn set_qualities(
+    State(state): State<AppState>,
+    Gm(gm): Gm,
+    Path(id): Path<String>,
+    ApiJson(draft): ApiJson<QualitiesDraft>,
+) -> ApiResult<ApiJson<ItemCatalogView>> {
+    let id = owned_campaign(&state, &gm, &id).await?;
+    let draft = draft.normalized()?;
+    let sheet = state
+        .db
+        .stat_sheet(id)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    draft.check_references(&sheet)?;
+    state
+        .db
+        .set_item_qualities(id, &draft)
+        .await
+        .map_err(|e| AppError::from_db(e, CAMPAIGN_NOT_FOUND))?;
+    record_settings(&state, id, &gm, ChangeAction::QualitiesChanged).await?;
     Ok(ApiJson(catalog_view(&state, id).await?))
 }
 
@@ -316,9 +397,16 @@ async fn set_inventory(
     let id = owned_campaign(&state, &gm, &id).await?;
     let character = campaign_character(&state, id, &character).await?;
     let entries = normalize_inventory(entries)?;
-    let catalog = state.db.items(id).await?;
+    let items = state.db.items(id).await?;
+    let rarities = state.db.rarities(id).await?;
+    let qualities = state.db.item_qualities(id).await?;
     let slots = state.db.equipment_slots(id).await?;
-    check_inventory(&catalog, &slots, &entries)?;
+    let rules = ItemRules {
+        items: &items,
+        rarities: &rarities,
+        qualities: &qualities,
+    };
+    check_inventory(rules, &slots, &entries)?;
     let stored = state
         .db
         .set_inventory(id, character.id, &entries)

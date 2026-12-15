@@ -2487,6 +2487,15 @@ textarea.input {
     color: var(--ink-faint);
 }
 
+.item-others {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.35rem;
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
 .item-description {
     margin: 0.2rem 0 0;
     font-size: 0.9rem;
@@ -2555,30 +2564,6 @@ textarea.input {
     font-size: 0.75rem;
     line-height: 1.4;
     white-space: nowrap;
-}
-
-.rarity-common {
-    color: #a9a6b6;
-}
-
-.rarity-uncommon {
-    color: var(--verdant);
-}
-
-.rarity-rare {
-    color: #6ea8ff;
-}
-
-.rarity-epic {
-    color: #b39bff;
-}
-
-.rarity-legendary {
-    color: var(--gold-400);
-}
-
-.rarity-unique {
-    color: var(--ember);
 }
 
 .item-search {
@@ -2668,6 +2653,134 @@ textarea.input.item-short-text {
     max-width: 24rem;
 }
 
+/* Raretés et qualités */
+
+.variant-rows,
+.tag-rows {
+    display: flex;
+    flex-direction: column;
+    align-self: stretch;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.tag-rows:empty {
+    display: none;
+}
+
+.variant-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.variant-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.8rem;
+    min-height: 2rem;
+}
+
+.variant-head .field-picker-choice {
+    flex: 0 0 9rem;
+}
+
+.variant-preview {
+    flex: 1 1 14rem;
+    min-width: 0;
+    font-size: 0.88rem;
+    color: var(--ink-soft);
+    overflow-wrap: anywhere;
+}
+
+.variant-details {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    margin-left: 0.4rem;
+    padding: 0.2rem 0 0.4rem 0.9rem;
+    border-left: 2px solid var(--border-gold);
+}
+
+.tag-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.tag-rows > .tag-row + .tag-row {
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--border);
+}
+
+.tag-row-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.tag-row .input {
+    padding: 0.45rem 0.5rem;
+    font-size: 0.95rem;
+}
+
+.tag-row-factors {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+
+.tag-factor {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+    white-space: nowrap;
+}
+
+.tag-factor .input {
+    min-width: 0;
+}
+
+textarea.input.tag-description {
+    min-height: 3.4rem;
+}
+
+.character-inventory > .form-actions {
+    margin-top: 0.7rem;
+}
+
+.inventory-row-copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+}
+
+.inventory-row-copy label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.inventory-row-copy .input {
+    width: auto;
+    max-width: 12rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.9rem;
+}
+
+.inventory-row-copy input.input {
+    width: 4.8rem;
+}
+
 .chip-removable {
     display: inline-flex;
     align-items: center;
@@ -2736,6 +2849,10 @@ textarea.input.item-short-text {
 
 .give-form .give-quantity {
     flex: 0 1 7rem;
+}
+
+.give-form .give-choice {
+    flex: 0 1 10rem;
 }
 
 .slot-rows {

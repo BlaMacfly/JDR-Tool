@@ -190,7 +190,7 @@ async fn the_game_master_keeps_items_slots_and_inventories() {
         .create(json!({
             "category": "weapon",
             "name": "Épée du Corbeau",
-            "rarity": "legendary",
+            "rarity": catalog.rarities[4].id,
             "weight": 1.5,
             "value": 250,
             "properties": ["Tranchant"],
@@ -198,6 +198,8 @@ async fn the_game_master_keeps_items_slots_and_inventories() {
         }))
         .await;
     assert_eq!(sword.weight.unwrap().to_string(), "1,5");
+    assert_eq!(catalog.rarities[4].name, "Légendaire");
+    assert_eq!(sword.rarity, catalog.rarities[4].id);
     let potion = table
         .create(json!({ "category": "consumable", "name": "Potion de soins" }))
         .await;
@@ -536,4 +538,244 @@ async fn players_arrange_their_inventory_when_allowed() {
     assert_eq!(own.inventory.len(), 1);
     let own = table.own().await;
     assert_eq!(own.inventory[0].item.name, "Lettre scellée");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rarities_and_qualities_change_what_a_copy_does() {
+    let server = TestServer::new().await;
+    let table = table(&server).await;
+    let catalog = table.catalog().await;
+    let hand = Table::slot(&catalog, "Main principale");
+    let strength = catalog.stats[0].id;
+    assert_eq!(catalog.rarities.len(), 6);
+    assert!(catalog.qualities.is_empty(), "au MJ de les inventer");
+    let (common, rare, epic) = (
+        catalog.rarities[0].id,
+        catalog.rarities[2].id,
+        catalog.rarities[3].id,
+    );
+
+    // Réglages : erreurs désignées, puis enregistrés.
+    let reply = table
+        .gm
+        .put(
+            &routes::campaign_rarities(table.campaign.id),
+            json!({ "rarities": [
+                { "id": common, "name": "Commun", "effects": 0 },
+                { "name": "commun", "color": "rouge" },
+            ] }),
+        )
+        .await;
+    reply.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fields(&reply),
+        ["rarities.0.effects", "rarities.1.name", "rarities.1.color"]
+    );
+    let reply = table
+        .gm
+        .put(
+            &routes::campaign_item_qualities(table.campaign.id),
+            json!({ "qualities": [
+                { "name": "Maudit", "modifiers": [{ "stat": table.elara.id, "ranks": -1 }] },
+            ] }),
+        )
+        .await;
+    reply.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(fields(&reply), ["qualities.0.modifiers.0.stat"]);
+    let catalog: ItemCatalogView = table
+        .gm
+        .put(
+            &routes::campaign_item_qualities(table.campaign.id),
+            json!({ "qualities": [{
+                "name": "Maudit",
+                "color": "#aa3333",
+                "description": "Il murmure la nuit.",
+                "price": 0.5,
+                "modifiers": [{ "stat": strength, "ranks": -1, "value": -15 }],
+            }] }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    let cursed = catalog.qualities[0].id;
+
+    // Une rareté d'une autre campagne est refusée ; sans rareté, l'objet est
+    // de la plus courante.
+    let reply = table
+        .gm
+        .post(
+            &routes::campaign_items(table.campaign.id),
+            json!({
+                "category": "weapon",
+                "name": "Dague",
+                "rarity": table.elara.id,
+                "charges": 0,
+            }),
+        )
+        .await;
+    reply.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(fields(&reply), ["charges"]);
+    let dagger = table
+        .create(json!({
+            "category": "weapon",
+            "name": "Dague",
+            "value": 10,
+            "charges": 2,
+            "slots": [hand],
+            "modifiers": [{ "stat": strength, "ranks": 1 }],
+            "variants": [{ "rarity": common }, { "rarity": rare, "name": "Croc" }],
+        }))
+        .await;
+    assert_eq!(dagger.rarity, common);
+    assert_eq!(
+        dagger.variants.len(),
+        1,
+        "la rareté de base n'en est pas une"
+    );
+
+    let give = routes::campaign_item_give(table.campaign.id, dagger.id);
+    for (gift, field) in [
+        (
+            json!({ "character": table.elara.id, "quantity": 1, "rarity": epic }),
+            "rarity",
+        ),
+        (
+            json!({ "character": table.elara.id, "quantity": 1, "quality": table.elara.id }),
+            "quality",
+        ),
+    ] {
+        let reply = table.gm.post(&give, gift).await;
+        reply.expect(StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(fields(&reply), [field]);
+    }
+    let catalog: ItemCatalogView = table
+        .gm
+        .post(
+            &give,
+            json!({
+                "character": table.elara.id,
+                "quantity": 2,
+                "rarity": rare,
+                "quality": cursed,
+            }),
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(catalog.quality_usage.get(&cursed), Some(&1));
+    let inventory: Vec<InventoryEntry> = table
+        .gm
+        .get(&table.inventory())
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    let entry = inventory[0].id;
+
+    // Le MJ ne dépense pas plus de charges qu'il n'y en a.
+    let equipped = |used: u32| {
+        json!([{
+            "id": entry, "item": dagger.id, "quantity": 2, "slot": hand,
+            "rarity": rare, "quality": cursed, "used": used,
+        }])
+    };
+    let reply = table.gm.put(&table.inventory(), equipped(3)).await;
+    reply.expect(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(fields(&reply), ["inventory.0.used"]);
+    table
+        .gm
+        .put(&table.inventory(), equipped(0))
+        .await
+        .expect(StatusCode::OK);
+
+    // Ce qu'en voit la joueuse : 1 × 2 − 1 = un rang, 10 × 8 × 0,5 = 40.
+    let own = table.own().await;
+    let line = &own.inventory[0];
+    assert_eq!(line.item.name, "Croc");
+    assert_eq!(line.item.value.unwrap().to_string(), "40");
+    assert_eq!(line.effects, ["Force +1 rang"]);
+    assert_eq!(line.rarity.as_ref().unwrap().name, "Rare");
+    assert_eq!(line.quality.as_ref().unwrap().name, "Maudit");
+    assert!(line.item.variants.is_empty());
+    assert_eq!(own.stats[0].bonus, 1);
+    let raw = table
+        .alice
+        .get(&routes::player_campaign(table.campaign.id))
+        .await
+        .text();
+    assert!(!raw.contains("\"value\":-15"), "valeur interne : {raw}");
+
+    // Utiliser une charge demande la permission de ranger l'inventaire.
+    let spend = routes::player_inventory_use(table.campaign.id, table.elara.id, entry);
+    table
+        .alice
+        .post(&spend, json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    set_access(
+        &table.gm,
+        &table.campaign,
+        json!({ "players_edit_characters": true, "player_fields": ["inventory"] }),
+    )
+    .await;
+    let own: OwnCharacter = table
+        .alice
+        .post(&spend, json!({}))
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    let left: Vec<_> = own
+        .inventory
+        .iter()
+        .map(|l| (l.entry.quantity, l.item.charges_left(l.entry.used)))
+        .collect();
+    assert_eq!(left, [(1, Some(1)), (1, Some(2))], "séparée de sa pile");
+    table
+        .alice
+        .post(&spend, json!({}))
+        .await
+        .expect(StatusCode::OK);
+    let reply = table.alice.post(&spend, json!({})).await;
+    reply.expect(StatusCode::CONFLICT);
+    assert!(reply.json::<ApiError>().message.contains("plus de charge"));
+
+    // Ranger ne recharge pas, et un autre joueur n'y touche pas.
+    let arrange: Vec<Value> = own
+        .inventory
+        .iter()
+        .map(|l| json!({ "id": l.entry.id, "quantity": 1, "used": 0, "quality": null }))
+        .collect();
+    let own: OwnCharacter = table
+        .alice
+        .put(&table.player_inventory(), json!(arrange))
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(own.inventory[0].entry.used, 2);
+    assert_eq!(own.inventory[0].entry.quality, Some(cursed));
+    let bruno = server.player("Bruno").await;
+    bruno
+        .post(
+            "/api/join",
+            json!({ "code": table.campaign.access_code.to_string() }),
+        )
+        .await
+        .expect(StatusCode::OK);
+    bruno
+        .post(&spend, json!({}))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+
+    let history = table
+        .gm
+        .get(&format!("/api/campaigns/{}/history", table.campaign.id))
+        .await
+        .expect(StatusCode::OK)
+        .text();
+    for expected in [
+        "qualities_changed",
+        "Elara (×2, Rare, Maudit)",
+        "une charge de « Croc » utilisée",
+    ] {
+        assert!(history.contains(expected), "{expected} : {history}");
+    }
 }

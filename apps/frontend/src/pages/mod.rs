@@ -25,6 +25,7 @@ pub mod player_campaign;
 pub mod player_society;
 pub mod player_world;
 pub mod preferences;
+pub mod rarities;
 pub mod relations;
 pub mod remote;
 pub mod rules;

@@ -83,6 +83,8 @@ L'ajout **fusionne**, dans une seule transaction (un échec ne laisse rien) :
 | compétence ou capacité | même genre, même nom, même échelle | ajoutée |
 | école de magie | même nom, même échelle de maîtrise | ajoutée |
 | emplacement, objet, état | même nom | ajouté |
+| rareté | même nom | ajoutée, si un objet du pack en a besoin ; au-delà de douze, ses objets prennent une rareté de la campagne |
+| qualité d'objet | même nom | ajoutée |
 | sort | même école, même nom | ajouté |
 | lancer prédéfini | même nom | ajouté |
 | personnage | même nom et même genre | ajouté, avec sa fiche |

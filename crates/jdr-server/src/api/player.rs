@@ -16,10 +16,10 @@ use jdr_core::rules::RuleBook;
 use jdr_core::states::state_badges;
 use jdr_core::{
     AbilityLine, Campaign, CampaignId, ChangeAction, Character, CharacterDraft, CharacterId,
-    EquipmentSlot, InventoryEntryDraft, MembershipStatus, PlayerAbility, PlayerInventoryEntry,
-    SheetField, SheetFields, User, UserId,
+    EquipmentSlot, InventoryEntryDraft, InventoryEntryId, ItemRules, MembershipStatus,
+    PlayerAbility, PlayerInventoryEntry, SheetField, SheetFields, User, UserId,
 };
-use jdr_db::NewChange;
+use jdr_db::{DbError, NewChange};
 use jdr_shared::{
     CharacterCard, Empty, OwnCharacter, PartyMember, PlayerCampaignView, ProfileUpdate,
 };
@@ -51,6 +51,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/player/campaigns/{id}/characters/{character}/inventory",
             put(arrange_inventory),
+        )
+        .route(
+            "/player/campaigns/{id}/characters/{character}/inventory/{entry}/use",
+            post(use_charge),
         )
         .route(
             "/player/campaigns/{id}/characters/{character}/claim",
@@ -174,11 +178,11 @@ impl CharacterRules {
             .inventory(character.campaign_id, character.id)
             .await?;
         let effects = equipment_effects(
-            &book.items,
+            book.item_rules(),
             inventory
                 .iter()
                 .filter(|entry| entry.slot.is_some())
-                .map(|entry| entry.item),
+                .map(Into::into),
         );
         let facts = record.facts(book);
         let mut magic = magic_view(&book.spells, &record.magic.spells, &facts);
@@ -192,8 +196,12 @@ impl CharacterRules {
         own.stats = book.sheet.lines_with(&record.stats, &record.bonuses);
         own.abilities = ability_lines(&book.abilities, &book.sheet, &record.abilities);
         own.granted_abilities = granted_lines(&book.abilities, &record.abilities, &effects);
-        own.inventory =
-            inventory_lines(&book.items, &book.sheet.stats, &book.abilities, &inventory);
+        own.inventory = inventory_lines(
+            book.item_rules(),
+            &book.sheet.stats,
+            &book.abilities,
+            &inventory,
+        );
         own.magic = magic;
         own.states = state_badges(&book.states, &record.states);
         Ok(own)
@@ -557,6 +565,9 @@ async fn choose_abilities(
     Ok(ApiJson(own_character(&state, character).await?))
 }
 
+const INVENTORY_LOCKED: &str =
+    "Le maître du jeu ne permet pas aux joueurs de ranger leur inventaire.";
+
 async fn arrange_inventory(
     State(state): State<AppState>,
     Player(player): Player,
@@ -565,11 +576,16 @@ async fn arrange_inventory(
 ) -> ApiResult<ApiJson<OwnCharacter>> {
     let (character, fields) = editable_character(&state, &player, &id, &character).await?;
     if !fields.contains(SheetField::Inventory) {
-        return Err(AppError::Forbidden(
-            "Le maître du jeu ne permet pas aux joueurs de ranger leur inventaire.",
-        ));
+        return Err(AppError::Forbidden(INVENTORY_LOCKED));
     }
     let items = state.db.items(character.campaign_id).await?;
+    let rarities = state.db.rarities(character.campaign_id).await?;
+    let qualities = state.db.item_qualities(character.campaign_id).await?;
+    let rules = ItemRules {
+        items: &items,
+        rarities: &rarities,
+        qualities: &qualities,
+    };
     let slots = state.db.equipment_slots(character.campaign_id).await?;
     let current = state
         .db
@@ -577,7 +593,7 @@ async fn arrange_inventory(
         .await
         .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?;
     let merged = merge_player_inventory(&items, &current, proposed)?;
-    check_inventory(&items, &slots, &merged)?;
+    check_inventory(rules, &slots, &merged)?;
     let unchanged: Vec<InventoryEntryDraft> = current.iter().map(Into::into).collect();
     if merged != unchanged {
         state
@@ -594,6 +610,71 @@ async fn arrange_inventory(
             ))
             .await;
     }
+    Ok(ApiJson(own_character(&state, character).await?))
+}
+
+/// Le joueur dépense une charge d'un de ses objets, avec la même permission
+/// que pour ranger son inventaire. Seul le MJ les rend.
+async fn use_charge(
+    State(state): State<AppState>,
+    Player(player): Player,
+    Path((id, character, entry)): Path<(String, String, String)>,
+    ApiJson(Empty {}): ApiJson<Empty>,
+) -> ApiResult<ApiJson<OwnCharacter>> {
+    const NOT_CARRIED: &str = "Cet objet n'est plus dans l'inventaire : rechargez la page.";
+    let (character, fields) = editable_character(&state, &player, &id, &character).await?;
+    if !fields.contains(SheetField::Inventory) {
+        return Err(AppError::Forbidden(INVENTORY_LOCKED));
+    }
+    let entry: InventoryEntryId = entry.parse().map_err(|_| AppError::NotFound(NOT_CARRIED))?;
+    let carried = state
+        .db
+        .inventory(character.campaign_id, character.id)
+        .await
+        .map_err(|e| AppError::from_db(e, CHARACTER_NOT_YOURS))?
+        .into_iter()
+        .find(|carried| carried.id == entry)
+        .ok_or(AppError::NotFound(NOT_CARRIED))?;
+    let book = state.db.rule_book(character.campaign_id).await?;
+    let item = book
+        .item_rules()
+        .resolve((&carried).into())
+        .ok_or(AppError::NotFound(NOT_CARRIED))?;
+    let Some(left) = item.charges_left(carried.used) else {
+        return Err(AppError::Conflict(format!(
+            "« {} » n'a pas de charges.",
+            item.name
+        )));
+    };
+    if left == 0 {
+        return Err(AppError::Conflict(format!(
+            "« {} » n'a plus de charge.",
+            item.name
+        )));
+    }
+    state
+        .db
+        .use_item_charge(character.campaign_id, character.id, entry)
+        .await
+        .map_err(|e| match e {
+            DbError::Conflict => AppError::Conflict(
+                "Impossible d'utiliser cette charge : l'objet vient de changer, ou \
+                 l'inventaire est trop plein pour le séparer de sa pile."
+                    .into(),
+            ),
+            other => AppError::from_db(other, NOT_CARRIED),
+        })?;
+    state
+        .record(
+            NewChange::in_campaign(
+                character.campaign_id,
+                &player,
+                ChangeAction::CharacterInventoryChanged,
+                &character.name,
+            )
+            .with_detail(&format!("une charge de « {} » utilisée", item.name)),
+        )
+        .await;
     Ok(ApiJson(own_character(&state, character).await?))
 }
 

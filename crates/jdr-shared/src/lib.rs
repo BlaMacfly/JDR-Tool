@@ -26,6 +26,7 @@ use jdr_core::{
     FogGrid, FogMask, GameMap, Location, LocationType, MapElement, MapFog, MapLayer, MapTile,
     PlayerLocation,
 };
+use jdr_core::{ItemQuality, ItemRules, QualityId, Rarity, RarityId};
 use jdr_core::{SchoolId, SpellId, StateId};
 use jdr_dice::Roll;
 use serde::{Deserialize, Serialize};
@@ -498,6 +499,16 @@ pub mod routes {
         format!("{CAMPAIGNS}/{id}/equipment-slots")
     }
 
+    /// Raretés des objets de la campagne (`PUT`).
+    pub fn campaign_rarities(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/rarities")
+    }
+
+    /// Qualités d'exemplaire de la campagne (`PUT`).
+    pub fn campaign_item_qualities(id: impl std::fmt::Display) -> String {
+        format!("{CAMPAIGNS}/{id}/item-qualities")
+    }
+
     /// Inventaire d'un personnage, vu par le MJ (`GET`, `PUT`).
     pub fn campaign_character_inventory(
         id: impl std::fmt::Display,
@@ -512,6 +523,15 @@ pub mod routes {
         character: impl std::fmt::Display,
     ) -> String {
         format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/inventory")
+    }
+
+    /// Le joueur dépense une charge d'un objet de son inventaire (`POST`).
+    pub fn player_inventory_use(
+        id: impl std::fmt::Display,
+        character: impl std::fmt::Display,
+        entry: impl std::fmt::Display,
+    ) -> String {
+        format!("{PLAYER_CAMPAIGNS}/{id}/characters/{character}/inventory/{entry}/use")
     }
 
     /// Compétences et capacités choisies par le joueur (`PUT`).
@@ -1033,6 +1053,15 @@ pub struct AbilityCatalogView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemCatalogView {
     pub items: Vec<ItemDefinition>,
+    /// Raretés de la campagne, de la plus courante à la plus rare.
+    #[serde(default)]
+    pub rarities: Vec<Rarity>,
+    /// Qualités qu'un exemplaire peut avoir.
+    #[serde(default)]
+    pub qualities: Vec<ItemQuality>,
+    /// Personnages qui ont au moins un exemplaire de chaque qualité.
+    #[serde(default)]
+    pub quality_usage: HashMap<QualityId, u32>,
     pub slots: Vec<EquipmentSlot>,
     #[serde(default)]
     pub usage: HashMap<ItemId, u32>,
@@ -1049,11 +1078,27 @@ pub struct ItemCatalogView {
     pub internal_values: bool,
 }
 
+impl ItemCatalogView {
+    /// Les objets, avec ce qui dit ce que vaut chaque exemplaire.
+    pub fn rules(&self) -> ItemRules<'_> {
+        ItemRules {
+            items: &self.items,
+            rarities: &self.rarities,
+            qualities: &self.qualities,
+        }
+    }
+}
+
 /// Donner des exemplaires d'un objet à un personnage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GiveItem {
     pub character: CharacterId,
     pub quantity: u32,
+    /// Rareté de ces exemplaires ; `None` : celle de l'objet.
+    #[serde(default)]
+    pub rarity: Option<RarityId>,
+    #[serde(default)]
+    pub quality: Option<QualityId>,
 }
 
 /// Un joueur du groupe et ses personnages.

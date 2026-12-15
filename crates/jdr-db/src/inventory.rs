@@ -4,15 +4,21 @@
 use std::collections::HashMap;
 
 use jdr_core::inventory::{INVENTORY_MAX, ITEMS_MAX, QUANTITY_MAX, default_slots, sort_items};
+use jdr_core::rarity::QUALITIES_MAX;
 use jdr_core::{
     AbilityId, CampaignId, CharacterId, EquipmentSlot, EquipmentSlotId, InventoryEntry,
     InventoryEntryDraft, InventoryEntryId, ItemCategory, ItemDefinition, ItemDraft, ItemId,
-    Measure, Rarity, SlotsDraft, StatId, StatModifier,
+    ItemPick, ItemVariant, Measure, QualityDraft, QualityId, RarityId, SlotsDraft, StatId,
+    StatModifier,
 };
 use sqlx::AnyConnection;
 
 use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id};
 use crate::convert::{corrupt, now, parse_id};
+use crate::rarities::{
+    insert_quality, matching_rarities, qualities_of, rarities_of, settle_rarities, variants_of,
+    write_variants,
+};
 use crate::sql;
 use crate::stats::character_of_campaign;
 use crate::{Database, DbError, DbResult};
@@ -44,15 +50,16 @@ struct ItemRow {
     name: String,
     description: String,
     image_id: Option<String>,
-    rarity: String,
+    rarity_id: Option<String>,
     weight: Option<i64>,
     value: Option<i64>,
+    charges: Option<i64>,
     properties: String,
     effects: String,
     conditions: String,
 }
 
-fn measure(context: &'static str, value: Option<i64>) -> DbResult<Option<Measure>> {
+pub(crate) fn measure(context: &'static str, value: Option<i64>) -> DbResult<Option<Measure>> {
     value
         .map(|value| {
             u64::try_from(value)
@@ -63,7 +70,7 @@ fn measure(context: &'static str, value: Option<i64>) -> DbResult<Option<Measure
         .transpose()
 }
 
-fn hundredths(value: Option<Measure>) -> Option<i64> {
+pub(crate) fn hundredths(value: Option<Measure>) -> Option<i64> {
     value.map(|value| i64::try_from(value.hundredths()).unwrap_or(i64::MAX))
 }
 
@@ -78,10 +85,19 @@ impl TryFrom<ItemRow> for ItemDefinition {
             name: row.name,
             description: row.description,
             image: parse_asset_id("item_definitions.image_id", row.image_id.as_deref())?,
-            rarity: Rarity::from_code(&row.rarity)
-                .ok_or_else(|| corrupt("item_definitions.rarity", &row.rarity))?,
+            rarity: parse_id(
+                "item_definitions.rarity_id",
+                row.rarity_id.as_deref().unwrap_or_default(),
+            )?,
             weight: measure("item_definitions.weight", row.weight)?,
             value: measure("item_definitions.value", row.value)?,
+            charges: row
+                .charges
+                .map(|charges| {
+                    u32::try_from(charges)
+                        .map_err(|_| corrupt("item_definitions.charges", charges.to_string()))
+                })
+                .transpose()?,
             properties: serde_json::from_str(&row.properties)
                 .map_err(|e| corrupt("item_definitions.properties", e.to_string()))?,
             effects: row.effects,
@@ -89,6 +105,7 @@ impl TryFrom<ItemRow> for ItemDefinition {
             slots: Vec::new(),
             modifiers: Vec::new(),
             grants: Vec::new(),
+            variants: Vec::new(),
         })
     }
 }
@@ -97,6 +114,9 @@ impl TryFrom<ItemRow> for ItemDefinition {
 struct EntryRow {
     id: String,
     item_id: String,
+    rarity_id: Option<String>,
+    quality_id: Option<String>,
+    used: i64,
     quantity: i64,
     note: String,
     slot_id: Option<String>,
@@ -109,6 +129,18 @@ impl TryFrom<EntryRow> for InventoryEntry {
         Ok(Self {
             id: parse_id("inventory_entries.id", &row.id)?,
             item: parse_id("inventory_entries.item_id", &row.item_id)?,
+            rarity: row
+                .rarity_id
+                .as_deref()
+                .map(|id| parse_id("inventory_entries.rarity_id", id))
+                .transpose()?,
+            quality: row
+                .quality_id
+                .as_deref()
+                .map(|id| parse_id("inventory_entries.quality_id", id))
+                .transpose()?,
+            used: u32::try_from(row.used)
+                .map_err(|_| corrupt("inventory_entries.used", row.used.to_string()))?,
             quantity: u32::try_from(row.quantity)
                 .map_err(|_| corrupt("inventory_entries.quantity", row.quantity.to_string()))?,
             note: row.note,
@@ -135,15 +167,18 @@ pub(crate) async fn slots_of(
 }
 
 /// Le catalogue de la campagne, par catégorie puis par nom, avec les
-/// emplacements, effets et capacités de chaque objet.
+/// emplacements, effets, capacités et variantes de chaque objet.
 pub(crate) async fn items_of(
     conn: &mut AnyConnection,
     campaign: CampaignId,
 ) -> DbResult<Vec<ItemDefinition>> {
     let rows: Vec<ItemRow> = sql::query_as(
-        "SELECT id, category, name, description, image_id, rarity, weight, value, properties, \
-                effects, conditions \
-         FROM item_definitions WHERE campaign_id = ?",
+        "SELECT d.id, d.category, d.name, d.description, d.image_id, \
+                COALESCE(d.rarity_id, (SELECT r.id FROM item_rarities r \
+                                       WHERE r.campaign_id = d.campaign_id \
+                                       ORDER BY r.position, r.id LIMIT 1)) AS rarity_id, \
+                d.weight, d.value, d.charges, d.properties, d.effects, d.conditions \
+         FROM item_definitions d WHERE d.campaign_id = ?",
     )
     .bind(campaign.to_string())
     .fetch_all(&mut *conn)
@@ -209,6 +244,10 @@ pub(crate) async fn items_of(
                 .push(parse_id("item_grants.ability_id", &ability)?);
         }
     }
+    let mut variants = variants_of(conn, campaign).await?;
+    for item in &mut items {
+        item.variants = variants.remove(&item.id).unwrap_or_default();
+    }
     sort_items(&mut items);
     Ok(items)
 }
@@ -220,7 +259,8 @@ pub(crate) async fn inventory_of(
     character: CharacterId,
 ) -> DbResult<Vec<InventoryEntry>> {
     let rows: Vec<EntryRow> = sql::query_as(
-        "SELECT e.id, e.item_id, e.quantity, e.note, e.slot_id FROM inventory_entries e \
+        "SELECT e.id, e.item_id, e.rarity_id, e.quality_id, e.used, e.quantity, e.note, e.slot_id \
+         FROM inventory_entries e \
          JOIN item_definitions d ON d.id = e.item_id \
          WHERE e.character_id = ? AND d.campaign_id = ? \
          ORDER BY e.position, e.id",
@@ -269,6 +309,16 @@ pub(crate) async fn seed_default_slots(
     Ok(())
 }
 
+/// Remet d'accord les inventaires avec le catalogue, après un changement de
+/// l'un ou de l'autre : raretés, charges et emplacements.
+pub(crate) async fn settle_inventories(
+    conn: &mut AnyConnection,
+    campaign: CampaignId,
+) -> DbResult<()> {
+    settle_rarities(conn, campaign).await?;
+    release_misplaced(conn, campaign).await
+}
+
 /// Range dans le sac ce qui n'a plus sa place : un objet équipé à un
 /// emplacement qu'il n'accepte plus, ou au-delà de la contenance de
 /// l'emplacement (les premiers de l'inventaire restent équipés).
@@ -298,8 +348,8 @@ async fn release_misplaced(conn: &mut AnyConnection, campaign: CampaignId) -> Db
     Ok(())
 }
 
-/// Écrit les emplacements, effets et capacités d'un objet. Ce qui n'est pas
-/// (ou plus) de la campagne est ignoré.
+/// Écrit les emplacements, effets, capacités et variantes d'un objet. Ce qui
+/// n'est pas (ou plus) de la campagne est ignoré.
 async fn write_item_links(
     conn: &mut AnyConnection,
     campaign: CampaignId,
@@ -353,9 +403,11 @@ async fn write_item_links(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(())
+    write_variants(conn, campaign, item, &draft.variants).await
 }
 
+/// Ajoute un objet au catalogue. Sans rareté (ou si elle n'est plus de la
+/// campagne), il est de la plus courante.
 pub(crate) async fn insert_item(
     conn: &mut AnyConnection,
     campaign: CampaignId,
@@ -367,18 +419,25 @@ pub(crate) async fn insert_item(
         .map_err(|e| corrupt("item_definitions.properties", e.to_string()))?;
     sql::query(
         "INSERT INTO item_definitions \
-             (id, campaign_id, category, name, description, rarity, weight, value, properties, \
-              effects, conditions, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             (id, campaign_id, category, name, description, rarity_id, weight, value, charges, \
+              properties, effects, conditions, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, \
+                 COALESCE((SELECT id FROM item_rarities WHERE id = ? AND campaign_id = ?), \
+                          (SELECT id FROM item_rarities WHERE campaign_id = ? \
+                           ORDER BY position, id LIMIT 1)), \
+                 ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id.to_string())
     .bind(campaign.to_string())
     .bind(draft.category.code())
     .bind(&draft.name)
     .bind(&draft.description)
-    .bind(draft.rarity.code())
+    .bind(draft.rarity.map(|rarity| rarity.to_string()))
+    .bind(campaign.to_string())
+    .bind(campaign.to_string())
     .bind(hundredths(draft.weight))
     .bind(hundredths(draft.value))
+    .bind(draft.charges.map(i64::from))
     .bind(properties)
     .bind(&draft.effects)
     .bind(&draft.conditions)
@@ -420,6 +479,11 @@ async fn matching(
 /// retrouvés par leur nom). Un objet équipé le reste si l'emplacement de même
 /// nom l'accepte. Si le catalogue d'arrivée est plein, les objets qui n'y ont
 /// pas d'équivalent sont perdus.
+///
+/// Une rareté devient celle de même nom, sinon celle qui tient la même place ;
+/// un exemplaire d'une rareté où l'objet d'arrivée n'existe pas prend celle de
+/// l'objet. Les qualités qui manquent sont recopiées, tant qu'il y a de la
+/// place.
 pub(crate) async fn carry_inventory_over(
     conn: &mut AnyConnection,
     character: CharacterId,
@@ -427,7 +491,8 @@ pub(crate) async fn carry_inventory_over(
     to: CampaignId,
 ) -> DbResult<()> {
     let rows: Vec<EntryRow> = sql::query_as(
-        "SELECT id, item_id, quantity, note, slot_id FROM inventory_entries \
+        "SELECT id, item_id, rarity_id, quality_id, used, quantity, note, slot_id \
+         FROM inventory_entries \
          WHERE character_id = ? ORDER BY position",
     )
     .bind(character.to_string())
@@ -474,6 +539,49 @@ pub(crate) async fn carry_inventory_over(
         slots.get(&slot.to_string())?.parse().ok()
     };
 
+    let map_modifiers = |modifiers: &[StatModifier]| -> Vec<StatModifier> {
+        modifiers
+            .iter()
+            .filter_map(|modifier| {
+                let stat: StatId = stats.get(&modifier.stat.to_string())?.parse().ok()?;
+                Some(StatModifier { stat, ..*modifier })
+            })
+            .collect()
+    };
+    let map_abilities = |grants: &[AbilityId]| -> Vec<AbilityId> {
+        grants
+            .iter()
+            .filter_map(|ability| abilities.get(&ability.to_string())?.parse().ok())
+            .collect()
+    };
+    let rarities = matching_rarities(
+        &rarities_of(conn, from).await?,
+        &rarities_of(conn, to).await?,
+    );
+
+    // Les qualités des exemplaires emportés.
+    let known = qualities_of(conn, to).await?;
+    let mut quality_count = known.len();
+    let mut qualities: HashMap<QualityId, QualityId> = HashMap::new();
+    for quality in qualities_of(conn, from).await? {
+        if !entries
+            .iter()
+            .any(|entry| entry.quality == Some(quality.id))
+        {
+            continue;
+        }
+        let name = quality.name.to_lowercase();
+        if let Some(found) = known.iter().find(|q| q.name.to_lowercase() == name) {
+            qualities.insert(quality.id, found.id);
+        } else if quality_count < QUALITIES_MAX {
+            let mut draft = QualityDraft::from(&quality);
+            draft.modifiers = map_modifiers(&quality.modifiers);
+            let id = insert_quality(conn, to, quality_count, &draft).await?;
+            qualities.insert(quality.id, id);
+            quality_count += 1;
+        }
+    }
+
     let mut mapped: HashMap<ItemId, Option<ItemId>> = HashMap::new();
     let mut count = target.len();
     for entry in &entries {
@@ -498,19 +606,19 @@ pub(crate) async fn carry_inventory_over(
         }
         let mut draft = original.draft();
         draft.slots = original.slots.iter().filter_map(map_slot).collect();
-        draft.modifiers = original
-            .modifiers
+        draft.modifiers = map_modifiers(&original.modifiers);
+        draft.grants = map_abilities(&original.grants);
+        draft.rarity = rarities.get(&original.rarity).copied();
+        draft.variants = original
+            .variants
             .iter()
-            .filter_map(|modifier| {
-                let stat: StatId = stats.get(&modifier.stat.to_string())?.parse().ok()?;
-                Some(StatModifier { stat, ..*modifier })
-            })
-            .collect();
-        draft.grants = original
-            .grants
-            .iter()
-            .filter_map(|ability| -> Option<AbilityId> {
-                abilities.get(&ability.to_string())?.parse().ok()
+            .filter_map(|variant| {
+                Some(ItemVariant {
+                    rarity: *rarities.get(&variant.rarity)?,
+                    modifiers: variant.modifiers.as_deref().map(map_modifiers),
+                    grants: map_abilities(&variant.grants),
+                    ..variant.clone()
+                })
             })
             .collect();
         let id = ItemId::new();
@@ -539,17 +647,9 @@ pub(crate) async fn carry_inventory_over(
             id,
             image: None,
             category: draft.category,
-            name: draft.name.clone(),
-            description: String::new(),
-            rarity: draft.rarity,
-            weight: None,
-            value: None,
-            properties: Vec::new(),
-            effects: String::new(),
-            conditions: String::new(),
-            slots: draft.slots.clone(),
-            modifiers: Vec::new(),
-            grants: Vec::new(),
+            name: draft.name,
+            slots: draft.slots,
+            ..original.clone()
         });
         count += 1;
         mapped.insert(entry.item, Some(id));
@@ -568,12 +668,19 @@ pub(crate) async fn carry_inventory_over(
                     .as_ref()
                     .and_then(map_slot)
                     .filter(|slot| allowed.contains(slot));
-                sql::query("UPDATE inventory_entries SET item_id = ?, slot_id = ? WHERE id = ?")
-                    .bind(item.to_string())
-                    .bind(slot.map(|slot| slot.to_string()))
-                    .bind(entry.id.to_string())
-                    .execute(&mut *conn)
-                    .await?;
+                let rarity = entry.rarity.and_then(|id| rarities.get(&id));
+                let quality = entry.quality.and_then(|id| qualities.get(&id));
+                sql::query(
+                    "UPDATE inventory_entries \
+                     SET item_id = ?, rarity_id = ?, quality_id = ?, slot_id = ? WHERE id = ?",
+                )
+                .bind(item.to_string())
+                .bind(rarity.map(ToString::to_string))
+                .bind(quality.map(ToString::to_string))
+                .bind(slot.map(|slot| slot.to_string()))
+                .bind(entry.id.to_string())
+                .execute(&mut *conn)
+                .await?;
             }
             None => {
                 sql::query("DELETE FROM inventory_entries WHERE id = ?")
@@ -583,7 +690,7 @@ pub(crate) async fn carry_inventory_over(
             }
         }
     }
-    release_misplaced(conn, to).await
+    settle_inventories(conn, to).await
 }
 
 impl Database {
@@ -727,7 +834,8 @@ impl Database {
 
     /// Modifie un objet **déjà validé**. S'il ne s'équipe plus à un
     /// emplacement, les personnages qui l'y portaient le rangent dans leur
-    /// sac. `NotFound` s'il n'est pas de la campagne.
+    /// sac ; s'il n'existe plus à une rareté, leurs exemplaires prennent la
+    /// sienne. `NotFound` s'il n'est pas de la campagne.
     pub async fn update_item(
         &self,
         campaign: CampaignId,
@@ -738,17 +846,22 @@ impl Database {
             .map_err(|e| corrupt("item_definitions.properties", e.to_string()))?;
         let mut tx = self.pool.begin().await?;
         let done = sql::query(
-            "UPDATE item_definitions SET category = ?, name = ?, description = ?, rarity = ?, \
-                 weight = ?, value = ?, properties = ?, effects = ?, conditions = ?, \
-                 updated_at = ? \
+            "UPDATE item_definitions SET category = ?, name = ?, description = ?, \
+                 rarity_id = COALESCE( \
+                     (SELECT r.id FROM item_rarities r WHERE r.id = ? AND r.campaign_id = ?), \
+                     rarity_id), \
+                 weight = ?, value = ?, charges = ?, properties = ?, effects = ?, \
+                 conditions = ?, updated_at = ? \
              WHERE id = ? AND campaign_id = ?",
         )
         .bind(draft.category.code())
         .bind(&draft.name)
         .bind(&draft.description)
-        .bind(draft.rarity.code())
+        .bind(draft.rarity.map(|rarity| rarity.to_string()))
+        .bind(campaign.to_string())
         .bind(hundredths(draft.weight))
         .bind(hundredths(draft.value))
+        .bind(draft.charges.map(i64::from))
         .bind(properties)
         .bind(&draft.effects)
         .bind(&draft.conditions)
@@ -761,7 +874,7 @@ impl Database {
             return Err(DbError::NotFound);
         }
         write_item_links(&mut tx, campaign, id, draft).await?;
-        release_misplaced(&mut tx, campaign).await?;
+        settle_inventories(&mut tx, campaign).await?;
         tx.commit().await?;
         self.item(campaign, id).await
     }
@@ -834,7 +947,8 @@ impl Database {
     /// Remplace l'inventaire d'un personnage par une saisie **déjà validée**
     /// et vérifiée contre le catalogue et les emplacements. Les entrées
     /// gardent leur identifiant ; un objet retiré du catalogue entre-temps est
-    /// ignoré, un emplacement supprimé laisse l'objet dans le sac.
+    /// ignoré, un emplacement supprimé laisse l'objet dans le sac, une rareté
+    /// ou une qualité supprimée laisse un exemplaire ordinaire.
     pub async fn set_inventory(
         &self,
         campaign: CampaignId,
@@ -860,8 +974,11 @@ impl Database {
                 .unwrap_or_else(InventoryEntryId::new);
             sql::query(
                 "INSERT INTO inventory_entries \
-                     (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
-                 SELECT ?, ?, d.id, ?, ?, ?, \
+                     (id, character_id, item_id, position, quantity, used, note, rarity_id, \
+                      quality_id, slot_id, updated_at) \
+                 SELECT ?, ?, d.id, ?, ?, ?, ?, \
+                        (SELECT r.id FROM item_rarities r WHERE r.id = ? AND r.campaign_id = ?), \
+                        (SELECT q.id FROM item_qualities q WHERE q.id = ? AND q.campaign_id = ?), \
                         (SELECT s.id FROM equipment_slots s WHERE s.id = ? AND s.campaign_id = ?), ? \
                  FROM item_definitions d WHERE d.id = ? AND d.campaign_id = ?",
             )
@@ -869,7 +986,12 @@ impl Database {
             .bind(character.to_string())
             .bind(position as i64)
             .bind(i64::from(entry.quantity))
+            .bind(i64::from(entry.used))
             .bind(&entry.note)
+            .bind(entry.rarity.map(|rarity| rarity.to_string()))
+            .bind(campaign.to_string())
+            .bind(entry.quality.map(|quality| quality.to_string()))
+            .bind(campaign.to_string())
             .bind(entry.slot.map(|slot| slot.to_string()))
             .bind(campaign.to_string())
             .bind(&now)
@@ -878,7 +1000,7 @@ impl Database {
             .execute(&mut *tx)
             .await?;
         }
-        release_misplaced(&mut tx, campaign).await?;
+        settle_inventories(&mut tx, campaign).await?;
         sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
             .bind(&now)
             .bind(character.to_string())
@@ -889,35 +1011,52 @@ impl Database {
     }
 
     /// Donne des exemplaires d'un objet à un personnage : ils rejoignent une
-    /// pile du même objet rangée dans le sac et sans note, ou une nouvelle
-    /// entrée en fin d'inventaire. `NotFound` si l'objet ou le personnage
-    /// n'est pas de la campagne, `Conflict` si l'inventaire est plein.
+    /// pile d'exemplaires identiques (rareté, qualité, charges intactes)
+    /// rangée dans le sac et sans note, ou une nouvelle entrée en fin
+    /// d'inventaire. `NotFound` si l'objet (à cette rareté), la qualité ou le
+    /// personnage n'est pas de la campagne, `Conflict` si l'inventaire est
+    /// plein.
     pub async fn give_item(
         &self,
         campaign: CampaignId,
-        item: ItemId,
+        pick: ItemPick,
         character: CharacterId,
         quantity: u32,
     ) -> DbResult<Vec<InventoryEntry>> {
+        let item = pick.item;
         let now = now();
         let mut tx = self.pool.begin().await?;
         character_of_campaign(&mut tx, campaign, character).await?;
-        let known: Option<i64> =
-            sql::query_scalar("SELECT 1 FROM item_definitions WHERE id = ? AND campaign_id = ?")
-                .bind(item.to_string())
-                .bind(campaign.to_string())
-                .fetch_optional(&mut *tx)
-                .await?;
-        if known.is_none() {
+        let known = items_of(&mut tx, campaign)
+            .await?
+            .into_iter()
+            .find(|known| known.id == item)
+            .ok_or(DbError::NotFound)?;
+        // La rareté de l'objet lui-même ne se note pas.
+        let rarity: Option<RarityId> = pick.rarity.filter(|rarity| *rarity != known.rarity);
+        if rarity.is_some_and(|rarity| !known.exists_at(rarity)) {
             return Err(DbError::NotFound);
         }
+        if let Some(quality) = pick.quality
+            && !qualities_of(&mut tx, campaign)
+                .await?
+                .iter()
+                .any(|known| known.id == quality)
+        {
+            return Err(DbError::NotFound);
+        }
+        let rarity = rarity.map(|rarity| rarity.to_string());
+        let quality = pick.quality.map(|quality| quality.to_string());
         let stack: Option<String> = sql::query_scalar(
             "SELECT id FROM inventory_entries \
              WHERE character_id = ? AND item_id = ? AND slot_id IS NULL AND note = '' \
+               AND used = 0 AND COALESCE(rarity_id, '') = ? AND COALESCE(quality_id, '') = ? \
              ORDER BY position LIMIT 1",
         )
         .bind(character.to_string())
         .bind(item.to_string())
+        .bind(rarity.clone().unwrap_or_default())
+        .bind(quality.clone().unwrap_or_default())
         .fetch_optional(&mut *tx)
         .await?;
         match stack {
@@ -947,14 +1086,17 @@ impl Database {
                 }
                 sql::query(
                     "INSERT INTO inventory_entries \
-                         (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
-                     VALUES (?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) \
+                         (id, character_id, item_id, rarity_id, quality_id, position, quantity, \
+                          note, slot_id, updated_at) \
+                     VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) \
                                        FROM inventory_entries WHERE character_id = ?), \
                              ?, '', NULL, ?)",
                 )
                 .bind(InventoryEntryId::new().to_string())
                 .bind(character.to_string())
                 .bind(item.to_string())
+                .bind(rarity)
+                .bind(quality)
                 .bind(character.to_string())
                 .bind(i64::from(quantity.min(QUANTITY_MAX)))
                 .bind(&now)

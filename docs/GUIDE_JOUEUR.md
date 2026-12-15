@@ -80,7 +80,12 @@ toujours ; vous ne modifiez que ce que le MJ vous ouvre :
 - « Ranger mon inventaire » : glissez un objet vers un emplacement pour
   l'équiper, ou d'une ligne à l'autre ; les menus et les flèches font de
   même, au clavier ou au doigt. « Jeter », « Utiliser » (consommables).
-  Un objet de quête ne se jette pas.
+  Un objet de quête ne se jette pas ;
+- « Utiliser une charge », sur un objet qui en a : son compte baisse d'une.
+  Vide, il reste dans vos possessions jusqu'à ce que le MJ le recharge.
+
+Touchez le nom d'un objet pour lire ce qu'il fait. Sa couleur dit sa rareté ;
+une étiquette de plus (« Maudit », « Béni »…) ne vaut que pour votre exemplaire.
 
 **La magie.** Pour chaque sort connu, « Lancer », ou la raison pour laquelle
 vous ne pouvez pas encore le lancer (école, maîtrise, conditions). Le lancer

@@ -37,8 +37,9 @@ Sommaire :
 29. [HTTPS intégré au serveur](#29-https-intégré-au-serveur)
 30. [Packs de contenu : fusion par nom](#30-packs-de-contenu--fusion-par-nom)
 31. [Interface : plus légère, compressée, servie avec soin](#31-interface--plus-légère-compressée-servie-avec-soin)
-32. [Décisions ouvertes](#32-décisions-ouvertes)
-33. [Risques techniques identifiés](#33-risques-techniques-identifiés)
+32. [Raretés, qualités et charges : des exemplaires calculés](#32-raretés-qualités-et-charges--des-exemplaires-calculés)
+33. [Décisions ouvertes](#33-décisions-ouvertes)
+34. [Risques techniques identifiés](#34-risques-techniques-identifiés)
 
 ---
 
@@ -1225,7 +1226,7 @@ la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
   le destinataire seulement, et reste lisible ensuite.
 
 **Pourquoi pas des événements chargés de données**, avec un journal numéroté
-où le client demande ce qu'il a manqué (piste d'origine, §32) ? Il aurait fallu,
+où le client demande ce qu'il a manqué (piste d'origine, §33) ? Il aurait fallu,
 pour chaque type de changement, une version des données par lecteur (MJ,
 joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
 visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
@@ -1489,7 +1490,51 @@ programme.
 - *Fichiers compressés produits à la compilation* : il faudrait un outil de
   plus dans la chaîne de Trunk, pour quelques secondes gagnées au démarrage.
 
-## 32. Décisions ouvertes
+## 32. Raretés, qualités et charges : des exemplaires calculés
+
+**Décision.** Les raretés sont des lignes de la campagne (`item_rarities`),
+ordonnées, avec un multiplicateur des bonus et un autre de la valeur. Un objet
+a une rareté de base et peut exister à d'autres (`item_variants`) : le nom, la
+valeur et les effets d'une variante se calculent à partir de l'objet, sauf ce
+que le MJ fixe. Une qualité (`item_qualities`) appartient à un exemplaire, pas
+à un objet. Une entrée d'inventaire désigne donc un objet, une rareté
+facultative, une qualité facultative et des charges dépensées ;
+`ItemDefinition::at` en tire l'objet tel qu'il est. L'idée des variantes
+déduites d'un objet et celle d'un prix séparé de la puissance viennent de
+RemKiller.
+
+**Pourquoi.**
+
+- *Des variantes calculées, pas recopiées* : six fiches « Dague » seraient six
+  fiches à corriger. Ici, changer la dague change toutes ses versions, et une
+  version corrigée à la main ne garde que ce qui la distingue.
+- *Deux multiplicateurs* : un objet légendaire vaut bien plus que trois fois
+  son prix sans être trois fois trop puissant pour les rangs d'une fiche.
+- *Un seul arrondi, à la fin* : rareté et qualité se multiplient en fractions
+  exactes ; arrondir à chaque étape ferait dépendre le résultat de l'ordre.
+- *Les malus ne grandissent pas* : une armure légendaire ne doit pas gêner
+  trois fois plus. Un défaut propre à un exemplaire est une qualité.
+- *Le compte des charges dépensées, pas celui du reste* : élever le maximum
+  d'un objet profite à tous ses exemplaires, sans rien recalculer.
+- *Scinder la pile* : trois baguettes neuves tiennent en une ligne ; la ligne
+  de celle qui a servi garde son identifiant, donc son emplacement et sa note.
+
+**Écarté.**
+
+- *Un objet du catalogue par variante* : catalogue multiplié, corrections à
+  répéter, exemplaires qu'il faudrait migrer d'une fiche à l'autre.
+- *Des qualités rangées parmi les raretés* : « maudit » n'est ni plus ni moins
+  rare, et une dague commune peut l'être.
+- *Monter la version du format d'export* : la 1.0.0 refuserait les nouveaux
+  fichiers. Elle ignore les champs qu'elle ne connaît pas, et `rarity`, qu'elle
+  connaît, est toujours écrite avec celle de même rang.
+
+**Ce que ça coûte.** Six tables. La colonne `rarity` de la 1.0.0 est remplacée
+par la migration : une base ouverte par une version plus récente ne revient pas
+en arrière, comme pour toute migration ; un test part d'une vraie base de la
+1.0.0 et vérifie que rien ne change pour ses objets.
+
+## 33. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1534,7 +1579,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 33. Risques techniques identifiés
+## 34. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

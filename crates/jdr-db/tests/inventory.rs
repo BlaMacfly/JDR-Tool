@@ -4,7 +4,7 @@
 use jdr_core::{
     AbilityDraft, AbilityKind, CampaignDraft, CampaignId, CharacterDraft, CharacterId,
     CharacterProfile, EquipmentSlot, ImageFormat, ImageInfo, InventoryEntry, InventoryEntryDraft,
-    ItemCategory, ItemDraft, ItemId, Rarity, SlotDraft, SlotsDraft, StatModifier,
+    ItemCategory, ItemDraft, ItemId, SlotDraft, SlotsDraft, StatModifier,
 };
 use jdr_db::{Database, DbError, NewImage};
 
@@ -53,6 +53,9 @@ fn entry(item: ItemId, quantity: u32, slot: Option<&EquipmentSlot>) -> Inventory
     InventoryEntryDraft {
         id: None,
         item,
+        rarity: None,
+        quality: None,
+        used: 0,
         quantity,
         note: String::new(),
         slot: slot.map(|slot| slot.id),
@@ -189,7 +192,8 @@ async fn items_are_kept_given_and_removed() {
         .unwrap();
 
     let mut sword = item(ItemCategory::Weapon, "Épée du Corbeau", &[&hand, &off_hand]);
-    sword.rarity = Rarity::Legendary;
+    let legendary = db.rarities(id).await.unwrap()[4].id;
+    sword.rarity = Some(legendary);
     sword.weight = Some("1,5".parse().unwrap());
     sword.value = Some("250".parse().unwrap());
     sword.properties = vec!["Tranchant".into(), "Une main".into()];
@@ -202,7 +206,7 @@ async fn items_are_kept_given_and_removed() {
     }];
     sword.grants = vec![sight.id];
     let sword = db.create_item(id, &sword).await.unwrap();
-    assert_eq!(sword.rarity, Rarity::Legendary);
+    assert_eq!(sword.rarity, legendary);
     assert_eq!(sword.weight.unwrap().to_string(), "1,5");
     assert_eq!(sword.slots, [hand.id, off_hand.id]);
     assert_eq!(sword.modifiers[0].value, 5);
@@ -222,11 +226,11 @@ async fn items_are_kept_given_and_removed() {
 
     // Donner : une pile se forme dans le sac.
     let elara = character(&db, id, "Elara").await;
-    db.give_item(id, potion.id, elara, 2).await.unwrap();
-    let given = db.give_item(id, potion.id, elara, 3).await.unwrap();
+    db.give_item(id, potion.id.into(), elara, 2).await.unwrap();
+    let given = db.give_item(id, potion.id.into(), elara, 3).await.unwrap();
     assert_eq!(given.len(), 1);
     assert_eq!(given[0].quantity, 5);
-    let given = db.give_item(id, sword.id, elara, 1).await.unwrap();
+    let given = db.give_item(id, sword.id.into(), elara, 1).await.unwrap();
     assert_eq!(given.len(), 2);
     assert_eq!(db.item_usage(id).await.unwrap().get(&sword.id), Some(&1));
 
@@ -240,7 +244,7 @@ async fn items_are_kept_given_and_removed() {
     assert_eq!(stored[0].slot, Some(hand.id));
     assert_eq!(stored[1].note, "Pour la route");
     // Une pile annotée n'est plus complétée : le don fait une nouvelle entrée.
-    let given = db.give_item(id, potion.id, elara, 1).await.unwrap();
+    let given = db.give_item(id, potion.id.into(), elara, 1).await.unwrap();
     assert_eq!(given.len(), 3);
 
     // L'épée ne s'équipe plus qu'en main secondaire : elle retourne au sac.
@@ -275,7 +279,7 @@ async fn items_are_kept_given_and_removed() {
     let other = campaign(&db, "Autre").await;
     let stranger = character(&db, other, "Gorm").await;
     assert!(matches!(
-        db.give_item(id, potion.id, stranger, 1).await,
+        db.give_item(id, potion.id.into(), stranger, 1).await,
         Err(DbError::NotFound)
     ));
 }

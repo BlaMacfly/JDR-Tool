@@ -7,6 +7,7 @@ use jdr_core::{CampaignId, Character};
 use crate::abilities::{abilities_of, character_abilities_of};
 use crate::inventory::{inventory_of, items_of};
 use crate::magic::{character_magic_of, schools_of, spells_of};
+use crate::rarities::{qualities_of, rarities_of};
 use crate::states::{character_states_of, states_of};
 use crate::stats::{character_stats_of, stat_sheet_of};
 use crate::{Database, DbResult};
@@ -21,6 +22,8 @@ impl Database {
             schools: schools_of(&mut conn, campaign).await?,
             spells: spells_of(&mut conn, campaign).await?,
             items: items_of(&mut conn, campaign).await?,
+            rarities: rarities_of(&mut conn, campaign).await?,
+            qualities: qualities_of(&mut conn, campaign).await?,
             states: states_of(&mut conn, campaign).await?,
         })
     }

@@ -38,13 +38,13 @@ pub use crate::export_world::{
 };
 use crate::history::ChangeAction;
 use crate::id::{
-    AbilityId, CharacterId, EquipmentSlotId, ItemId, RankId, RankScaleId, SchoolId, SpellId,
-    StatId, StateId,
+    AbilityId, CharacterId, EquipmentSlotId, ItemId, QualityId, RankId, RankScaleId, RarityId,
+    SchoolId, SpellId, StatId, StateId,
 };
 use crate::image::ImageFormat;
 use crate::inventory::{
     EquipmentSlot, ITEMS_MAX, InventoryEntryDraft, ItemCategory, ItemDefinition, ItemDraft,
-    Measure, Rarity, SlotDraft, SlotsDraft, StatModifier, check_inventory, normalize_inventory,
+    ItemRules, Measure, SlotDraft, SlotsDraft, StatModifier, check_inventory, normalize_inventory,
 };
 use crate::journal::{
     JOURNAL_CHARACTER_MAX, JOURNAL_TABLE_MAX, JournalCategory, JournalEntryDraft, JournalStatus,
@@ -55,6 +55,10 @@ use crate::magic::{
     SchoolDraft, Spell, SpellDraft,
 };
 use crate::membership::CampaignAccess;
+use crate::rarity::{
+    ItemQuality, ItemVariant, QualitiesDraft, QualityDraft, RaritiesDraft, Rarity, RarityDraft,
+    default_rarities,
+};
 use crate::rules::{PlacedCondition, PlacedFormula, RuleCatalog, RuleCondition};
 use crate::session::{GameSessionDraft, GameSessionStatus, default_session_title};
 use crate::sheet::CharacterSheet;
@@ -206,6 +210,13 @@ pub struct ExportedRules {
     /// Dans l'ordre d'affichage.
     #[serde(default)]
     pub slots: Vec<ExportedSlot>,
+    /// Raretés, de la plus courante à la plus rare. Absentes des fichiers de
+    /// la version 1.0 : ce sont alors celles de départ.
+    #[serde(default)]
+    pub rarities: Option<Vec<ExportedRarity>>,
+    /// Qualités d'exemplaire (maudit, béni…).
+    #[serde(default)]
+    pub qualities: Vec<ExportedQuality>,
     #[serde(default)]
     pub items: Vec<ExportedItem>,
     #[serde(default)]
@@ -376,6 +387,108 @@ pub struct ExportedSlot {
     pub capacity: u8,
 }
 
+coded_enum! {
+    /// Rareté d'un objet telle que l'écrivait la version 1.0, où elles étaient
+    /// fixes. Toujours écrite, pour que cette version relise le fichier.
+    RarityCode {
+        Common => "common", "Commun", "Communs";
+        Uncommon => "uncommon", "Peu commun", "Peu communs";
+        Rare => "rare", "Rare", "Rares";
+        Epic => "epic", "Épique", "Épiques";
+        Legendary => "legendary", "Légendaire", "Légendaires";
+        Unique => "unique", "Unique", "Uniques";
+    }
+}
+
+// Le macro ne sait pas marquer une variante `#[default]`.
+#[allow(clippy::derivable_impls)]
+impl Default for RarityCode {
+    fn default() -> Self {
+        Self::Common
+    }
+}
+
+impl RarityCode {
+    /// Le code le plus proche de la rareté à cette place.
+    pub fn of_place(place: usize) -> Self {
+        Self::ALL[place.min(Self::ALL.len() - 1)]
+    }
+
+    /// Sa place parmi les raretés de départ.
+    pub fn place(self) -> usize {
+        Self::ALL.iter().position(|code| *code == self).unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedRarity {
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    /// Multiplicateur des bonus.
+    #[serde(default = "one_measure")]
+    pub effects: Measure,
+    /// Multiplicateur de la valeur.
+    #[serde(default = "one_measure")]
+    pub price: Measure,
+}
+
+impl From<&RarityDraft> for ExportedRarity {
+    fn from(draft: &RarityDraft) -> Self {
+        Self {
+            name: draft.name.clone(),
+            color: draft.color.clone(),
+            effects: draft.effects,
+            price: draft.price,
+        }
+    }
+}
+
+impl From<ExportedRarity> for RarityDraft {
+    fn from(rarity: ExportedRarity) -> Self {
+        Self {
+            id: None,
+            name: rarity.name,
+            color: rarity.color,
+            effects: rarity.effects,
+            price: rarity.price,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedQuality {
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "one_measure")]
+    pub effects: Measure,
+    #[serde(default = "one_measure")]
+    pub price: Measure,
+    #[serde(default)]
+    pub modifiers: Vec<ExportedModifier>,
+}
+
+/// Un objet à une autre rareté que la sienne ; ce qui n'est pas précisé se
+/// déduit de l'objet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportedVariant {
+    /// Place de la rareté, parmi [`ExportedRules::rarities`].
+    pub rarity: usize,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<Measure>,
+    #[serde(default)]
+    pub effects: String,
+    #[serde(default)]
+    pub modifiers: Option<Vec<ExportedModifier>>,
+    #[serde(default)]
+    pub grants: Vec<usize>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportedItem {
     pub category: ItemCategory,
@@ -385,12 +498,22 @@ pub struct ExportedItem {
     /// Empreinte de l'illustration, parmi [`CampaignExport::images`].
     #[serde(default)]
     pub image: Option<String>,
+    /// Rareté, au sens de la version 1.0 ; ne sert que sans `rarity_at`.
     #[serde(default)]
-    pub rarity: Rarity,
+    pub rarity: RarityCode,
+    /// Place de sa rareté de base, parmi [`ExportedRules::rarities`].
+    #[serde(default)]
+    pub rarity_at: Option<usize>,
+    /// Les autres raretés où il existe.
+    #[serde(default)]
+    pub variants: Vec<ExportedVariant>,
     #[serde(default)]
     pub weight: Option<Measure>,
     #[serde(default)]
     pub value: Option<Measure>,
+    /// Charges d'un exemplaire neuf ; `None` : il ne s'use pas.
+    #[serde(default)]
+    pub charges: Option<u32>,
     #[serde(default)]
     pub properties: Vec<String>,
     #[serde(default)]
@@ -442,6 +565,15 @@ pub struct ExportedCharacterAbility {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportedInventoryEntry {
     pub item: usize,
+    /// Place de sa rareté ; `None` : celle de l'objet.
+    #[serde(default)]
+    pub rarity: Option<usize>,
+    /// Place de sa qualité, parmi [`ExportedRules::qualities`].
+    #[serde(default)]
+    pub quality: Option<usize>,
+    /// Charges dépensées.
+    #[serde(default)]
+    pub used: u32,
     #[serde(default = "one_u32")]
     pub quantity: u32,
     #[serde(default)]
@@ -477,6 +609,10 @@ pub struct ExportedJournalEntry {
 
 fn one_u8() -> u8 {
     1
+}
+
+fn one_measure() -> Measure {
+    Measure::from_hundredths(100).unwrap_or_default()
 }
 
 fn one_u32() -> u32 {
@@ -607,6 +743,10 @@ fn field_label(field: &str) -> &str {
         "conditions" => "conditions",
         "modifiers" => "effets sur les statistiques",
         "grants" => "capacités conférées",
+        "charges" => "charges",
+        "rarities" => "raretés",
+        "qualities" => "qualités",
+        "variants" => "variantes",
         "inventory" => "inventaire",
         "abilities" => "compétences et capacités",
         "types" => "types de lieux",
@@ -668,6 +808,8 @@ struct Catalog {
     sheet: StatSheet,
     abilities: Vec<AbilityDefinition>,
     slots: Vec<EquipmentSlot>,
+    rarities: Vec<Rarity>,
+    qualities: Vec<ItemQuality>,
     items: Vec<ItemDefinition>,
     schools: Vec<MagicSchool>,
     spells: Vec<Spell>,
@@ -675,6 +817,8 @@ struct Catalog {
     stat_at: HashMap<StatId, usize>,
     ability_at: HashMap<AbilityId, usize>,
     slot_at: HashMap<EquipmentSlotId, usize>,
+    rarity_at: HashMap<RarityId, usize>,
+    quality_at: HashMap<QualityId, usize>,
     item_at: HashMap<ItemId, usize>,
     school_at: HashMap<SchoolId, usize>,
     spell_at: HashMap<SpellId, usize>,
@@ -690,6 +834,55 @@ impl Catalog {
             items: &self.items,
             states: &self.states,
         }
+    }
+
+    fn item_rules(&self) -> ItemRules<'_> {
+        ItemRules {
+            items: &self.items,
+            rarities: &self.rarities,
+            qualities: &self.qualities,
+        }
+    }
+
+    /// Des effets du fichier, rapportés au catalogue ; `None` si une
+    /// statistique manque.
+    fn modifiers(&self, modifiers: &[ExportedModifier]) -> Option<Vec<StatModifier>> {
+        modifiers
+            .iter()
+            .map(|modifier| {
+                self.sheet
+                    .stats
+                    .get(modifier.stat)
+                    .map(|stat| StatModifier {
+                        stat: stat.id,
+                        ranks: modifier.ranks,
+                        value: modifier.value,
+                    })
+            })
+            .collect()
+    }
+
+    /// Des effets du catalogue, remis à leur place dans le fichier.
+    fn place_modifiers(&self, modifiers: &[StatModifier]) -> Vec<ExportedModifier> {
+        modifiers
+            .iter()
+            .map(|modifier| ExportedModifier {
+                stat: self.stat_at[&modifier.stat],
+                ranks: modifier.ranks,
+                value: modifier.value,
+            })
+            .collect()
+    }
+
+    fn abilities(&self, places: &[usize]) -> Option<Vec<AbilityId>> {
+        places
+            .iter()
+            .map(|&place| self.abilities.get(place).map(|ability| ability.id))
+            .collect()
+    }
+
+    fn place_abilities(&self, abilities: &[AbilityId]) -> Vec<usize> {
+        abilities.iter().map(|id| self.ability_at[id]).collect()
     }
 
     /// Une condition du fichier, rapportée au catalogue et vérifiée.
@@ -915,6 +1108,73 @@ fn validate_rules(
         });
     }
 
+    // Raretés et qualités. Sans raretés (fichier de la version 1.0), ce sont
+    // celles de départ : les objets les désignent par leur code.
+    let rarities_given = rules.rarities.is_some();
+    let drafts = RaritiesDraft {
+        rarities: rules.rarities.map_or_else(default_rarities, |rarities| {
+            rarities.into_iter().map(Into::into).collect()
+        }),
+    }
+    .normalized()
+    .map_err(|errors| ImportError::Invalid(format!("Raretés — {}", describe(&errors))))?;
+    let mut rarities = Vec::with_capacity(drafts.rarities.len());
+    for draft in drafts.rarities {
+        let id = RarityId::from_uuid(ids.next());
+        catalog.rarity_at.insert(id, catalog.rarities.len());
+        rarities.push(ExportedRarity::from(&draft));
+        catalog.rarities.push(Rarity {
+            id,
+            name: draft.name,
+            color: draft.color,
+            effects: draft.effects,
+            price: draft.price,
+        });
+    }
+    let drafts = rules
+        .qualities
+        .into_iter()
+        .map(|quality| {
+            Some(QualityDraft {
+                id: None,
+                name: quality.name,
+                color: quality.color,
+                description: quality.description,
+                effects: quality.effects,
+                price: quality.price,
+                modifiers: catalog.modifiers(&quality.modifiers)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            ImportError::Invalid("Qualités : statistique introuvable dans le fichier.".into())
+        })?;
+    let drafts = QualitiesDraft { qualities: drafts }
+        .normalized()
+        .map_err(|errors| ImportError::Invalid(format!("Qualités — {}", describe(&errors))))?;
+    let mut qualities = Vec::with_capacity(drafts.qualities.len());
+    for draft in drafts.qualities {
+        let id = QualityId::from_uuid(ids.next());
+        catalog.quality_at.insert(id, catalog.qualities.len());
+        qualities.push(ExportedQuality {
+            name: draft.name.clone(),
+            color: draft.color.clone(),
+            description: draft.description.clone(),
+            effects: draft.effects,
+            price: draft.price,
+            modifiers: catalog.place_modifiers(&draft.modifiers),
+        });
+        catalog.qualities.push(ItemQuality {
+            id,
+            name: draft.name,
+            color: draft.color,
+            description: draft.description,
+            effects: draft.effects,
+            price: draft.price,
+            modifiers: draft.modifiers,
+        });
+    }
+
     // Objets.
     if rules.items.len() > ITEMS_MAX {
         return invalid(format!("{ITEMS_MAX} objets au plus."));
@@ -932,89 +1192,101 @@ fn validate_rules(
             .map(|&place| catalog.slots.get(place).map(|slot| slot.id))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| missing("emplacement"))?;
-        let modifiers = item
-            .modifiers
-            .iter()
-            .map(|modifier| {
-                catalog
-                    .sheet
-                    .stats
-                    .get(modifier.stat)
-                    .map(|stat| StatModifier {
-                        stat: stat.id,
-                        ranks: modifier.ranks,
-                        value: modifier.value,
-                    })
-            })
-            .collect::<Option<Vec<_>>>()
+        let modifiers = catalog
+            .modifiers(&item.modifiers)
             .ok_or_else(|| missing("statistique"))?;
-        let grants = item
-            .grants
-            .iter()
-            .map(|&place| catalog.abilities.get(place).map(|ability| ability.id))
-            .collect::<Option<Vec<_>>>()
+        let grants = catalog
+            .abilities(&item.grants)
             .ok_or_else(|| missing("capacité conférée"))?;
+        let rarity_of = |place: usize| {
+            catalog
+                .rarities
+                .get(place)
+                .map(|rarity| rarity.id)
+                .ok_or_else(|| missing("rareté"))
+        };
+        let rarity = match item.rarity_at {
+            Some(place) => rarity_of(place)?,
+            // Les raretés du fichier peuvent être moins nombreuses.
+            None => rarity_of(item.rarity.place().min(catalog.rarities.len() - 1))?,
+        };
+        let variants = item
+            .variants
+            .into_iter()
+            .map(|variant| {
+                Ok(ItemVariant {
+                    rarity: rarity_of(variant.rarity)?,
+                    name: variant.name,
+                    value: variant.value,
+                    effects: variant.effects,
+                    modifiers: variant
+                        .modifiers
+                        .map(|list| {
+                            catalog
+                                .modifiers(&list)
+                                .ok_or_else(|| missing("statistique"))
+                        })
+                        .transpose()?,
+                    grants: catalog
+                        .abilities(&variant.grants)
+                        .ok_or_else(|| missing("capacité conférée"))?,
+                })
+            })
+            .collect::<Result<Vec<_>, ImportError>>()?;
         let draft = ItemDraft {
             category: item.category,
             name: item.name,
             description: item.description,
-            rarity: item.rarity,
+            rarity: Some(rarity),
             weight: item.weight,
             value: item.value,
+            charges: item.charges,
             properties: item.properties,
             effects: item.effects,
             conditions: item.conditions,
             slots,
             modifiers,
             grants,
+            variants,
         }
         .normalized()
         .map_err(|errors| ImportError::Invalid(format!("{label} — {}", describe(&errors))))?;
         let id = ItemId::from_uuid(ids.next());
         catalog.item_at.insert(id, catalog.items.len());
+        let place = catalog.rarity_at[&rarity];
         items.push(ExportedItem {
             category: draft.category,
             name: draft.name.clone(),
             description: draft.description.clone(),
             image: item.image,
-            rarity: draft.rarity,
+            rarity: RarityCode::of_place(place),
+            rarity_at: Some(place),
+            variants: draft
+                .variants
+                .iter()
+                .map(|variant| ExportedVariant {
+                    rarity: catalog.rarity_at[&variant.rarity],
+                    name: variant.name.clone(),
+                    value: variant.value,
+                    effects: variant.effects.clone(),
+                    modifiers: variant
+                        .modifiers
+                        .as_ref()
+                        .map(|modifiers| catalog.place_modifiers(modifiers)),
+                    grants: catalog.place_abilities(&variant.grants),
+                })
+                .collect(),
             weight: draft.weight,
             value: draft.value,
+            charges: draft.charges,
             properties: draft.properties.clone(),
             effects: draft.effects.clone(),
             conditions: draft.conditions.clone(),
             slots: draft.slots.iter().map(|id| catalog.slot_at[id]).collect(),
-            modifiers: draft
-                .modifiers
-                .iter()
-                .map(|modifier| ExportedModifier {
-                    stat: catalog.stat_at[&modifier.stat],
-                    ranks: modifier.ranks,
-                    value: modifier.value,
-                })
-                .collect(),
-            grants: draft
-                .grants
-                .iter()
-                .map(|id| catalog.ability_at[id])
-                .collect(),
+            modifiers: catalog.place_modifiers(&draft.modifiers),
+            grants: catalog.place_abilities(&draft.grants),
         });
-        catalog.items.push(ItemDefinition {
-            id,
-            category: draft.category,
-            name: draft.name,
-            description: draft.description,
-            image: None,
-            rarity: draft.rarity,
-            weight: draft.weight,
-            value: draft.value,
-            properties: draft.properties,
-            effects: draft.effects,
-            conditions: draft.conditions,
-            slots: draft.slots,
-            modifiers: draft.modifiers,
-            grants: draft.grants,
-        });
+        catalog.items.push(draft.into_definition(id, None, rarity));
     }
 
     // États.
@@ -1265,6 +1537,8 @@ fn validate_rules(
             stats: exported_stats,
             abilities,
             slots: exported_slots,
+            rarities: rarities_given.then_some(rarities),
+            qualities,
             items,
             dice,
             schools: schools_given.then_some(schools),
@@ -1485,20 +1759,51 @@ fn validate_inventory(
                 )?),
                 None => None,
             };
+        let rarity = entry
+            .rarity
+            .map(|place| {
+                catalog
+                    .rarities
+                    .get(place)
+                    .map(|rarity| rarity.id)
+                    .ok_or_else(|| {
+                        format!("n° {} : rareté introuvable dans le fichier.", index + 1)
+                    })
+            })
+            .transpose()?;
+        let quality = entry
+            .quality
+            .map(|place| {
+                catalog
+                    .qualities
+                    .get(place)
+                    .map(|quality| quality.id)
+                    .ok_or_else(|| {
+                        format!("n° {} : qualité introuvable dans le fichier.", index + 1)
+                    })
+            })
+            .transpose()?;
         drafts.push(InventoryEntryDraft {
             id: None,
             item: item.id,
+            rarity,
+            quality,
+            used: entry.used,
             quantity: entry.quantity,
             note: entry.note,
             slot,
         });
     }
     let drafts = normalize_inventory(drafts).map_err(|errors| describe(&errors))?;
-    check_inventory(&catalog.items, &catalog.slots, &drafts).map_err(|errors| describe(&errors))?;
+    check_inventory(catalog.item_rules(), &catalog.slots, &drafts)
+        .map_err(|errors| describe(&errors))?;
     Ok(drafts
         .into_iter()
         .map(|draft| ExportedInventoryEntry {
             item: catalog.item_at[&draft.item],
+            rarity: draft.rarity.map(|rarity| catalog.rarity_at[&rarity]),
+            quality: draft.quality.map(|quality| catalog.quality_at[&quality]),
+            used: draft.used,
             quantity: draft.quantity,
             note: draft.note,
             slot: draft.slot.map(|slot| catalog.slot_at[&slot]),
@@ -2098,14 +2403,19 @@ mod tests {
                     capacity: 1,
                 },
             ],
+            rarities: None,
+            qualities: Vec::new(),
             items: vec![ExportedItem {
                 category: ItemCategory::Weapon,
                 name: "Épée".into(),
                 description: String::new(),
                 image: Some(KEY.into()),
-                rarity: Rarity::Rare,
+                rarity: RarityCode::Rare,
+                rarity_at: None,
+                variants: Vec::new(),
                 weight: None,
                 value: None,
+                charges: None,
                 properties: vec!["Tranchant".into(), "tranchant".into()],
                 effects: String::new(),
                 conditions: String::new(),
@@ -2151,12 +2461,18 @@ mod tests {
         elara.inventory = vec![
             ExportedInventoryEntry {
                 item: 0,
+                rarity: None,
+                quality: None,
+                used: 0,
                 quantity: 1,
                 note: String::new(),
                 slot: Some(1),
             },
             ExportedInventoryEntry {
                 item: 0,
+                rarity: None,
+                quality: None,
+                used: 0,
                 quantity: 2,
                 note: "De rechange".into(),
                 slot: None,
@@ -2234,6 +2550,113 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<CampaignExport>(&text).unwrap(),
             export
+        );
+    }
+
+    /// Les raretés du MJ, une variante fixée à la main, une qualité et des
+    /// charges.
+    fn with_rarities() -> CampaignExport {
+        let mut export = with_rules();
+        let rules = export.rules.as_mut().unwrap();
+        let rarity = |name: &str, effects: &str| ExportedRarity {
+            name: name.into(),
+            color: "#AABBCC".into(),
+            effects: effects.parse().unwrap(),
+            price: effects.parse().unwrap(),
+        };
+        rules.rarities = Some(vec![rarity(" Ordinaire ", "1"), rarity("Étrange", "2,5")]);
+        rules.qualities = vec![ExportedQuality {
+            name: "Maudit".into(),
+            color: String::new(),
+            description: String::new(),
+            effects: one_measure(),
+            price: one_measure(),
+            modifiers: vec![ExportedModifier {
+                stat: 1,
+                ranks: -1,
+                value: 0,
+            }],
+        }];
+        let sword = &mut rules.items[0];
+        sword.rarity_at = Some(0);
+        sword.charges = Some(3);
+        sword.variants = vec![ExportedVariant {
+            rarity: 1,
+            name: "Épée du Corbeau".into(),
+            value: None,
+            effects: String::new(),
+            modifiers: Some(vec![ExportedModifier {
+                stat: 1,
+                ranks: 2,
+                value: 0,
+            }]),
+            grants: vec![0],
+        }];
+        let entry = &mut export.characters[0].inventory[0];
+        (entry.rarity, entry.quality, entry.used) = (Some(1), Some(0), 2);
+        export
+    }
+
+    #[test]
+    fn rarities_and_copies_survive_the_round_trip() {
+        let export = with_rarities().validated().unwrap();
+        let rules = export.rules.as_ref().unwrap();
+        let rarities = rules.rarities.as_ref().unwrap();
+        assert_eq!(rarities[0].name, "Ordinaire");
+        assert_eq!(rarities[0].color, "#aabbcc");
+        assert_eq!(rules.items[0].variants[0].name, "Épée du Corbeau");
+        let entry = &export.characters[0].inventory[0];
+        assert_eq!(
+            (entry.rarity, entry.quality, entry.used),
+            (Some(1), Some(0), 2)
+        );
+        let text = serde_json::to_string(&export).unwrap();
+        let back: CampaignExport = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.validated().unwrap(), export);
+        // La version 1.0 y lit un code qu'elle connaît.
+        assert!(text.contains(r#""rarity":"common""#));
+    }
+
+    #[test]
+    fn a_file_from_version_1_0_means_the_default_rarities() {
+        let export = with_rules().validated().unwrap();
+        let rules = export.rules.unwrap();
+        assert_eq!(rules.rarities, None);
+        assert_eq!(rules.items[0].rarity, RarityCode::Rare);
+        assert_eq!(rules.items[0].rarity_at, Some(2));
+        for (place, code) in RarityCode::ALL.into_iter().enumerate() {
+            assert_eq!(code.place(), place);
+            assert_eq!(code.label(), default_rarities()[place].name);
+        }
+        assert_eq!(RarityCode::of_place(11), RarityCode::Unique);
+    }
+
+    #[test]
+    fn rarities_only_point_to_what_the_file_contains() {
+        let broken = |change: fn(&mut CampaignExport)| {
+            let mut export = with_rarities();
+            change(&mut export);
+            refusal(export)
+        };
+        fn sword(export: &mut CampaignExport) -> &mut ExportedItem {
+            &mut export.rules.as_mut().unwrap().items[0]
+        }
+        assert!(broken(|e| sword(e).rarity_at = Some(2)).contains("rareté introuvable"));
+        assert!(broken(|e| sword(e).variants[0].rarity = 9).contains("rareté introuvable"));
+        assert!(broken(|e| sword(e).variants[0].grants = vec![9]).contains("capacité"));
+        assert!(
+            broken(|e| e.characters[0].inventory[0].quality = Some(4))
+                .contains("qualité introuvable")
+        );
+        assert!(broken(|e| e.characters[0].inventory[0].used = 4).contains("De 0 à 3 charges"));
+        assert!(broken(|e| sword(e).variants.clear()).contains("n'existe pas à cette rareté"));
+        assert!(
+            broken(|e| e.rules.as_mut().unwrap().rarities = Some(Vec::new()))
+                .contains("au moins une rareté")
+        );
+        assert!(
+            broken(|e| e.rules.as_mut().unwrap().qualities[0].modifiers[0].stat = 7)
+                .contains("statistique introuvable")
         );
     }
 

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use jdr_core::abilities::ABILITIES_MAX;
 use jdr_core::dice::DICE_PRESETS_MAX;
-use jdr_core::export::{EXPORT_FORMAT, ExportedRules};
+use jdr_core::export::{EXPORT_FORMAT, ExportedModifier, ExportedRarity, ExportedRules};
 use jdr_core::inventory::{ITEMS_MAX, SLOTS_MAX};
 use jdr_core::magic::{
     MagicSchool, SCHOOL_NAME_MAX_CHARS, SCHOOLS_MAX, SPELLS_MAX, SchoolDraft, Spell,
@@ -24,12 +24,14 @@ use jdr_core::pack::{
     AppliedPack, ContentPack, LIBRARY_MAX, LibraryPack, PACK_FORMAT, PACK_VERSION, PackContents,
     PackManifest, PackReport,
 };
+use jdr_core::rarity::{QUALITIES_MAX, RARITIES_MAX, default_rarities};
 use jdr_core::rules::{PlacedCondition, RuleCatalog};
 use jdr_core::states::{STATES_MAX, StateDefinition};
 use jdr_core::stats::{RANK_SCALE_NAME_MAX_CHARS, RANK_SCALES_MAX, STAT_NAME_MAX_CHARS, STATS_MAX};
 use jdr_core::{
-    AbilityId, CampaignId, ChangeAction, CharacterId, CharacterKind, ItemDraft, ItemId, RankDraft,
-    RankScaleDraft, RankScaleId, SpellId, StatId, StatModifier, StatSheet, StateId, User,
+    AbilityId, CampaignId, ChangeAction, CharacterId, CharacterKind, ItemDraft, ItemId,
+    ItemVariant, QualityDraft, RankDraft, RankScaleDraft, RankScaleId, RarityId, SpellId, StatId,
+    StatModifier, StatSheet, StateId, User,
 };
 use sqlx::AnyConnection;
 
@@ -41,8 +43,9 @@ use crate::dice::dice_rules_of;
 use crate::export::{ImportedRules, image_for, import_sheet, imported};
 use crate::export_society::import_roles;
 use crate::history::{NewChange, insert_change};
-use crate::inventory::{insert_item, insert_slot, items_of, slots_of};
+use crate::inventory::{insert_item, insert_slot, items_of, settle_inventories, slots_of};
 use crate::magic::{insert_school, insert_spell, schools_of, spells_of};
+use crate::rarities::{insert_quality, insert_rarity, order_rarities, qualities_of, rarities_of};
 use crate::sql;
 use crate::states::{insert_state, states_of};
 use crate::stats::{insert_scale, stat_sheet_of};
@@ -147,6 +150,8 @@ pub(crate) async fn merge_rules(
     let sheet = stat_sheet_of(conn, campaign).await?;
     let old_abilities = abilities_of(conn, campaign).await?;
     let old_slots = slots_of(conn, campaign).await?;
+    let old_rarities = rarities_of(conn, campaign).await?;
+    let old_qualities = qualities_of(conn, campaign).await?;
     let old_items = items_of(conn, campaign).await?;
     let old_schools = schools_of(conn, campaign).await?;
     let old_spells = spells_of(conn, campaign).await?;
@@ -344,6 +349,89 @@ pub(crate) async fn merge_rules(
         added.slots += 1;
     }
 
+    let modifiers = |done: &ImportedRules, list: &[ExportedModifier]| {
+        list.iter()
+            .map(|modifier| {
+                Ok(StatModifier {
+                    stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
+                    ranks: modifier.ranks,
+                    value: modifier.value,
+                })
+            })
+            .collect::<DbResult<Vec<_>>>()
+    };
+    let grants = |done: &ImportedRules, list: &[usize]| {
+        list.iter()
+            .map(|&place| imported(&done.abilities, place, "export.rules.abilities"))
+            .collect::<DbResult<Vec<_>>>()
+    };
+
+    // Raretés : gardées au même nom. Une campagne qui a déjà les siennes ne
+    // reçoit que celles dont les objets ajoutés ont besoin, à leur rang ; les
+    // autres renvoient à celle qui tient la même place.
+    let file_rarities: Vec<ExportedRarity> = rules
+        .rarities
+        .clone()
+        .unwrap_or_else(|| default_rarities().iter().map(Into::into).collect());
+    let is_kept = |name: &str| old_items.iter().any(|i| same(&i.name, name));
+    let mut order: Vec<RarityId> = old_rarities.iter().map(|r| r.id).collect();
+    for (place, rarity) in file_rarities.iter().enumerate() {
+        if let Some(found) = old_rarities.iter().find(|r| same(&r.name, &rarity.name)) {
+            done.rarities.push(found.id);
+            kept.rarities += 1;
+            continue;
+        }
+        let needed = old_rarities.is_empty()
+            || rules.items.iter().any(|item| {
+                !is_kept(&item.name)
+                    && (item.rarity_at.unwrap_or(item.rarity.place()) == place
+                        || item.variants.iter().any(|v| v.rarity == place))
+            });
+        if !needed || order.len() >= RARITIES_MAX {
+            let nearest = old_rarities
+                .get(place)
+                .or(old_rarities.last())
+                .ok_or_else(|| corrupt("export.rules.rarities", place.to_string()))?;
+            done.rarities.push(nearest.id);
+            continue;
+        }
+        let id = insert_rarity(conn, campaign, order.len(), &rarity.clone().into()).await?;
+        // Juste après la précédente du fichier.
+        let at = done
+            .rarities
+            .last()
+            .and_then(|last| order.iter().position(|id| id == last))
+            .map_or(0, |at| at + 1);
+        order.insert(at, id);
+        done.rarities.push(id);
+        added.rarities += 1;
+    }
+    order_rarities(conn, &order).await?;
+
+    // Qualités : gardées au même nom.
+    let mut quality_count = old_qualities.len();
+    for quality in &rules.qualities {
+        if let Some(found) = old_qualities.iter().find(|q| same(&q.name, &quality.name)) {
+            done.qualities.push(found.id);
+            kept.qualities += 1;
+            continue;
+        }
+        room(quality_count, QUALITIES_MAX, "qualités d'objets")?;
+        let draft = QualityDraft {
+            id: None,
+            name: quality.name.clone(),
+            color: quality.color.clone(),
+            description: quality.description.clone(),
+            effects: quality.effects,
+            price: quality.price,
+            modifiers: modifiers(&done, &quality.modifiers)?,
+        };
+        done.qualities
+            .push(insert_quality(conn, campaign, quality_count, &draft).await?);
+        quality_count += 1;
+        added.qualities += 1;
+    }
+
     let mut item_count = old_items.len();
     for item in &rules.items {
         if let Some(found) = old_items.iter().find(|i| same(&i.name, &item.name)) {
@@ -353,24 +441,16 @@ pub(crate) async fn merge_rules(
         }
         room(item_count, ITEMS_MAX, "objets")?;
         let id = ItemId::new();
-        let modifiers = |list: &[jdr_core::export::ExportedModifier]| {
-            list.iter()
-                .map(|modifier| {
-                    Ok(StatModifier {
-                        stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
-                        ranks: modifier.ranks,
-                        value: modifier.value,
-                    })
-                })
-                .collect::<DbResult<Vec<_>>>()
-        };
+        let rarity = |place: usize| imported(&done.rarities, place, "export.rules.rarities");
+        let base = rarity(item.rarity_at.unwrap_or(item.rarity.place()))?;
         let draft = ItemDraft {
             category: item.category,
             name: item.name.clone(),
             description: item.description.clone(),
-            rarity: item.rarity,
+            rarity: Some(base),
             weight: item.weight,
             value: item.value,
+            charges: item.charges,
             properties: item.properties.clone(),
             effects: item.effects.clone(),
             conditions: item.conditions.clone(),
@@ -379,11 +459,25 @@ pub(crate) async fn merge_rules(
                 .iter()
                 .map(|&place| imported(&done.slots, place, "export.rules.slots"))
                 .collect::<DbResult<_>>()?,
-            modifiers: modifiers(&item.modifiers)?,
-            grants: item
-                .grants
+            modifiers: modifiers(&done, &item.modifiers)?,
+            grants: grants(&done, &item.grants)?,
+            variants: item
+                .variants
                 .iter()
-                .map(|&place| imported(&done.abilities, place, "export.rules.abilities"))
+                .map(|variant| {
+                    Ok(ItemVariant {
+                        rarity: rarity(variant.rarity)?,
+                        name: variant.name.clone(),
+                        value: variant.value,
+                        effects: variant.effects.clone(),
+                        modifiers: variant
+                            .modifiers
+                            .as_deref()
+                            .map(|list| modifiers(&done, list))
+                            .transpose()?,
+                        grants: grants(&done, &variant.grants)?,
+                    })
+                })
                 .collect::<DbResult<_>>()?,
         };
         insert_item(conn, campaign, id, &draft).await?;
@@ -416,17 +510,7 @@ pub(crate) async fn merge_rules(
             color: state.color.clone(),
             description: state.description.clone(),
             duration: state.duration.clone(),
-            modifiers: state
-                .modifiers
-                .iter()
-                .map(|modifier| {
-                    Ok(StatModifier {
-                        stat: imported(&done.stats, modifier.stat, "export.rules.stats")?,
-                        ranks: modifier.ranks,
-                        value: modifier.value,
-                    })
-                })
-                .collect::<DbResult<_>>()?,
+            modifiers: modifiers(&done, &state.modifiers)?,
         };
         insert_state(conn, campaign, &definition).await?;
         done.states.push(definition.id);
@@ -944,6 +1028,9 @@ impl Database {
             tally(&mut report.added);
         }
         import_roles(&mut tx, &roles, &ids, &[]).await?;
+        // Un objet gardé n'a pas forcément les raretés ou les emplacements de
+        // celui du pack.
+        settle_inventories(&mut tx, campaign).await?;
 
         note_applied(&mut tx, campaign, &pack.pack, &now).await?;
         let subject = format!("{} {}", pack.pack.name.trim(), pack.pack.version.trim());

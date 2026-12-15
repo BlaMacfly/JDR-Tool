@@ -226,12 +226,33 @@ si vous lui ouvrez ses compétences (onglet « Joueurs ») ; la maîtrise reste
 ### Objets et équipement
 
 Onglet « Objets » : « Nouvel objet » (« Catégorie », « Nom », « Rareté »,
-« Poids », « Valeur », illustration, « Propriétés », « Effets »,
+« Poids », « Valeur », « Charges », illustration, « Propriétés », « Effets »,
 « Conditions d'utilisation »). Rubrique « Emplacements » : où il s'équipe.
 Rubrique « Quand il est équipé » : un objet peut monter ou baisser le rang
 d'une statistique, ou conférer une capacité, tant qu'il est porté.
 
-« Donner… » remet un objet à un personnage. Le panneau « Emplacements
+**Autres raretés.** Un objet décrit une fois peut exister à plusieurs
+raretés : cochez-les, l'application calcule leurs bonus et leur valeur et vous
+les montre. « Corriger… » change le nom d'une version, sa valeur ou ses
+effets, et lui ajoute un texte ou une capacité ; ce qui reste vide suit
+l'objet de base.
+
+**Raretés.** Le panneau « Raretés » règle leur nom, leur couleur, leur ordre,
+et de combien elles multiplient les bonus et la valeur. Les malus ne changent
+pas. Supprimer une rareté fait passer ses objets à la plus courante ; un
+message vous le dit avant d'enregistrer.
+
+**Qualités.** Le panneau « Qualités » décrit ce qui distingue un exemplaire
+d'un autre : « Maudit », « Béni », antique… Une qualité peut multiplier les
+bonus et la valeur, et porter ses propres effets (« Chance −1 rang »). Le
+joueur voit la qualité de son objet et sa description : donnez-la quand son
+personnage la découvre.
+
+**Charges.** Un objet à charges s'use : chaque exemplaire a son compte. Vous
+le rechargez depuis la fiche du personnage, en changeant ses « Charges ».
+
+« Donner… » remet un objet à un personnage, à la rareté et avec la qualité
+choisies ; les deux se changent ensuite sur la fiche. Le panneau « Emplacements
 d'équipement » règle les emplacements (tête, mains…) et leur capacité.
 
 Sur la fiche, l'inventaire se range au glisser-déposer, ou avec les menus et

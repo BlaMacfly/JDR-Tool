@@ -1,16 +1,14 @@
 //! Objets dans l'interface : le catalogue de la campagne (onglet « Objets »
-//! du MJ), les emplacements d'équipement, et le don d'un objet à un
-//! personnage.
-
-use std::str::FromStr;
-use std::sync::atomic::{AtomicU32, Ordering};
+//! du MJ), les variantes d'un objet selon sa rareté, les emplacements
+//! d'équipement, et le don d'un objet à un personnage.
 
 use jdr_core::inventory::{
-    ITEM_EFFECTS_MAX, ITEMS_MAX, SLOT_CAPACITY_MAX, SLOTS_MAX, default_slots, describe_item_effects,
+    CHARGES_MAX, ITEM_EFFECTS_MAX, ITEMS_MAX, SLOT_CAPACITY_MAX, SLOTS_MAX, default_slots,
+    describe_item_effects,
 };
 use jdr_core::{
     AbilityId, CampaignId, CharacterId, EquipmentSlotId, FieldError, ItemCategory, ItemDefinition,
-    ItemDraft, ItemId, Measure, Rarity, SlotDraft, SlotsDraft, StatId, StatModifier,
+    ItemDraft, ItemId, ItemPick, ItemTag, ItemVariant, QualityId, RarityId, SlotDraft, SlotsDraft,
 };
 use jdr_shared::{Empty, GiveItem, GmCharacter, ItemCatalogView, routes};
 use leptos::prelude::*;
@@ -19,14 +17,12 @@ use leptos::task::spawn_local;
 use crate::api::{self, ClientError};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, ImagePicker, Loading};
-use crate::pages::inventory::{ItemThumb, RarityTag, measures};
-use crate::pages::stats::{error_on, parse_value, plural};
-
-static NEXT_KEY: AtomicU32 = AtomicU32::new(1);
-
-fn next_key() -> u32 {
-    NEXT_KEY.fetch_add(1, Ordering::Relaxed)
-}
+use crate::pages::inventory::{ItemThumb, measures};
+use crate::pages::rarities::{
+    ModifierFields, ModifierRow, QualitiesEditor, RaritiesEditor, RowKeeper, TagView,
+    modifier_rows, next_key, read_measure, read_modifiers,
+};
+use crate::pages::stats::{error_on, plural};
 
 /// Onglet « Objets » de la campagne, côté MJ.
 #[component]
@@ -132,9 +128,17 @@ pub fn ItemsPanel(
                             .filter(|slot| item.slots.contains(&slot.id))
                             .map(|slot| slot.name.clone())
                             .collect();
+                        let tag = |id: RarityId| c.rules().rarity(id).map(ItemTag::from);
+                        let others: Vec<ItemTag> = item
+                            .variants
+                            .iter()
+                            .filter_map(|variant| tag(variant.rarity))
+                            .collect();
                         Some((
                             describe_item_effects(item, &c.stats, &c.abilities, c.internal_values),
                             slots,
+                            tag(item.rarity),
+                            others,
                         ))
                     })
                     .unwrap_or_default()
@@ -142,11 +146,14 @@ pub fn ItemsPanel(
         });
         let summary = move || {
             item.get().map(|item| {
-                let (effects, slots) = described.get();
+                let (effects, slots, rarity, others) = described.get();
                 let mut meta = Vec::new();
                 let facts = measures(&item);
                 if !facts.is_empty() {
                     meta.push(facts);
+                }
+                if let Some(charges) = item.charges {
+                    meta.push(plural(charges, "charge", "charges"));
                 }
                 if !slots.is_empty() {
                     meta.push(format!("s'équipe : {}", slots.join(", ")));
@@ -164,8 +171,14 @@ pub fn ItemsPanel(
                         <div class="item-text">
                             <div class="item-title">
                                 <span class="item-name">{item.name.clone()}</span>
-                                <RarityTag rarity=item.rarity />
+                                {rarity.map(|tag| view! { <TagView tag=tag /> })}
                             </div>
+                            {(!others.is_empty()).then(|| view! {
+                                <span class="item-others">
+                                    "Existe aussi en "
+                                    {others.into_iter().map(|tag| view! { <TagView tag=tag /> }).collect_view()}
+                                </span>
+                            })}
                             {(!meta.is_empty()).then(|| view! {
                                 <span class="item-meta">{meta.join(" · ")}</span>
                             })}
@@ -234,7 +247,7 @@ pub fn ItemsPanel(
                     <GiveForm
                         campaign=campaign
                         item=id
-                        name=item.get_untracked().map(|item| item.name).unwrap_or_default()
+                        catalog=catalog
                         characters=characters
                         on_given=move |view, message| {
                             on_saved(view);
@@ -339,6 +352,8 @@ pub fn ItemsPanel(
                     </section>
                 </div>
                 <aside class="campaign-side">
+                    <RaritiesEditor campaign=campaign catalog=catalog />
+                    <QualitiesEditor campaign=campaign catalog=catalog />
                     <SlotsEditor campaign=campaign catalog=catalog />
                 </aside>
             </div>
@@ -346,39 +361,364 @@ pub fn ItemsPanel(
     }
 }
 
-/// Une ligne d'effet sur une statistique, en cours de saisie.
-#[derive(Debug, Clone, Copy)]
-struct ModifierRow {
-    key: u32,
-    stat: RwSignal<Option<StatId>>,
-    ranks: RwSignal<String>,
-    value: RwSignal<String>,
-}
-
-fn modifier_row(modifier: Option<&StatModifier>) -> ModifierRow {
-    let text = |n: i32| if n == 0 { String::new() } else { n.to_string() };
-    ModifierRow {
-        key: next_key(),
-        stat: RwSignal::new(modifier.map(|m| m.stat)),
-        ranks: RwSignal::new(modifier.map(|m| text(m.ranks)).unwrap_or_default()),
-        value: RwSignal::new(modifier.map(|m| text(m.value)).unwrap_or_default()),
-    }
-}
-
-/// Champ facultatif « poids » ou « valeur ».
-fn read_measure(text: &str, field: &str, errors: &mut Vec<FieldError>) -> Option<Measure> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    Measure::from_str(text)
-        .map_err(|message| {
-            errors.push(FieldError {
-                field: field.into(),
-                message: message.into(),
-            });
+/// Choix de capacités à conférer : celles choisies, qu'on retire, et de quoi
+/// en ajouter.
+#[component]
+fn GrantFields(
+    grants: RwSignal<Vec<AbilityId>>,
+    catalog: RwSignal<Option<ItemCatalogView>>,
+    /// Capacités déjà conférées autrement, à ne pas proposer.
+    #[prop(into)]
+    already: Signal<Vec<AbilityId>>,
+    errors: RwSignal<Vec<FieldError>>,
+    /// Le champ sur lequel portent les erreurs.
+    #[prop(into)]
+    field: Signal<String>,
+) -> impl IntoView {
+    let available = Memo::new(move |_| {
+        let chosen = grants.get();
+        let already = already.get();
+        catalog.with(|c| {
+            c.iter()
+                .flat_map(|c| &c.abilities)
+                .filter(|ability| !chosen.contains(&ability.id) && !already.contains(&ability.id))
+                .map(|ability| {
+                    (
+                        ability.id,
+                        format!("{} ({})", ability.name, ability.kind.label()),
+                    )
+                })
+                .collect::<Vec<_>>()
         })
-        .ok()
+    });
+    let ability_name = move |id: AbilityId| {
+        catalog.with(|c| {
+            c.as_ref()
+                .and_then(|c| c.abilities.iter().find(|ability| ability.id == id))
+                .map_or_else(
+                    || "Capacité supprimée".to_owned(),
+                    |ability| ability.name.clone(),
+                )
+        })
+    };
+    view! {
+        <Show when=move || !grants.with(Vec::is_empty)>
+            <ul class="chips granted-chips">
+                {move || grants.get().into_iter().map(|ability| {
+                    let label = ability_name(ability);
+                    view! {
+                        <li class="chip chip-removable">
+                            {format!("Confère « {label} »")}
+                            <button
+                                type="button"
+                                class="chip-remove"
+                                aria-label=format!("Ne plus conférer {label}")
+                                on:click=move |_| grants.update(|grants| grants.retain(|g| *g != ability))
+                            >
+                                "\u{2715}"
+                            </button>
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        </Show>
+        {move || error_on(errors, field.get()).map(|message| view! { <span class="field-error">{message}</span> })}
+        <Show when=move || !available.with(Vec::is_empty) && grants.with(|g| g.len() < ITEM_EFFECTS_MAX)>
+            <label class="field item-grant-add">
+                <span class="visually-hidden">"Conférer une capacité"</span>
+                <select
+                    class="input"
+                    on:change=move |ev| {
+                        if let Ok(ability) = event_target_value(&ev).parse::<AbilityId>() {
+                            grants.update(|grants| grants.push(ability));
+                        }
+                        event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
+                    }
+                >
+                    <option value="" selected=true>"Conférer une capacité…"</option>
+                    {move || available.get().into_iter().map(|(ability, label)| view! {
+                        <option value=ability.to_string()>{label}</option>
+                    }).collect_view()}
+                </select>
+            </label>
+        </Show>
+    }
+}
+
+/// Une autre rareté où l'objet existe, en cours de saisie. Ce qui est vide se
+/// calcule.
+#[derive(Debug, Clone, Copy)]
+struct VariantRow {
+    rarity: RarityId,
+    name: RwSignal<String>,
+    value: RwSignal<String>,
+    effects: RwSignal<String>,
+    /// Les effets sur les statistiques sont fixés à la main.
+    fixed: RwSignal<bool>,
+    modifiers: RwSignal<Vec<ModifierRow>>,
+    grants: RwSignal<Vec<AbilityId>>,
+    /// Ses détails sont dépliés.
+    open: RwSignal<bool>,
+}
+
+fn variant_row(variant: ItemVariant) -> VariantRow {
+    VariantRow {
+        rarity: variant.rarity,
+        name: RwSignal::new(variant.name),
+        value: RwSignal::new(variant.value.map(|v| v.to_string()).unwrap_or_default()),
+        effects: RwSignal::new(variant.effects),
+        fixed: RwSignal::new(variant.modifiers.is_some()),
+        modifiers: RwSignal::new(modifier_rows(variant.modifiers.as_deref().unwrap_or(&[]))),
+        grants: RwSignal::new(variant.grants),
+        open: RwSignal::new(false),
+    }
+}
+
+impl VariantRow {
+    /// La variante saisie ; les erreurs portent sur `variants.<index>.…`.
+    /// Suit les champs lus.
+    fn read(&self, index: usize, errors: &mut Vec<FieldError>) -> ItemVariant {
+        let prefix = format!("variants.{index}.");
+        ItemVariant {
+            rarity: self.rarity,
+            name: self.name.get(),
+            value: read_measure(&self.value.get(), &format!("{prefix}value"), errors),
+            effects: self.effects.get(),
+            modifiers: self
+                .fixed
+                .get()
+                .then(|| read_modifiers(&self.modifiers.get(), &prefix, errors)),
+            grants: self.grants.get(),
+        }
+    }
+}
+
+/// Les autres raretés où l'objet existe : une case par rareté, ce que
+/// l'application en déduit, et de quoi le corriger.
+#[component]
+fn VariantFields(
+    variants: RwSignal<Vec<VariantRow>>,
+    /// Rareté de base de l'objet.
+    #[prop(into)]
+    base: Signal<Option<RarityId>>,
+    /// L'objet tel qu'il est saisi.
+    #[prop(into)]
+    item: Signal<ItemDefinition>,
+    catalog: RwSignal<Option<ItemCatalogView>>,
+    errors: RwSignal<Vec<FieldError>>,
+) -> impl IntoView {
+    let others = Memo::new(move |_| {
+        let base = base.get();
+        catalog.with(|c| {
+            c.iter()
+                .flat_map(|c| &c.rarities)
+                .filter(|rarity| Some(rarity.id) != base)
+                .map(|rarity| (rarity.id, ItemTag::from(rarity)))
+                .collect::<Vec<_>>()
+        })
+    });
+    let keeper = RowKeeper::current();
+    let toggle = move |id: RarityId, on: bool| {
+        variants.update(|rows| {
+            rows.retain(|row| row.rarity != id);
+            if on {
+                rows.push(keeper.keep(|| variant_row(ItemVariant::new(id))));
+            }
+        });
+    };
+    // « valeur 80 · Force : +2 rangs »
+    let preview = move |row: VariantRow| {
+        catalog.with(|c| {
+            let c = c.as_ref()?;
+            let mut item = item.get();
+            item.variants = vec![row.read(0, &mut Vec::new())];
+            let shown = item.at(&c.rarities, Some(row.rarity), None);
+            let mut parts = Vec::new();
+            if shown.name != item.name {
+                parts.push(format!("« {} »", shown.name));
+            }
+            if let Some(value) = shown.value {
+                parts.push(format!("valeur {value}"));
+            }
+            parts.extend(describe_item_effects(
+                &shown,
+                &c.stats,
+                &c.abilities,
+                c.internal_values,
+            ));
+            Some(if parts.is_empty() {
+                "Comme la version de base.".to_owned()
+            } else {
+                parts.join(" · ")
+            })
+        })
+    };
+
+    view! {
+        <fieldset class="item-fieldset">
+            <legend>"Autres raretés"</legend>
+            <p class="field-hint">
+                "Ce qui est saisi au-dessus vaut pour la rareté de base. Cochez les autres raretés "
+                "où l'objet existe : bonus et valeur se calculent, et vous pouvez les corriger."
+            </p>
+            <ul class="variant-rows">
+                <For
+                    each=move || others.get()
+                    key=|(id, tag)| (*id, tag.name.clone(), tag.color.clone())
+                    children=move |(id, tag)| {
+                        let label = StoredValue::new(tag.name.clone());
+                        let exists = Memo::new(move |_| {
+                            variants.with(|rows| rows.iter().any(|row| row.rarity == id))
+                        });
+                        let row = move || {
+                            exists.get().then(|| variants.with_untracked(|rows| {
+                                rows.iter().find(|row| row.rarity == id).copied()
+                            })).flatten()
+                        };
+                        view! {
+                            <li class="variant-row">
+                                <div class="variant-head">
+                                    <label class="field-picker-choice">
+                                        <input
+                                            type="checkbox"
+                                            prop:checked=move || exists.get()
+                                            on:change=move |ev| toggle(id, event_target_checked(&ev))
+                                        />
+                                        <TagView tag=tag />
+                                    </label>
+                                    {move || row().map(|row| view! {
+                                        <span class="variant-preview">{move || preview(row)}</span>
+                                        <button
+                                            type="button"
+                                            class="button button-small"
+                                            aria-expanded=move || row.open.get().to_string()
+                                            aria-label=format!("Corriger la version {}", label.get_value())
+                                            on:click=move |_| row.open.update(|open| *open = !*open)
+                                        >
+                                            {move || if row.open.get() { "Replier" } else { "Corriger…" }}
+                                        </button>
+                                    })}
+                                </div>
+                                {move || row().map(|row| view! {
+                                    <VariantDetails row=row variants=variants item=item catalog=catalog errors=errors />
+                                })}
+                            </li>
+                        }
+                    }
+                />
+            </ul>
+            {move || error_on(errors, "variants".into()).map(|message| view! { <span class="field-error">{message}</span> })}
+        </fieldset>
+    }
+}
+
+/// Ce que le MJ corrige d'une variante. Déplié d'office s'il y a une erreur.
+#[component]
+fn VariantDetails(
+    row: VariantRow,
+    variants: RwSignal<Vec<VariantRow>>,
+    item: Signal<ItemDefinition>,
+    catalog: RwSignal<Option<ItemCatalogView>>,
+    errors: RwSignal<Vec<FieldError>>,
+) -> impl IntoView {
+    let prefix = Signal::derive(move || {
+        let index = variants.with(|rows| {
+            rows.iter()
+                .position(|r| r.rarity == row.rarity)
+                .unwrap_or(0)
+        });
+        format!("variants.{index}.")
+    });
+    let error = move |field: &'static str| error_on(errors, format!("{}{field}", prefix.get()));
+    Effect::new(move |_| {
+        let prefix = prefix.get();
+        if errors.with(|errors| errors.iter().any(|e| e.field.starts_with(&prefix))) {
+            row.open.set(true);
+        }
+    });
+    let keeper = RowKeeper::current();
+    // Fixer les effets part de ceux que l'application calcule.
+    let fix = move |on: bool| {
+        if on {
+            let computed = catalog.with_untracked(|c| {
+                c.as_ref().map(|c| {
+                    let mut item = item.get_untracked();
+                    item.variants = vec![ItemVariant::new(row.rarity)];
+                    item.at(&c.rarities, Some(row.rarity), None).modifiers
+                })
+            });
+            row.modifiers
+                .set(keeper.keep(|| modifier_rows(&computed.unwrap_or_default())));
+        }
+        row.fixed.set(on);
+    };
+    view! {
+        <Show when=move || row.open.get()>
+            <div class="variant-details">
+                <div class="item-editor-pair">
+                    <label class="field">
+                        <span class="field-label">"Nom"</span>
+                        <input
+                            class="input"
+                            class:invalid=move || error("name").is_some()
+                            autocomplete="off"
+                            placeholder=move || item.with(|item| item.name.clone())
+                            bind:value=row.name
+                        />
+                        {move || error("name").map(|message| view! { <span class="field-error">{message}</span> })}
+                    </label>
+                    <label class="field">
+                        <span class="field-label">"Valeur"</span>
+                        <input
+                            class="input"
+                            class:invalid=move || error("value").is_some()
+                            inputmode="decimal"
+                            autocomplete="off"
+                            placeholder="Calculée"
+                            bind:value=row.value
+                        />
+                        {move || error("value").map(|message| view! { <span class="field-error">{message}</span> })}
+                    </label>
+                </div>
+                <label class="field">
+                    <span class="field-label">"Effets en plus"</span>
+                    <textarea
+                        class="input item-short-text"
+                        class:invalid=move || error("effects").is_some()
+                        rows=2
+                        placeholder="Ce qu'elle fait de plus, en clair."
+                        prop:value=move || row.effects.get()
+                        on:input=move |ev| row.effects.set(event_target_value(&ev))
+                    ></textarea>
+                    {move || error("effects").map(|message| view! { <span class="field-error">{message}</span> })}
+                </label>
+                <label class="field-picker-choice">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || row.fixed.get()
+                        on:change=move |ev| fix(event_target_checked(&ev))
+                    />
+                    <span>"Fixer moi-même ses effets sur les statistiques"</span>
+                </label>
+                <Show when=move || row.fixed.get()>
+                    <ModifierFields
+                        rows=row.modifiers
+                        catalog=catalog
+                        errors=errors
+                        prefix=prefix
+                        on_edit=|| ()
+                    />
+                </Show>
+                <GrantFields
+                    grants=row.grants
+                    catalog=catalog
+                    already=Signal::derive(move || item.with(|item| item.grants.clone()))
+                    errors=errors
+                    field=Signal::derive(move || format!("{}grants", prefix.get()))
+                />
+            </div>
+        </Show>
+    }
 }
 
 /// Saisie d'un objet du catalogue (nouveau si `item` est `None`).
@@ -393,6 +733,7 @@ fn ItemEditor(
     on_close: impl Fn() + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let auth = use_auth();
+    RowKeeper::provide();
     let id = item.as_ref().map(|item| item.id);
     let draft = item.as_ref().map_or_else(
         || ItemDraft::new(ItemCategory::Weapon),
@@ -400,7 +741,11 @@ fn ItemEditor(
     );
     let category = RwSignal::new(draft.category);
     let name = RwSignal::new(draft.name);
-    let rarity = RwSignal::new(draft.rarity);
+    // Un nouvel objet est de la rareté la plus courante.
+    let rarity = RwSignal::new(draft.rarity.or_else(|| {
+        catalog.with_untracked(|c| c.as_ref()?.rarities.first().map(|rarity| rarity.id))
+    }));
+    let charges = RwSignal::new(draft.charges.map(|c| c.to_string()).unwrap_or_default());
     let weight = RwSignal::new(draft.weight.map(|m| m.to_string()).unwrap_or_default());
     let value = RwSignal::new(draft.value.map(|m| m.to_string()).unwrap_or_default());
     let description = RwSignal::new(draft.description);
@@ -408,14 +753,15 @@ fn ItemEditor(
     let effects = RwSignal::new(draft.effects);
     let conditions = RwSignal::new(draft.conditions);
     let slots = RwSignal::new(draft.slots);
-    let modifiers = RwSignal::new(
+    let modifiers = RwSignal::new(modifier_rows(&draft.modifiers));
+    let grants = RwSignal::new(draft.grants);
+    let variants = RwSignal::new(
         draft
-            .modifiers
-            .iter()
-            .map(|m| modifier_row(Some(m)))
+            .variants
+            .into_iter()
+            .map(variant_row)
             .collect::<Vec<_>>(),
     );
-    let grants = RwSignal::new(draft.grants);
     let image = RwSignal::new(item.as_ref().and_then(|item| item.image));
     let errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
@@ -435,37 +781,49 @@ fn ItemEditor(
                 .unwrap_or_default()
         })
     });
-    let stat_options = Memo::new(move |_| {
+    let rarity_options = Memo::new(move |_| {
         catalog.with(|c| {
-            c.as_ref()
-                .map(|c| {
-                    c.stats
-                        .iter()
-                        .map(|stat| (stat.id, stat.name.clone()))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
+            c.iter()
+                .flat_map(|c| &c.rarities)
+                .map(|rarity| (rarity.id, rarity.name.clone()))
+                .collect::<Vec<_>>()
         })
     });
-    let ability_options = Memo::new(move |_| {
-        catalog.with(|c| {
-            c.as_ref()
-                .map(|c| {
-                    c.abilities
-                        .iter()
-                        .map(|ability| {
-                            (
-                                ability.id,
-                                format!("{} ({})", ability.name, ability.kind.label()),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        })
+    // L'objet tel qu'il est saisi, pour l'aperçu de ses autres raretés ; ce
+    // qui ne se lit pas est laissé de côté.
+    let shown_id = id.unwrap_or(ItemId::from_uuid(uuid::Uuid::nil()));
+    let typed = Memo::new(move |_| {
+        let mut ignored = Vec::new();
+        let mut draft = ItemDraft::new(category.get());
+        draft.name = name.get();
+        draft.rarity = rarity.get();
+        draft.value = read_measure(&value.get(), "", &mut ignored);
+        draft.modifiers = read_modifiers(&modifiers.get(), "", &mut ignored);
+        draft.grants = grants.get();
+        draft.into_definition(shown_id, None, RarityId::from_uuid(uuid::Uuid::nil()))
     });
-    let internal =
-        Memo::new(move |_| catalog.with(|c| c.as_ref().is_some_and(|c| c.internal_values)));
+    // La rareté de base n'est pas une autre rareté.
+    let choose_rarity = move |chosen: RarityId| {
+        rarity.set(Some(chosen));
+        variants.update(|rows| rows.retain(|row| row.rarity != chosen));
+    };
+    // Une rareté supprimée pendant la saisie n'y reste pas.
+    Effect::new(move |_| {
+        let known: Vec<RarityId> =
+            rarity_options.with(|options| options.iter().map(|(id, _)| *id).collect());
+        let Some(first) = known.first().copied() else {
+            return;
+        };
+        if variants.with_untracked(|rows| rows.iter().any(|row| !known.contains(&row.rarity))) {
+            variants.update(|rows| rows.retain(|row| known.contains(&row.rarity)));
+        }
+        if rarity
+            .get_untracked()
+            .is_none_or(|chosen| !known.contains(&chosen))
+        {
+            choose_rarity(first);
+        }
+    });
 
     let field_error = move |field: &'static str| error_on(errors, field.into());
     let fail = move |error: ClientError| {
@@ -485,28 +843,29 @@ fn ItemEditor(
         let mut local = Vec::new();
         let weight_value = read_measure(&weight.get_untracked(), "weight", &mut local);
         let value_value = read_measure(&value.get_untracked(), "value", &mut local);
-        let mut list = Vec::new();
-        for (index, row) in modifiers.get_untracked().into_iter().enumerate() {
-            let mut shift = |text: String, field: &str| match parse_value(&text) {
-                Ok(number) => number.unwrap_or(0),
-                Err(()) => {
+        let charges_value = charges.with_untracked(|text| {
+            let text = text.trim();
+            (!text.is_empty()).then(|| {
+                text.parse::<u32>().unwrap_or_else(|_| {
                     local.push(FieldError {
-                        field: format!("modifiers.{index}.{field}"),
-                        message: "Un nombre entier, ou rien.".into(),
+                        field: "charges".into(),
+                        message: format!("De 1 à {CHARGES_MAX} charges, ou rien."),
                     });
-                    0
-                }
-            };
-            let ranks = shift(row.ranks.get_untracked(), "ranks");
-            let value = shift(row.value.get_untracked(), "value");
-            match row.stat.get_untracked() {
-                Some(stat) => list.push(StatModifier { stat, ranks, value }),
-                None => local.push(FieldError {
-                    field: format!("modifiers.{index}.stat"),
-                    message: "Choisissez une statistique.".into(),
-                }),
-            }
-        }
+                    1
+                })
+            })
+        });
+        let (list, others) = untrack(|| {
+            (
+                read_modifiers(&modifiers.get(), "", &mut local),
+                variants
+                    .get()
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| row.read(index, &mut local))
+                    .collect::<Vec<_>>(),
+            )
+        });
         if !local.is_empty() {
             errors.set(local);
             return;
@@ -518,6 +877,7 @@ fn ItemEditor(
             rarity: rarity.get_untracked(),
             weight: weight_value,
             value: value_value,
+            charges: charges_value,
             properties: properties.with_untracked(|text| {
                 text.split([',', ';'])
                     .map(str::trim)
@@ -530,6 +890,7 @@ fn ItemEditor(
             slots: slots.get_untracked(),
             modifiers: list,
             grants: grants.get_untracked(),
+            variants: others,
         };
         let draft = match draft.normalized() {
             Ok(draft) => draft,
@@ -636,27 +997,6 @@ fn ItemEditor(
             }
         });
     };
-    let available_abilities = Memo::new(move |_| {
-        let chosen = grants.get();
-        ability_options.with(|options| {
-            options
-                .iter()
-                .filter(|(id, _)| !chosen.contains(id))
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-    });
-    let ability_name = move |id: AbilityId| {
-        catalog.with(|c| {
-            c.as_ref()
-                .and_then(|c| c.abilities.iter().find(|ability| ability.id == id))
-                .map_or_else(
-                    || "Capacité supprimée".to_owned(),
-                    |ability| ability.name.clone(),
-                )
-        })
-    };
-
     view! {
         <form class="item-editor form" on:submit=submit novalidate>
             <div class="item-editor-grid">
@@ -695,17 +1035,16 @@ fn ItemEditor(
                         class="input"
                         name="rarity"
                         on:change=move |ev| {
-                            if let Some(chosen) = Rarity::from_code(&event_target_value(&ev)) {
-                                rarity.set(chosen);
+                            if let Ok(chosen) = event_target_value(&ev).parse() {
+                                choose_rarity(chosen);
                             }
                         }
                     >
-                        {Rarity::ALL.into_iter().map(|option| view! {
-                            <option value=option.code() selected=move || rarity.get() == option>
-                                {option.label()}
-                            </option>
+                        {move || rarity_options.get().into_iter().map(|(id, label)| view! {
+                            <option value=id.to_string() selected=move || rarity.get() == Some(id)>{label}</option>
                         }).collect_view()}
                     </select>
+                    {move || field_error("rarity").map(|message| view! { <span class="field-error">{message}</span> })}
                 </label>
                 <label class="field">
                     <span class="field-label">"Poids"</span>
@@ -732,6 +1071,20 @@ fn ItemEditor(
                         bind:value=value
                     />
                     {move || field_error("value").map(|message| view! { <span class="field-error">{message}</span> })}
+                </label>
+                <label class="field">
+                    <span class="field-label">"Charges"</span>
+                    <input
+                        class="input"
+                        class:invalid=move || field_error("charges").is_some()
+                        name="charges"
+                        inputmode="numeric"
+                        autocomplete="off"
+                        placeholder="—"
+                        title="Combien de fois il sert avant d'être vide. Rien : il ne s'use pas."
+                        bind:value=charges
+                    />
+                    {move || field_error("charges").map(|message| view! { <span class="field-error">{message}</span> })}
                 </label>
             </div>
             <Show when=move || id.is_some()>
@@ -835,124 +1188,22 @@ fn ItemEditor(
                     "Il déplace le rang d'une statistique (+1 : un rang plus haut dans son échelle) "
                     "et peut conférer des capacités, tant que le personnage l'a équipé."
                 </p>
-                <ul class="modifier-rows">
-                    <For
-                        each=move || modifiers.get()
-                        key=|row| row.key
-                        children=move |row: ModifierRow| {
-                            let key = row.key;
-                            let index = Memo::new(move |_| {
-                                modifiers.with(|rows| rows.iter().position(|r| r.key == key).unwrap_or(0))
-                            });
-                            let row_error = move |field: &'static str| {
-                                error_on(errors, format!("modifiers.{}.{field}", index.get()))
-                            };
-                            view! {
-                                <li class="modifier-row">
-                                    <select
-                                        class="input"
-                                        class:invalid=move || row_error("stat").is_some()
-                                        aria-label="Statistique"
-                                        on:change=move |ev| row.stat.set(event_target_value(&ev).parse().ok())
-                                    >
-                                        <option value="" selected=move || row.stat.get().is_none()>"Statistique…"</option>
-                                        {move || stat_options.get().into_iter().map(|(stat, label)| view! {
-                                            <option value=stat.to_string() selected=move || row.stat.get() == Some(stat)>{label}</option>
-                                        }).collect_view()}
-                                    </select>
-                                    <input
-                                        type="text"
-                                        inputmode="numeric"
-                                        class="input modifier-number"
-                                        class:invalid=move || row_error("ranks").is_some()
-                                        aria-label="Rangs"
-                                        placeholder="Rangs (+1)"
-                                        bind:value=row.ranks
-                                    />
-                                    <Show when=move || internal.get()>
-                                        <input
-                                            type="text"
-                                            inputmode="numeric"
-                                            class="input modifier-number"
-                                            class:invalid=move || row_error("value").is_some()
-                                            aria-label="Valeur interne"
-                                            placeholder="Valeur interne"
-                                            bind:value=row.value
-                                        />
-                                    </Show>
-                                    <button
-                                        type="button"
-                                        class="icon-button"
-                                        title="Retirer cet effet"
-                                        aria-label="Retirer cet effet"
-                                        on:click=move |_| modifiers.update(|rows| rows.retain(|r| r.key != key))
-                                    >
-                                        "\u{2715}"
-                                    </button>
-                                    {move || {
-                                        ["stat", "ranks", "value"]
-                                            .into_iter()
-                                            .filter_map(row_error)
-                                            .map(|message| view! { <span class="field-error modifier-error">{message}</span> })
-                                            .collect_view()
-                                    }}
-                                </li>
-                            }
-                        }
-                    />
-                </ul>
-                {move || field_error("modifiers").map(|message| view! { <span class="field-error">{message}</span> })}
-                <div class="form-actions">
-                    <button
-                        type="button"
-                        class="button button-small"
-                        disabled={move || modifiers.with(|rows| rows.len() >= ITEM_EFFECTS_MAX) || stat_options.with(Vec::is_empty)}
-                        on:click=move |_| modifiers.update(|rows| rows.push(modifier_row(None)))
-                    >
-                        "Ajouter un effet sur une statistique"
-                    </button>
-                </div>
-                <Show when=move || !grants.with(Vec::is_empty)>
-                    <ul class="chips granted-chips">
-                        {move || grants.get().into_iter().map(|ability| {
-                            let label = ability_name(ability);
-                            view! {
-                                <li class="chip chip-removable">
-                                    {format!("Confère « {label} »")}
-                                    <button
-                                        type="button"
-                                        class="chip-remove"
-                                        aria-label=format!("Ne plus conférer {label}")
-                                        on:click=move |_| grants.update(|grants| grants.retain(|g| *g != ability))
-                                    >
-                                        "\u{2715}"
-                                    </button>
-                                </li>
-                            }
-                        }).collect_view()}
-                    </ul>
-                </Show>
-                {move || field_error("grants").map(|message| view! { <span class="field-error">{message}</span> })}
-                <Show when=move || !available_abilities.with(Vec::is_empty) && grants.with(|g| g.len() < ITEM_EFFECTS_MAX)>
-                    <label class="field item-grant-add">
-                        <span class="visually-hidden">"Conférer une capacité"</span>
-                        <select
-                            class="input"
-                            on:change=move |ev| {
-                                if let Ok(ability) = event_target_value(&ev).parse::<AbilityId>() {
-                                    grants.update(|grants| grants.push(ability));
-                                }
-                                event_target::<web_sys::HtmlSelectElement>(&ev).set_value("");
-                            }
-                        >
-                            <option value="" selected=true>"Conférer une capacité…"</option>
-                            {move || available_abilities.get().into_iter().map(|(ability, label)| view! {
-                                <option value=ability.to_string()>{label}</option>
-                            }).collect_view()}
-                        </select>
-                    </label>
-                </Show>
+                <ModifierFields
+                    rows=modifiers
+                    catalog=catalog
+                    errors=errors
+                    prefix=Signal::derive(String::new)
+                    on_edit=|| ()
+                />
+                <GrantFields
+                    grants=grants
+                    catalog=catalog
+                    already=Signal::derive(Vec::new)
+                    errors=errors
+                    field=Signal::derive(|| "grants".to_owned())
+                />
             </fieldset>
+            <VariantFields variants=variants base=rarity item=typed catalog=catalog errors=errors />
             <Show when={move || id.is_some() && usage > 0}>
                 <p class="notice notice-info" role="status">
                     {format!(
@@ -1004,7 +1255,7 @@ fn ItemEditor(
 fn GiveForm(
     campaign: CampaignId,
     item: ItemId,
-    name: String,
+    catalog: RwSignal<Option<ItemCatalogView>>,
     characters: RwSignal<Vec<(CharacterId, String)>>,
     on_given: impl Fn(ItemCatalogView, String) + Copy + Send + Sync + 'static,
     on_close: impl Fn() + Copy + Send + Sync + 'static,
@@ -1015,7 +1266,29 @@ fn GiveForm(
     let errors = RwSignal::new(Vec::<FieldError>::new());
     let failure = RwSignal::new(None::<ClientError>);
     let busy = RwSignal::new(false);
-    let name = StoredValue::new(name);
+    // Les raretés où il existe ; rien s'il n'en a qu'une.
+    let rarities = catalog.with_untracked(|c| {
+        c.as_ref()
+            .and_then(|c| {
+                let item = c.items.iter().find(|found| found.id == item)?;
+                (!item.variants.is_empty()).then(|| {
+                    c.rarities
+                        .iter()
+                        .filter(|rarity| item.exists_at(rarity.id))
+                        .map(|rarity| (rarity.id, rarity.name.clone(), rarity.id == item.rarity))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .unwrap_or_default()
+    });
+    let qualities = catalog.with_untracked(|c| {
+        c.iter()
+            .flat_map(|c| &c.qualities)
+            .map(|quality| (quality.id, quality.name.clone()))
+            .collect::<Vec<_>>()
+    });
+    let rarity = RwSignal::new(None::<RarityId>);
+    let quality = RwSignal::new(None::<QualityId>);
 
     let submit = move |ev: leptos::ev::SubmitEvent| {
         ev.prevent_default();
@@ -1048,11 +1321,31 @@ fn GiveForm(
                 .map(|(_, name)| name.clone())
                 .unwrap_or_default()
         });
-        let label = name.get_value();
+        let pick = ItemPick {
+            item,
+            rarity: rarity.get_untracked(),
+            quality: quality.get_untracked(),
+        };
+        // « Croc (Rare, Maudit) »
+        let label = catalog.with_untracked(|c| {
+            let Some(rules) = c.as_ref().map(ItemCatalogView::rules) else {
+                return String::new();
+            };
+            let name = rules
+                .resolve(pick)
+                .map(|item| item.name)
+                .unwrap_or_default();
+            match rules.marks(pick) {
+                marks if marks.is_empty() => name,
+                marks => format!("{name} ({marks})"),
+            }
+        });
         spawn_local(async move {
             let give = GiveItem {
                 character,
                 quantity: count,
+                rarity: pick.rarity,
+                quality: pick.quality,
             };
             match api::post::<_, ItemCatalogView>(
                 &routes::campaign_item_give(campaign, item),
@@ -1096,6 +1389,39 @@ fn GiveForm(
                 </select>
                 {move || error_on(errors, "character".into()).map(|message| view! { <span class="field-error">{message}</span> })}
             </label>
+            {(!rarities.is_empty()).then(|| view! {
+                <label class="field give-choice">
+                    <span class="field-label">"Rareté"</span>
+                    <select
+                        class="input"
+                        name="rarity"
+                        class:invalid=move || error_on(errors, "rarity".into()).is_some()
+                        on:change=move |ev| rarity.set(event_target_value(&ev).parse().ok())
+                    >
+                        {rarities.into_iter().map(|(id, label, base)| view! {
+                            <option value=id.to_string() selected=base>{label}</option>
+                        }).collect_view()}
+                    </select>
+                    {move || error_on(errors, "rarity".into()).map(|message| view! { <span class="field-error">{message}</span> })}
+                </label>
+            })}
+            {(!qualities.is_empty()).then(|| view! {
+                <label class="field give-choice">
+                    <span class="field-label">"Qualité"</span>
+                    <select
+                        class="input"
+                        name="quality"
+                        class:invalid=move || error_on(errors, "quality".into()).is_some()
+                        on:change=move |ev| quality.set(event_target_value(&ev).parse().ok())
+                    >
+                        <option value="" selected=true>"Ordinaire"</option>
+                        {qualities.into_iter().map(|(id, label)| view! {
+                            <option value=id.to_string()>{label}</option>
+                        }).collect_view()}
+                    </select>
+                    {move || error_on(errors, "quality".into()).map(|message| view! { <span class="field-error">{message}</span> })}
+                </label>
+            })}
             <label class="field give-quantity">
                 <span class="field-label">"Quantité"</span>
                 <input

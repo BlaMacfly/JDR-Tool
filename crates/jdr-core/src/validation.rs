@@ -83,6 +83,13 @@ impl Collector {
         self.fields.extend(errors.fields);
     }
 
+    /// Reprend les erreurs d'une partie, rangées sous `prefix`.
+    pub(crate) fn extend_under(&mut self, prefix: &str, part: Self) {
+        for error in part.fields {
+            self.push(&format!("{prefix}.{}", error.field), error.message);
+        }
+    }
+
     pub(crate) fn finish(self) -> Result<(), ValidationErrors> {
         if self.fields.is_empty() {
             Ok(())

@@ -27,6 +27,7 @@ mod maps;
 mod members;
 mod notifications;
 mod packs;
+mod rarities;
 mod rules;
 mod sessions;
 mod society;

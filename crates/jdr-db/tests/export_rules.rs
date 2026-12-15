@@ -257,6 +257,9 @@ async fn rich_campaign() -> Table {
             InventoryEntryDraft {
                 id: None,
                 item: potion.id,
+                rarity: None,
+                quality: None,
+                used: 0,
                 quantity: 3,
                 note: "Au fond du sac".into(),
                 slot: None,
@@ -264,6 +267,9 @@ async fn rich_campaign() -> Table {
             InventoryEntryDraft {
                 id: None,
                 item: sword.id,
+                rarity: None,
+                quality: None,
+                used: 0,
                 quantity: 1,
                 note: String::new(),
                 slot: Some(hand.id),

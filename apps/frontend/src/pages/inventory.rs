@@ -12,7 +12,7 @@ use jdr_core::inventory::{
 use jdr_core::{
     AssetId, CampaignId, CharacterId, EquipmentSlot, EquipmentSlotId, FieldError, InventoryEntry,
     InventoryEntryDraft, InventoryEntryId, InventoryLine, ItemCategory, ItemDefinition, ItemId,
-    PlayerInventoryEntry, Rarity,
+    ItemPick, ItemTag, PlayerInventoryEntry, QualityId, RarityId,
 };
 use jdr_shared::{ItemCatalogView, OwnCharacter, routes};
 use leptos::prelude::*;
@@ -21,6 +21,7 @@ use leptos::task::spawn_local;
 use crate::api::{self, ClientError};
 use crate::auth::use_auth;
 use crate::components::{ErrorNotice, Loading};
+use crate::pages::rarities::TagView;
 use crate::pages::stats::{error_on, plural};
 
 /// Pictogramme d'une catégorie, quand l'objet n'a pas d'illustration.
@@ -60,12 +61,6 @@ pub fn ItemThumb(
     }
 }
 
-/// La rareté d'un objet, à sa couleur.
-#[component]
-pub fn RarityTag(rarity: Rarity) -> impl IntoView {
-    view! { <span class=format!("rarity rarity-{}", rarity.code())>{rarity.label()}</span> }
-}
-
 /// « poids 1,5 · valeur 250 », ou rien.
 pub(crate) fn measures(item: &ItemDefinition) -> String {
     let mut parts = Vec::new();
@@ -78,9 +73,15 @@ pub(crate) fn measures(item: &ItemDefinition) -> String {
     parts.join(" · ")
 }
 
-/// Ce qu'on sait d'un objet : propriétés, description, effets, conditions.
+/// Ce qu'on sait d'un objet : propriétés, description, qualité de
+/// l'exemplaire, effets, conditions.
 #[component]
-pub fn ItemDetails(item: ItemDefinition, effects: Vec<String>) -> impl IntoView {
+pub fn ItemDetails(
+    item: ItemDefinition,
+    effects: Vec<String>,
+    quality: Option<ItemTag>,
+) -> impl IntoView {
+    let quality = quality.filter(|quality| !quality.description.is_empty());
     let ItemDefinition {
         description,
         properties,
@@ -92,7 +93,8 @@ pub fn ItemDetails(item: ItemDefinition, effects: Vec<String>) -> impl IntoView 
         && properties.is_empty()
         && text.is_empty()
         && conditions.is_empty()
-        && effects.is_empty();
+        && effects.is_empty()
+        && quality.is_none();
     view! {
         <div class="item-details">
             {empty.then(|| view! { <p class="muted">"Pas de description."</p> })}
@@ -102,6 +104,9 @@ pub fn ItemDetails(item: ItemDefinition, effects: Vec<String>) -> impl IntoView 
                 </ul>
             })}
             {(!description.is_empty()).then(|| view! { <p class="item-description">{description}</p> })}
+            {quality.map(|quality| view! {
+                <p class="item-detail-text"><strong>{format!("{} : ", quality.name)}</strong>{quality.description}</p>
+            })}
             {(!effects.is_empty()).then(|| view! {
                 <ul class="item-effect-lines">
                     {effects.into_iter().map(|effect| view! { <li>{effect}</li> }).collect_view()}
@@ -132,33 +137,75 @@ fn totals_text(totals: InventoryTotals) -> String {
 
 static NEXT_KEY: AtomicU32 = AtomicU32::new(1);
 
+/// Ce qu'une ligne montre de son exemplaire : l'objet à sa rareté, avec sa
+/// qualité, et ce qu'il fait équipé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shown {
+    item: ItemDefinition,
+    rarity: Option<ItemTag>,
+    quality: Option<ItemTag>,
+    effects: Vec<String>,
+}
+
+impl Shown {
+    /// Vu par le MJ, depuis le catalogue.
+    fn of(view: &ItemCatalogView, pick: ItemPick) -> Option<Self> {
+        let rules = view.rules();
+        let item = rules.resolve(pick)?;
+        Some(Self {
+            rarity: rules.rarity(item.rarity).map(Into::into),
+            quality: pick
+                .quality
+                .and_then(|id| rules.quality(id))
+                .map(Into::into),
+            effects: describe_item_effects(
+                &item,
+                &view.stats,
+                &view.abilities,
+                view.internal_values,
+            ),
+            item,
+        })
+    }
+}
+
 /// Une ligne du tableau.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct Row {
     /// Stable tant que la ligne existe, pour l'affichage.
     key: u32,
     id: Option<InventoryEntryId>,
-    item: ItemDefinition,
-    /// Ce que fait l'objet équipé, en clair.
-    effects: Vec<String>,
+    item: ItemId,
     /// Quantité enregistrée : le joueur n'en reçoit pas davantage.
     held: u32,
+    /// Charges d'un exemplaire neuf.
+    charges: Option<u32>,
+    shown: RwSignal<Shown>,
+    rarity: RwSignal<Option<RarityId>>,
+    quality: RwSignal<Option<QualityId>>,
+    /// Charges qui restent, quand il en a.
+    left: RwSignal<String>,
     quantity: RwSignal<String>,
     note: RwSignal<String>,
     slot: RwSignal<Option<EquipmentSlotId>>,
 }
 
 impl Row {
-    fn new(entry: Option<&InventoryEntry>, item: ItemDefinition, effects: Vec<String>) -> Self {
+    fn new(entry: Option<&InventoryEntry>, shown: Shown) -> Self {
+        let left = shown.item.charges_left(entry.map_or(0, |entry| entry.used));
         Self {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
             id: entry.map(|entry| entry.id),
+            item: shown.item.id,
             held: entry.map_or(0, |entry| entry.quantity),
+            charges: shown.item.charges,
+            rarity: RwSignal::new(entry.and_then(|entry| entry.rarity)),
+            quality: RwSignal::new(entry.and_then(|entry| entry.quality)),
+            left: RwSignal::new(left.map(|left| left.to_string()).unwrap_or_default()),
             quantity: RwSignal::new(entry.map_or(1, |entry| entry.quantity).to_string()),
             note: RwSignal::new(entry.map(|entry| entry.note.clone()).unwrap_or_default()),
             slot: RwSignal::new(entry.and_then(|entry| entry.slot)),
-            item,
-            effects,
+            shown: RwSignal::new(shown),
         }
     }
 
@@ -166,29 +213,44 @@ impl Row {
         let InventoryLine {
             entry,
             item,
+            rarity,
+            quality,
             effects,
         } = line;
-        Self::new(Some(&entry), item, effects)
+        Self::new(
+            Some(&entry),
+            Shown {
+                item,
+                rarity,
+                quality,
+                effects,
+            },
+        )
     }
 
     /// Quantité saisie, si c'est un nombre.
     fn count(&self) -> Option<u32> {
         self.quantity.with(|text| text.trim().parse().ok())
     }
-}
 
-/// Ce que fait un objet, en clair, pour le MJ.
-fn gm_effects(view: &ItemCatalogView, item: &ItemDefinition) -> Vec<String> {
-    describe_item_effects(item, &view.stats, &view.abilities, view.internal_values)
+    fn pick(&self) -> ItemPick {
+        ItemPick {
+            item: self.item,
+            rarity: self.rarity.get(),
+            quality: self.quality.get(),
+        }
+    }
+
+    fn accepts(&self, slot: EquipmentSlotId) -> bool {
+        self.shown
+            .with_untracked(|shown| shown.item.slots.contains(&slot))
+    }
 }
 
 fn gm_rows(view: &ItemCatalogView, entries: &[InventoryEntry]) -> Vec<Row> {
     entries
         .iter()
-        .filter_map(|entry| {
-            let item = view.items.iter().find(|item| item.id == entry.item)?;
-            Some(Row::new(Some(entry), item.clone(), gm_effects(view, item)))
-        })
+        .filter_map(|entry| Some(Row::new(Some(entry), Shown::of(view, entry.into())?)))
         .collect()
 }
 
@@ -229,6 +291,12 @@ fn InventoryBoard(
     mode: Mode,
     errors: RwSignal<Vec<FieldError>>,
     on_edit: impl Fn() + Copy + Send + Sync + 'static,
+    /// Pour le MJ, qui choisit la rareté et la qualité de chaque exemplaire.
+    #[prop(optional)]
+    catalog: Option<RwSignal<Option<ItemCatalogView>>>,
+    /// Le joueur dépense une charge, hors du rangement.
+    #[prop(optional_no_strip)]
+    on_use: Option<Callback<InventoryEntryId>>,
 ) -> impl IntoView {
     let editable = mode != Mode::View;
     let draggable = editable.then_some("true");
@@ -249,7 +317,7 @@ fn InventoryBoard(
         };
         let found = rows.with_untracked(|rows| {
             let row = rows.iter().find(|row| row.key == key)?;
-            if !row.item.slots.contains(&slot) {
+            if !row.accepts(slot) {
                 return None;
             }
             let others: Vec<RwSignal<Option<EquipmentSlotId>>> = rows
@@ -345,10 +413,7 @@ fn InventoryBoard(
         target.set(None);
     };
     let fits = move |key: u32, slot: EquipmentSlotId| {
-        rows.with_untracked(|rows| {
-            rows.iter()
-                .any(|row| row.key == key && row.item.slots.contains(&slot))
-        })
+        rows.with_untracked(|rows| rows.iter().any(|row| row.key == key && row.accepts(slot)))
     };
 
     let slot_card = move |slot: EquipmentSlot| {
@@ -359,12 +424,10 @@ fn InventoryBoard(
                 rows.iter()
                     .filter(|row| row.slot.get() == Some(id))
                     .map(|row| {
-                        (
-                            row.key,
-                            row.item.name.clone(),
-                            row.item.image,
-                            row.item.category,
-                        )
+                        row.shown.with(|shown| {
+                            let item = &shown.item;
+                            (row.key, item.name.clone(), item.image, item.category)
+                        })
                     })
                     .collect::<Vec<_>>()
             })
@@ -440,14 +503,19 @@ fn InventoryBoard(
     let render_row = move |row: Row| {
         let Row {
             key,
-            item,
-            effects,
             held,
+            charges,
+            shown,
+            rarity,
+            quality,
+            left,
             quantity,
             note,
             slot,
             ..
         } = row;
+        // Emplacements, catégorie et illustration valent pour toute rareté.
+        let item = shown.with_untracked(|shown| shown.item.clone());
         let index = Memo::new(move |_| {
             rows.with(|rows| rows.iter().position(|row| row.key == key).unwrap_or(0))
         });
@@ -460,7 +528,6 @@ fn InventoryBoard(
         // certains navigateurs empêchent sinon de sélectionner le texte saisi.
         let armed = RwSignal::new(false);
         let name = item.name.clone();
-        let facts = measures(&item);
         let item_slots = item.slots.clone();
         let allowed = Memo::new(move |_| {
             slots.with(|slots| {
@@ -478,11 +545,130 @@ fn InventoryBoard(
         };
         let equippable = item.equippable();
         let keeps = mode == Mode::Player && item.category == ItemCategory::Quest;
-        let consumable = mode == Mode::Player && item.category == ItemCategory::Consumable;
-        let details = item.clone();
+        // Un objet à charges se vide avant de se jeter.
+        let consumable =
+            mode == Mode::Player && item.category == ItemCategory::Consumable && charges.is_none();
         let image = item.image;
         let category = item.category;
-        let rarity = item.rarity;
+        let charges_text = move || {
+            charges.map(|max| {
+                let left = left.with(|left| left.trim().parse::<u32>().unwrap_or(0));
+                let unit = if max > 1 { "charges" } else { "charge" };
+                format!(" · {left}/{max}\u{a0}{unit}")
+            })
+        };
+        // Le MJ change la nature de l'exemplaire : le reste de la ligne suit.
+        let change = move || {
+            let now = catalog.and_then(|catalog| {
+                catalog.with_untracked(|c| Shown::of(c.as_ref()?, untrack(|| row.pick())))
+            });
+            if let Some(now) = now {
+                shown.set(now);
+            }
+            on_edit();
+        };
+        let (rarities, qualities) = catalog
+            .and_then(|catalog| {
+                catalog.with_untracked(|c| {
+                    let c = c.as_ref()?;
+                    let item = c.items.iter().find(|item| item.id == row.item)?;
+                    let rarities: Vec<(RarityId, String, bool)> = c
+                        .rarities
+                        .iter()
+                        .filter(|r| !item.variants.is_empty() && item.exists_at(r.id))
+                        .map(|r| (r.id, r.name.clone(), r.id == item.rarity))
+                        .collect();
+                    let qualities: Vec<(QualityId, String)> =
+                        c.qualities.iter().map(|q| (q.id, q.name.clone())).collect();
+                    Some((rarities, qualities))
+                })
+            })
+            .unwrap_or_default();
+        let settable = mode == Mode::GameMaster
+            && (!rarities.is_empty() || !qualities.is_empty() || charges.is_some());
+        let copy_view = settable.then(|| {
+            let name = item.name.clone();
+            view! {
+                <div class="inventory-row-copy">
+                    {(!rarities.is_empty()).then(|| view! {
+                        <label>
+                            <span>"Rareté"</span>
+                            <select
+                                class="input"
+                                class:invalid=move || error("rarity").is_some()
+                                aria-label=format!("Rareté : {name}")
+                                on:change=move |ev| {
+                                    rarity.set(event_target_value(&ev).parse().ok());
+                                    change();
+                                }
+                            >
+                                {rarities.into_iter().map(|(id, label, base)| view! {
+                                    <option
+                                        value=id.to_string()
+                                        selected=move || rarity.get().map_or(base, |chosen| chosen == id)
+                                    >
+                                        {label}
+                                    </option>
+                                }).collect_view()}
+                            </select>
+                        </label>
+                    })}
+                    {(!qualities.is_empty()).then(|| view! {
+                        <label>
+                            <span>"Qualité"</span>
+                            <select
+                                class="input"
+                                class:invalid=move || error("quality").is_some()
+                                aria-label=format!("Qualité : {name}")
+                                on:change=move |ev| {
+                                    quality.set(event_target_value(&ev).parse().ok());
+                                    change();
+                                }
+                            >
+                                <option value="" selected=move || quality.get().is_none()>"Ordinaire"</option>
+                                {qualities.into_iter().map(|(id, label)| view! {
+                                    <option value=id.to_string() selected=move || quality.get() == Some(id)>{label}</option>
+                                }).collect_view()}
+                            </select>
+                        </label>
+                    })}
+                    {charges.map(|max| view! {
+                        <label>
+                            <span>"Charges"</span>
+                            <input
+                                type="number"
+                                class="input"
+                                class:invalid=move || error("used").is_some()
+                                min="0"
+                                max=max.to_string()
+                                aria-label=format!("Charges restantes : {name}")
+                                on:input=move |_| on_edit()
+                                bind:value=left
+                            />
+                            <span>{format!("/ {max}")}</span>
+                        </label>
+                    })}
+                </div>
+            }
+        });
+        // Dépenser une charge ne passe pas par le rangement.
+        let use_view = on_use
+            .zip(row.id)
+            .filter(|_| mode == Mode::View && charges.is_some())
+            .map(|(on_use, id)| {
+                let label = format!("Utiliser une charge : {}", item.name);
+                view! {
+                    <button
+                        type="button"
+                        class="button button-small"
+                        aria-label=label
+                        disabled=move || left.with(|left| left == "0")
+                        on:click=move |_| on_use.run(id)
+                    >
+                        "Utiliser une charge"
+                    </button>
+                }
+            });
 
         let quantity_view = match mode {
             Mode::View => (quantity.get_untracked() != "1").then(|| {
@@ -657,37 +843,56 @@ fn InventoryBoard(
                             aria-expanded=move || open.get().to_string()
                             on:click=move |_| open.update(|open| *open = !*open)
                         >
-                            {item.name.clone()}
+                            {move || shown.with(|shown| shown.item.name.clone())}
                         </button>
                         <span class="inventory-row-meta">
-                            <RarityTag rarity=rarity />
-                            {format!(" {}", category.label())}
-                            {(!facts.is_empty()).then(|| format!(" · {facts}"))}
+                            {move || shown.with(|shown| {
+                                let facts = measures(&shown.item);
+                                view! {
+                                    {shown.rarity.clone().map(|tag| view! { <TagView tag=tag /> })}
+                                    " "
+                                    {shown.quality.clone().map(|tag| view! { <TagView tag=tag /> })}
+                                    {format!(" {}", category.label())}
+                                    {(!facts.is_empty()).then(|| format!(" · {facts}"))}
+                                }
+                            })}
+                            {charges_text}
                         </span>
                     </div>
                     {quantity_view}
                     {slot_view}
+                    {use_view}
                     {actions}
                 </div>
+                {copy_view}
                 {note_view}
                 {move || {
-                    ["item", "quantity", "slot", "note"]
+                    ["item", "rarity", "quality", "used", "quantity", "slot", "note"]
                         .into_iter()
                         .filter_map(error)
                         .map(|message| view! { <p class="field-error">{message}</p> })
                         .collect_view()
                 }}
-                {move || open.get().then(|| view! {
-                    <ItemDetails item=details.clone() effects=effects.clone() />
+                {move || open.get().then(|| {
+                    let Shown { item, quality, effects, .. } = shown.get();
+                    view! { <ItemDetails item=item effects=effects quality=quality /> }
                 })}
             </li>
         }
     };
 
     let totals = Memo::new(move |_| {
-        rows.with(|rows| {
-            InventoryTotals::of(rows.iter().map(|row| (&row.item, row.count().unwrap_or(0))))
-        })
+        let items: Vec<(ItemDefinition, u32)> = rows.with(|rows| {
+            rows.iter()
+                .map(|row| {
+                    (
+                        row.shown.with(|shown| shown.item.clone()),
+                        row.count().unwrap_or(0),
+                    )
+                })
+                .collect()
+        });
+        InventoryTotals::of(items.iter().map(|(item, count)| (item, *count)))
     });
 
     view! {
@@ -780,17 +985,17 @@ pub fn CharacterInventoryEditor(campaign: CampaignId, character: CharacterId) ->
         catalog.with(|c| c.as_ref().map(|c| c.slots.clone()).unwrap_or_default())
     });
     let summary = Memo::new(move |_| {
-        let equipped: Vec<ItemId> = rows.with(|rows| {
+        let equipped: Vec<ItemPick> = rows.with(|rows| {
             rows.iter()
                 .filter(|row| row.slot.get().is_some())
-                .map(|row| row.item.id)
+                .map(Row::pick)
                 .collect()
         });
         catalog.with(|c| {
             c.as_ref()
                 .map(|c| {
                     describe_equipment(
-                        &equipment_effects(&c.items, equipped),
+                        &equipment_effects(c.rules(), equipped),
                         &c.stats,
                         &c.abilities,
                         c.internal_values,
@@ -819,11 +1024,8 @@ pub fn CharacterInventoryEditor(campaign: CampaignId, character: CharacterId) ->
         })
     });
     let add = move |id: ItemId| {
-        let row = catalog.with_untracked(|c| {
-            let c = c.as_ref()?;
-            let item = c.items.iter().find(|item| item.id == id)?;
-            Some(Row::new(None, item.clone(), gm_effects(c, item)))
-        });
+        let row =
+            catalog.with_untracked(|c| Some(Row::new(None, Shown::of(c.as_ref()?, id.into())?)));
         if let Some(row) = row {
             rows.update(|rows| rows.push(row));
             mark();
@@ -852,9 +1054,24 @@ pub fn CharacterInventoryEditor(campaign: CampaignId, character: CharacterId) ->
                             });
                             1
                         });
+                    let used = row.charges.map_or(0, |max| {
+                        row.left
+                            .with_untracked(|left| left.trim().parse::<u32>().ok())
+                            .and_then(|left| max.checked_sub(left))
+                            .unwrap_or_else(|| {
+                                local.push(FieldError {
+                                    field: format!("inventory.{index}.used"),
+                                    message: format!("De 0 à {max} charges."),
+                                });
+                                0
+                            })
+                    });
                     InventoryEntryDraft {
                         id: row.id,
-                        item: row.item.id,
+                        item: row.item,
+                        rarity: row.rarity.get_untracked(),
+                        quality: row.quality.get_untracked(),
+                        used,
                         quantity,
                         note: row.note.get_untracked(),
                         slot: row.slot.get_untracked(),
@@ -901,7 +1118,14 @@ pub fn CharacterInventoryEditor(campaign: CampaignId, character: CharacterId) ->
                 <Loading />
             </Show>
             <Show when=move || catalog.with(Option::is_some)>
-                <InventoryBoard rows=rows slots=slots mode=Mode::GameMaster errors=errors on_edit=mark />
+                <InventoryBoard
+                    rows=rows
+                    slots=slots
+                    mode=Mode::GameMaster
+                    errors=errors
+                    on_edit=mark
+                    catalog=catalog
+                />
                 <Show when=move || !summary.with(Vec::is_empty)>
                     <section class="equipment-effects" aria-label="Effets de l'équipement">
                         <h4>"Effets de l'équipement"</h4>
@@ -959,9 +1183,14 @@ pub fn CharacterInventoryEditor(campaign: CampaignId, character: CharacterId) ->
     }
 }
 
-/// L'inventaire d'un personnage, vu par son joueur.
+/// L'inventaire d'un personnage, vu par son joueur. `on_use` dépense une
+/// charge, si le MJ lui confie son inventaire.
 #[component]
-pub fn InventoryView(lines: Vec<InventoryLine>, slots: Vec<EquipmentSlot>) -> impl IntoView {
+pub fn InventoryView(
+    lines: Vec<InventoryLine>,
+    slots: Vec<EquipmentSlot>,
+    on_use: Option<Callback<InventoryEntryId>>,
+) -> impl IntoView {
     let rows = RwSignal::new(lines.into_iter().map(Row::of_line).collect::<Vec<_>>());
     let errors = RwSignal::new(Vec::<FieldError>::new());
     view! {
@@ -971,6 +1200,7 @@ pub fn InventoryView(lines: Vec<InventoryLine>, slots: Vec<EquipmentSlot>) -> im
             mode=Mode::View
             errors=errors
             on_edit=|| ()
+            on_use=on_use
         />
     }
 }

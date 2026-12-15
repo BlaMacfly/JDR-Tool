@@ -14,11 +14,15 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::rarity::{
+    ItemQuality, ItemTag, ItemVariant, RARITIES_MAX, Rarity, check_stats, normalize_variants,
+};
 use crate::stats::{INTERNAL_VALUE_MAX, check_value};
 use crate::validation::{Collector, collapse_spaces};
 use crate::{
     AbilityDefinition, AbilityId, AbilityLine, AssetId, CharacterAbility, EquipmentSlotId,
-    InventoryEntryId, ItemId, StatDefinition, StatId, StatSheet, ValidationErrors,
+    InventoryEntryId, ItemId, QualityId, RarityId, StatDefinition, StatId, StatSheet,
+    ValidationErrors,
 };
 
 /// Objets au plus, dans le catalogue d'une campagne.
@@ -41,6 +45,8 @@ pub const ITEM_EFFECTS_MAX: usize = 20;
 /// Rangs gagnés ou perdus au plus par un effet.
 pub const RANK_SHIFT_MAX: i32 = 10;
 pub const QUANTITY_MAX: u32 = 1_000_000;
+/// Charges d'un objet, au plus.
+pub const CHARGES_MAX: u32 = 1000;
 /// Note propre à une entrée (« gravée aux armes des Orme »).
 pub const ENTRY_NOTE_MAX_CHARS: usize = 500;
 /// Plus grand poids ou valeur, en unités.
@@ -167,26 +173,6 @@ coded_enum! {
         Magic => "magic", "Objet magique", "Objets magiques";
         Material => "material", "Matériau", "Matériaux";
         Misc => "misc", "Divers", "Divers";
-    }
-}
-
-coded_enum! {
-    /// Rareté d'un objet.
-    Rarity {
-        Common => "common", "Commun", "Communs";
-        Uncommon => "uncommon", "Peu commun", "Peu communs";
-        Rare => "rare", "Rare", "Rares";
-        Epic => "epic", "Épique", "Épiques";
-        Legendary => "legendary", "Légendaire", "Légendaires";
-        Unique => "unique", "Unique", "Uniques";
-    }
-}
-
-// Le macro ne sait pas marquer une variante `#[default]`.
-#[allow(clippy::derivable_impls)]
-impl Default for Rarity {
-    fn default() -> Self {
-        Self::Common
     }
 }
 
@@ -373,11 +359,15 @@ pub struct ItemDefinition {
     pub description: String,
     /// Illustration.
     pub image: Option<AssetId>,
-    pub rarity: Rarity,
+    /// Rareté de base : celle pour laquelle valeur et effets sont donnés.
+    pub rarity: RarityId,
     /// Poids d'un exemplaire.
     pub weight: Option<Measure>,
     /// Valeur d'un exemplaire.
     pub value: Option<Measure>,
+    /// Charges d'un exemplaire neuf ; `None` : il ne s'use pas.
+    #[serde(default)]
+    pub charges: Option<u32>,
     /// Propriétés courtes (« Tranchant », « Deux mains »).
     pub properties: Vec<String>,
     /// Effets, décrits en texte.
@@ -390,6 +380,9 @@ pub struct ItemDefinition {
     pub modifiers: Vec<StatModifier>,
     /// Capacités conférées, tant qu'il est équipé.
     pub grants: Vec<AbilityId>,
+    /// Les autres raretés où il existe.
+    #[serde(default)]
+    pub variants: Vec<ItemVariant>,
 }
 
 impl ItemDefinition {
@@ -399,15 +392,17 @@ impl ItemDefinition {
             category: self.category,
             name: self.name.clone(),
             description: self.description.clone(),
-            rarity: self.rarity,
+            rarity: Some(self.rarity),
             weight: self.weight,
             value: self.value,
+            charges: self.charges,
             properties: self.properties.clone(),
             effects: self.effects.clone(),
             conditions: self.conditions.clone(),
             slots: self.slots.clone(),
             modifiers: self.modifiers.clone(),
             grants: self.grants.clone(),
+            variants: self.variants.clone(),
         }
     }
 
@@ -415,8 +410,13 @@ impl ItemDefinition {
         !self.slots.is_empty()
     }
 
+    /// Charges qui restent à un exemplaire dont `used` sont dépensées.
+    pub fn charges_left(&self, used: u32) -> Option<u32> {
+        self.charges.map(|max| max.saturating_sub(used))
+    }
+
     /// Ce qu'en voit un joueur : les effets sur les rangs, jamais les valeurs
-    /// internes.
+    /// internes ni les autres raretés.
     pub fn for_players(&self) -> Self {
         Self {
             modifiers: self
@@ -428,6 +428,7 @@ impl ItemDefinition {
                     ..*modifier
                 })
                 .collect(),
+            variants: Vec::new(),
             ..self.clone()
         }
     }
@@ -440,12 +441,15 @@ pub struct ItemDraft {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// Rareté de base ; `None` : la plus courante.
     #[serde(default)]
-    pub rarity: Rarity,
+    pub rarity: Option<RarityId>,
     #[serde(default)]
     pub weight: Option<Measure>,
     #[serde(default)]
     pub value: Option<Measure>,
+    #[serde(default)]
+    pub charges: Option<u32>,
     #[serde(default)]
     pub properties: Vec<String>,
     #[serde(default)]
@@ -458,6 +462,8 @@ pub struct ItemDraft {
     pub modifiers: Vec<StatModifier>,
     #[serde(default)]
     pub grants: Vec<AbilityId>,
+    #[serde(default)]
+    pub variants: Vec<ItemVariant>,
 }
 
 impl ItemDraft {
@@ -467,21 +473,61 @@ impl ItemDraft {
             category,
             name: String::new(),
             description: String::new(),
-            rarity: Rarity::Common,
+            rarity: None,
             weight: None,
             value: None,
+            charges: None,
             properties: Vec::new(),
             effects: String::new(),
             conditions: String::new(),
             slots: Vec::new(),
             modifiers: Vec::new(),
             grants: Vec::new(),
+            variants: Vec::new(),
+        }
+    }
+
+    /// Choisit la rareté la plus courante si le MJ n'en a pas choisi.
+    #[must_use]
+    pub fn with_default_rarity(mut self, rarities: &[Rarity]) -> Self {
+        self.rarity = self
+            .rarity
+            .or_else(|| rarities.first().map(|rarity| rarity.id));
+        self
+    }
+
+    /// L'objet que cette saisie décrit, sous l'identifiant `id`. `first` est
+    /// la rareté la plus courante, pour une saisie qui n'en choisit pas.
+    pub fn into_definition(
+        self,
+        id: ItemId,
+        image: Option<AssetId>,
+        first: RarityId,
+    ) -> ItemDefinition {
+        ItemDefinition {
+            id,
+            category: self.category,
+            name: self.name,
+            description: self.description,
+            image,
+            rarity: self.rarity.unwrap_or(first),
+            weight: self.weight,
+            value: self.value,
+            charges: self.charges,
+            properties: self.properties,
+            effects: self.effects,
+            conditions: self.conditions,
+            slots: self.slots,
+            modifiers: self.modifiers,
+            grants: self.grants,
+            variants: self.variants,
         }
     }
 
     /// Nettoie la saisie et la valide. Les erreurs portent sur `name`,
-    /// `description`, `properties`, `effects`, `conditions`, `modifiers`,
-    /// `modifiers.<n>.ranks` ou `grants`. Ce que désignent les emplacements,
+    /// `description`, `charges`, `properties`, `effects`, `conditions`,
+    /// `modifiers`, `modifiers.<n>.ranks`, `grants`, `variants` ou
+    /// `variants.<n>.<champ>`. Ce que désignent la rareté, les emplacements,
     /// effets et capacités est vérifié à part, contre la campagne
     /// ([`ItemDraft::check_references`]). Un même emplacement, une même
     /// statistique ou une même capacité n'est gardé qu'une fois (le dernier
@@ -543,6 +589,19 @@ impl ItemDraft {
             .into_iter()
             .filter(|id| seen.insert(*id))
             .collect();
+        if self
+            .charges
+            .is_some_and(|charges| !(1..=CHARGES_MAX).contains(&charges))
+        {
+            errors.push(
+                "charges",
+                format!("De 1 à {CHARGES_MAX} charges, ou rien s'il ne s'use pas."),
+            );
+        }
+        if self.variants.len() > RARITIES_MAX {
+            errors.push("variants", format!("{RARITIES_MAX} raretés au plus."));
+        }
+        let variants = normalize_variants(&mut errors, self.rarity, self.variants);
         errors.finish()?;
         Ok(Self {
             category: self.category,
@@ -551,25 +610,39 @@ impl ItemDraft {
             rarity: self.rarity,
             weight: self.weight,
             value: self.value,
+            charges: self.charges,
             properties,
             effects,
             conditions,
             slots,
             modifiers,
             grants,
+            variants,
         })
     }
 
-    /// Les emplacements, statistiques et capacités désignés sont ceux de la
-    /// campagne. Les erreurs portent sur `slots`, `modifiers.<n>.stat` ou
-    /// `grants`.
+    /// La rareté, les emplacements, statistiques et capacités désignés sont
+    /// ceux de la campagne. Les erreurs portent sur `rarity`, `slots`,
+    /// `modifiers.<n>.stat`, `grants` ou `variants.<n>.<champ>`.
     pub fn check_references(
         &self,
+        rarities: &[Rarity],
         slots: &[EquipmentSlot],
         sheet: &StatSheet,
         abilities: &[AbilityDefinition],
     ) -> Result<(), ValidationErrors> {
+        const RARITY_GONE: &str = "Cette rareté n'existe plus : rechargez la page.";
+        const ABILITY_GONE: &str = "Une capacité choisie n'existe plus : rechargez la page.";
         let mut errors = Collector::default();
+        let rarity_exists = |id: RarityId| rarities.iter().any(|rarity| rarity.id == id);
+        let unknown_ability = |grants: &[AbilityId]| {
+            grants
+                .iter()
+                .any(|id| !abilities.iter().any(|ability| ability.id == *id))
+        };
+        if self.rarity.is_some_and(|rarity| !rarity_exists(rarity)) {
+            errors.push("rarity", RARITY_GONE);
+        }
         if self
             .slots
             .iter()
@@ -580,23 +653,23 @@ impl ItemDraft {
                 "Un emplacement choisi n'existe plus : rechargez la page.",
             );
         }
-        for (index, modifier) in self.modifiers.iter().enumerate() {
-            if sheet.stat(modifier.stat).is_none() {
-                errors.push(
-                    &format!("modifiers.{index}.stat"),
-                    "Cette statistique n'existe plus : choisissez-en une autre.",
-                );
-            }
+        check_stats(&mut errors, "", &self.modifiers, sheet);
+        if unknown_ability(&self.grants) {
+            errors.push("grants", ABILITY_GONE);
         }
-        if self
-            .grants
-            .iter()
-            .any(|id| !abilities.iter().any(|ability| ability.id == *id))
-        {
-            errors.push(
-                "grants",
-                "Une capacité choisie n'existe plus : rechargez la page.",
+        for (index, variant) in self.variants.iter().enumerate() {
+            if !rarity_exists(variant.rarity) {
+                errors.push(&format!("variants.{index}.rarity"), RARITY_GONE);
+            }
+            check_stats(
+                &mut errors,
+                &format!("variants.{index}."),
+                variant.modifiers.as_deref().unwrap_or_default(),
+                sheet,
             );
+            if unknown_ability(&variant.grants) {
+                errors.push(&format!("variants.{index}.grants"), ABILITY_GONE);
+            }
         }
         errors.finish()
     }
@@ -611,11 +684,100 @@ pub fn sort_items(catalog: &mut [ItemDefinition]) {
     });
 }
 
+/// Les objets d'une campagne, avec les raretés et les qualités qui disent ce
+/// que vaut chaque exemplaire.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ItemRules<'a> {
+    pub items: &'a [ItemDefinition],
+    pub rarities: &'a [Rarity],
+    pub qualities: &'a [ItemQuality],
+}
+
+impl<'a> ItemRules<'a> {
+    pub fn item(&self, id: ItemId) -> Option<&'a ItemDefinition> {
+        self.items.iter().find(|item| item.id == id)
+    }
+
+    pub fn rarity(&self, id: RarityId) -> Option<&'a Rarity> {
+        self.rarities.iter().find(|rarity| rarity.id == id)
+    }
+
+    pub fn quality(&self, id: QualityId) -> Option<&'a ItemQuality> {
+        self.qualities.iter().find(|quality| quality.id == id)
+    }
+
+    /// L'objet tel qu'est cet exemplaire ; `None` s'il n'est plus au
+    /// catalogue.
+    pub fn resolve(&self, pick: ItemPick) -> Option<ItemDefinition> {
+        let quality = pick.quality.and_then(|id| self.quality(id));
+        Some(
+            self.item(pick.item)?
+                .at(self.rarities, pick.rarity, quality),
+        )
+    }
+
+    /// « Rare, Maudit » : ce qui distingue un exemplaire de l'objet de base.
+    pub fn marks(&self, pick: ItemPick) -> String {
+        let base = self.item(pick.item).map(|item| item.rarity);
+        let rarity = pick
+            .rarity
+            .filter(|id| Some(*id) != base)
+            .and_then(|id| self.rarity(id))
+            .map(|rarity| rarity.name.as_str());
+        let quality = pick
+            .quality
+            .and_then(|id| self.quality(id))
+            .map(|quality| quality.name.as_str());
+        rarity
+            .into_iter()
+            .chain(quality)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Un exemplaire : un objet, sa rareté (`None` : celle de l'objet) et sa
+/// qualité.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemPick {
+    pub item: ItemId,
+    pub rarity: Option<RarityId>,
+    pub quality: Option<QualityId>,
+}
+
+impl From<ItemId> for ItemPick {
+    fn from(item: ItemId) -> Self {
+        Self {
+            item,
+            rarity: None,
+            quality: None,
+        }
+    }
+}
+
+impl From<&InventoryEntry> for ItemPick {
+    fn from(entry: &InventoryEntry) -> Self {
+        Self {
+            item: entry.item,
+            rarity: entry.rarity,
+            quality: entry.quality,
+        }
+    }
+}
+
 /// Une entrée de l'inventaire d'un personnage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InventoryEntry {
     pub id: InventoryEntryId,
     pub item: ItemId,
+    /// Rareté de ces exemplaires ; `None` : celle de l'objet.
+    #[serde(default)]
+    pub rarity: Option<RarityId>,
+    #[serde(default)]
+    pub quality: Option<QualityId>,
+    /// Charges dépensées, pour chacun des exemplaires.
+    #[serde(default)]
+    pub used: u32,
     pub quantity: u32,
     #[serde(default)]
     pub note: String,
@@ -632,6 +794,12 @@ pub struct InventoryEntryDraft {
     #[serde(default)]
     pub id: Option<InventoryEntryId>,
     pub item: ItemId,
+    #[serde(default)]
+    pub rarity: Option<RarityId>,
+    #[serde(default)]
+    pub quality: Option<QualityId>,
+    #[serde(default)]
+    pub used: u32,
     #[serde(default = "one_u32")]
     pub quantity: u32,
     #[serde(default)]
@@ -649,6 +817,9 @@ impl From<&InventoryEntry> for InventoryEntryDraft {
         Self {
             id: Some(entry.id),
             item: entry.item,
+            rarity: entry.rarity,
+            quality: entry.quality,
+            used: entry.used,
             quantity: entry.quantity,
             note: entry.note.clone(),
             slot: entry.slot,
@@ -709,24 +880,50 @@ pub fn normalize_inventory(
     Ok(entries)
 }
 
-/// Vérifie qu'un inventaire ne désigne que des objets du catalogue, équipés
-/// à des emplacements qui les acceptent et qui ne débordent pas. Les erreurs
-/// portent sur `inventory.<n>.item` ou `inventory.<n>.slot`.
+/// Vérifie qu'un inventaire ne désigne que des objets du catalogue, à une
+/// rareté où ils existent, avec une qualité de la campagne et pas plus de
+/// charges dépensées qu'ils n'en ont, équipés à des emplacements qui les
+/// acceptent et qui ne débordent pas. Les erreurs portent sur
+/// `inventory.<n>.item`, `.rarity`, `.quality`, `.used` ou `.slot`.
 pub fn check_inventory(
-    catalog: &[ItemDefinition],
+    rules: ItemRules<'_>,
     slots: &[EquipmentSlot],
     entries: &[InventoryEntryDraft],
 ) -> Result<(), ValidationErrors> {
     let mut errors = Collector::default();
     let mut filled: HashMap<EquipmentSlotId, u32> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {
-        let Some(item) = catalog.iter().find(|item| item.id == entry.item) else {
+        let Some(item) = rules.item(entry.item) else {
             errors.push(
                 &format!("inventory.{index}.item"),
                 "Cet objet n'existe plus dans la campagne : rechargez la page.",
             );
             continue;
         };
+        if entry.rarity.is_some_and(|rarity| !item.exists_at(rarity)) {
+            errors.push(
+                &format!("inventory.{index}.rarity"),
+                format!("« {} » n'existe pas à cette rareté.", item.name),
+            );
+        }
+        if entry
+            .quality
+            .is_some_and(|quality| rules.quality(quality).is_none())
+        {
+            errors.push(
+                &format!("inventory.{index}.quality"),
+                "Cette qualité n'existe plus : rechargez la page.",
+            );
+        }
+        if entry.used > item.charges.unwrap_or(0) {
+            errors.push(
+                &format!("inventory.{index}.used"),
+                match item.charges {
+                    Some(max) => format!("De 0 à {max} charges."),
+                    None => format!("« {} » n'a pas de charges.", item.name),
+                },
+            );
+        }
         let Some(slot_id) = entry.slot else {
             continue;
         };
@@ -806,6 +1003,9 @@ pub fn merge_player_inventory(
         merged.push(InventoryEntryDraft {
             id: Some(entry.id),
             item: entry.item,
+            rarity: entry.rarity,
+            quality: entry.quality,
+            used: entry.used,
             quantity: choice.quantity,
             note: choice.note,
             slot: choice.slot,
@@ -833,7 +1033,12 @@ pub fn merge_player_inventory(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InventoryLine {
     pub entry: InventoryEntry,
+    /// L'objet tel qu'est cet exemplaire, rareté et qualité comprises.
     pub item: ItemDefinition,
+    #[serde(default)]
+    pub rarity: Option<ItemTag>,
+    #[serde(default)]
+    pub quality: Option<ItemTag>,
     /// Ce que fait l'objet équipé, en clair (« Force +1 rang »).
     #[serde(default)]
     pub effects: Vec<String>,
@@ -842,7 +1047,7 @@ pub struct InventoryLine {
 /// L'inventaire tel que le voit le joueur, dans son ordre ; les objets sans
 /// définition (supprimés entre-temps) sont omis.
 pub fn inventory_lines(
-    catalog: &[ItemDefinition],
+    rules: ItemRules<'_>,
     stats: &[StatDefinition],
     abilities: &[AbilityDefinition],
     entries: &[InventoryEntry],
@@ -850,10 +1055,15 @@ pub fn inventory_lines(
     entries
         .iter()
         .filter_map(|entry| {
-            let item = catalog.iter().find(|item| item.id == entry.item)?;
+            let item = rules.resolve(entry.into())?;
             Some(InventoryLine {
                 entry: entry.clone(),
-                effects: describe_item_effects(item, stats, abilities, false),
+                rarity: rules.rarity(item.rarity).map(Into::into),
+                quality: entry
+                    .quality
+                    .and_then(|id| rules.quality(id))
+                    .map(Into::into),
+                effects: describe_item_effects(&item, stats, abilities, false),
                 item: item.for_players(),
             })
         })
@@ -993,16 +1203,16 @@ impl EquipmentEffects {
     }
 }
 
-/// Additionne les effets des objets équipés (une entrée compte une fois,
-/// quelle que soit sa quantité). Les valeurs restent dans les bornes du
-/// système hybride.
+/// Additionne les effets des exemplaires équipés, à leur rareté et avec leur
+/// qualité (une entrée compte une fois, quelle que soit sa quantité). Les
+/// valeurs restent dans les bornes du système hybride.
 pub fn equipment_effects(
-    catalog: &[ItemDefinition],
-    equipped: impl IntoIterator<Item = ItemId>,
+    rules: ItemRules<'_>,
+    equipped: impl IntoIterator<Item = ItemPick>,
 ) -> EquipmentEffects {
     let mut effects = EquipmentEffects::default();
-    for id in equipped {
-        let Some(item) = catalog.iter().find(|item| item.id == id) else {
+    for pick in equipped {
+        let Some(item) = rules.resolve(pick) else {
             continue;
         };
         add_modifiers(&mut effects.stats, &item.modifiers, &item.name);
@@ -1067,32 +1277,32 @@ mod tests {
         }
     }
 
+    /// La rareté de tous les objets de ces tests.
+    fn common() -> RarityId {
+        RarityId::from_uuid(Uuid::from_u128(u128::MAX))
+    }
+
+    fn rules(items: &[ItemDefinition]) -> ItemRules<'_> {
+        ItemRules {
+            items,
+            ..ItemRules::default()
+        }
+    }
+
     fn item(name: &str, category: ItemCategory, slots: &[&EquipmentSlot]) -> ItemDefinition {
         let mut draft = ItemDraft::new(category);
         draft.name = name.into();
         draft.slots = slots.iter().map(|slot| slot.id).collect();
-        ItemDefinition {
-            id: ItemId::from_uuid(uuid()),
-            category: draft.category,
-            name: draft.name,
-            description: String::new(),
-            image: None,
-            rarity: Rarity::Common,
-            weight: None,
-            value: None,
-            properties: Vec::new(),
-            effects: String::new(),
-            conditions: String::new(),
-            slots: draft.slots,
-            modifiers: Vec::new(),
-            grants: Vec::new(),
-        }
+        draft.into_definition(ItemId::from_uuid(uuid()), None, common())
     }
 
     fn entry(item: &ItemDefinition, quantity: u32, slot: Option<&EquipmentSlot>) -> InventoryEntry {
         InventoryEntry {
             id: InventoryEntryId::from_uuid(uuid()),
             item: item.id,
+            rarity: None,
+            quality: None,
+            used: 0,
             quantity,
             note: String::new(),
             slot: slot.map(|slot| slot.id),
@@ -1109,9 +1319,6 @@ mod tests {
             assert_eq!(ItemCategory::from_code(category.code()), Some(category));
             let json = serde_json::to_string(&category).unwrap();
             assert_eq!(json, format!("\"{}\"", category.code()));
-        }
-        for rarity in Rarity::ALL {
-            assert_eq!(Rarity::from_code(rarity.code()), Some(rarity));
         }
         assert_eq!(ItemCategory::ALL.len(), 9);
     }
@@ -1242,7 +1449,7 @@ mod tests {
         }];
         assert!(
             draft
-                .check_references(std::slice::from_ref(&head), &sheet, &[])
+                .check_references(&[], std::slice::from_ref(&head), &sheet, &[])
                 .is_ok()
         );
         draft.slots.push(EquipmentSlotId::from_uuid(uuid()));
@@ -1253,7 +1460,11 @@ mod tests {
         });
         draft.grants.push(AbilityId::from_uuid(uuid()));
         assert_eq!(
-            fields(draft.check_references(&[head], &sheet, &[]).unwrap_err()),
+            fields(
+                draft
+                    .check_references(&[], &[head], &sheet, &[])
+                    .unwrap_err()
+            ),
             ["slots", "modifiers.1.stat", "grants"]
         );
     }
@@ -1270,6 +1481,9 @@ mod tests {
         let draft = |item: &ItemDefinition, slot: Option<&EquipmentSlot>| InventoryEntryDraft {
             id: None,
             item: item.id,
+            rarity: None,
+            quality: None,
+            used: 0,
             quantity: 1,
             note: String::new(),
             slot: slot.map(|slot| slot.id),
@@ -1280,7 +1494,7 @@ mod tests {
             draft(&ring, Some(&rings)),
             draft(&potion, None),
         ];
-        assert!(check_inventory(&catalog, &slots, &fine).is_ok());
+        assert!(check_inventory(rules(&catalog), &slots, &fine).is_ok());
         let crowded = [
             draft(&helm, Some(&head)),
             draft(&helm, Some(&head)),
@@ -1289,7 +1503,7 @@ mod tests {
             draft(&ring, Some(&rings)),
             draft(&ring, Some(&rings)),
         ];
-        let errors = check_inventory(&catalog, &slots, &crowded).unwrap_err();
+        let errors = check_inventory(rules(&catalog), &slots, &crowded).unwrap_err();
         assert_eq!(
             fields(errors.clone()),
             ["inventory.1.slot", "inventory.2.slot", "inventory.5.slot"]
@@ -1306,6 +1520,9 @@ mod tests {
             InventoryEntryDraft {
                 id: Some(id),
                 item: potion.id,
+                rarity: None,
+                quality: None,
+                used: 0,
                 quantity: 3,
                 note: "  pour Elara ".into(),
                 slot: None,
@@ -1313,6 +1530,9 @@ mod tests {
             InventoryEntryDraft {
                 id: Some(id),
                 item: potion.id,
+                rarity: None,
+                quality: None,
+                used: 0,
                 quantity: 2,
                 note: String::new(),
                 slot: None,
@@ -1365,7 +1585,7 @@ mod tests {
         assert_eq!(merged[1].slot, Some(hand.id));
         assert_eq!(merged[2].quantity, 2);
         assert_eq!(merged[2].note, "à moi");
-        assert!(check_inventory(&catalog, std::slice::from_ref(&hand), &merged).is_ok());
+        assert!(check_inventory(rules(&catalog), std::slice::from_ref(&hand), &merged).is_ok());
 
         // Jeter l'épée, pas la lettre.
         let errors = merge_player_inventory(&catalog, &current, vec![choice(&current[1], 3, None)])
@@ -1416,7 +1636,7 @@ mod tests {
         }];
         let catalog = [sword.clone(), gloves.clone()];
 
-        let effects = equipment_effects(&catalog, [sword.id]);
+        let effects = equipment_effects(rules(&catalog), [sword.id.into()]);
         assert_eq!(effects.stats.len(), 1);
         assert_eq!(effects.stats[0].ranks, 2);
         assert_eq!(effects.stats[0].value, 10);
@@ -1468,7 +1688,7 @@ mod tests {
         );
 
         // Les effets s'annulent : il ne reste que la valeur interne.
-        let both = equipment_effects(&catalog, [sword.id, gloves.id]);
+        let both = equipment_effects(rules(&catalog), [sword.id.into(), gloves.id.into()]);
         assert_eq!(both.stats[0].ranks, 0);
         assert_eq!(both.stats[0].value, 10);
         // Les joueurs ne voient pas les valeurs internes.
@@ -1539,5 +1759,118 @@ mod tests {
         assert_eq!(totals.weight.to_string(), "2,5");
         assert_eq!(totals.value.to_string(), "2");
         assert_eq!(totals.count, 21);
+    }
+
+    #[test]
+    fn a_copy_carries_its_rarity_its_quality_and_its_charges() {
+        let hand = slot("Main principale", 1);
+        let strength = StatId::from_uuid(uuid());
+        let rarity = |name: &str, effects: &str, price: &str| Rarity {
+            id: RarityId::from_uuid(uuid()),
+            name: name.into(),
+            color: String::new(),
+            effects: effects.parse().unwrap(),
+            price: price.parse().unwrap(),
+        };
+        let rarities = [rarity("Commun", "1", "1"), rarity("Rare", "2", "8")];
+        let qualities = [ItemQuality {
+            id: QualityId::from_uuid(uuid()),
+            name: "Maudit".into(),
+            color: "#aa0000".into(),
+            description: "Il murmure.".into(),
+            effects: "1,5".parse().unwrap(),
+            price: "0,5".parse().unwrap(),
+            modifiers: Vec::new(),
+        }];
+        let mut wand = item("Baguette", ItemCategory::Magic, &[&hand]);
+        wand.rarity = rarities[0].id;
+        wand.value = Some("10".parse().unwrap());
+        wand.charges = Some(5);
+        wand.modifiers = vec![StatModifier {
+            stat: strength,
+            ranks: 1,
+            value: 0,
+        }];
+        wand.variants = vec![ItemVariant::new(rarities[1].id)];
+        let items = [wand.clone()];
+        let rules = ItemRules {
+            items: &items,
+            rarities: &rarities,
+            qualities: &qualities,
+        };
+        let mut rare = entry(&wand, 1, Some(&hand));
+        rare.rarity = Some(rarities[1].id);
+        rare.quality = Some(qualities[0].id);
+        rare.used = 2;
+        assert_eq!(rules.marks((&rare).into()), "Rare, Maudit");
+        assert_eq!(rules.marks(wand.id.into()), "");
+        let slots = [hand];
+        assert!(check_inventory(rules, &slots, &[(&rare).into()]).is_ok());
+
+        // 1 × 2 × 1,5 = 3 rangs ; 10 × 8 × 0,5 = 40.
+        let effects = equipment_effects(rules, [(&rare).into()]);
+        assert_eq!(effects.stats[0].ranks, 3);
+        let stats = [StatDefinition {
+            id: strength,
+            name: "Force".into(),
+            description: String::new(),
+            scale: RankScaleId::from_uuid(uuid()),
+        }];
+        let line = &inventory_lines(rules, &stats, &[], std::slice::from_ref(&rare))[0];
+        assert_eq!(line.item.value, Some("40".parse().unwrap()));
+        assert_eq!(line.item.charges_left(rare.used), Some(3));
+        assert_eq!(line.effects, ["Force +3 rangs"]);
+        assert_eq!(line.rarity.as_ref().unwrap().name, "Rare");
+        assert_eq!(line.quality.as_ref().unwrap().description, "Il murmure.");
+        assert!(
+            line.item.variants.is_empty(),
+            "les autres raretés restent au MJ"
+        );
+
+        // Le joueur range l'exemplaire sans en changer la nature.
+        let kept = merge_player_inventory(
+            &items,
+            std::slice::from_ref(&rare),
+            vec![PlayerInventoryEntry {
+                id: rare.id,
+                quantity: 1,
+                note: String::new(),
+                slot: None,
+            }],
+        )
+        .unwrap();
+        assert_eq!(
+            (kept[0].rarity, kept[0].quality, kept[0].used),
+            (rare.rarity, rare.quality, 2)
+        );
+
+        // Rareté où il n'existe pas, qualité inconnue, trop de charges.
+        let mut wrong: InventoryEntryDraft = (&rare).into();
+        wrong.rarity = Some(RarityId::from_uuid(uuid()));
+        wrong.quality = Some(QualityId::from_uuid(uuid()));
+        wrong.used = 6;
+        assert_eq!(
+            fields(check_inventory(rules, &slots, &[wrong]).unwrap_err()),
+            [
+                "inventory.0.rarity",
+                "inventory.0.quality",
+                "inventory.0.used"
+            ]
+        );
+    }
+
+    #[test]
+    fn charges_are_bounded() {
+        let mut wand = ItemDraft::new(ItemCategory::Magic);
+        wand.name = "Baguette".into();
+        for (charges, valid) in [
+            (None, true),
+            (Some(0), false),
+            (Some(1000), true),
+            (Some(1001), false),
+        ] {
+            wand.charges = charges;
+            assert_eq!(wand.clone().normalized().is_ok(), valid, "{charges:?}");
+        }
     }
 }

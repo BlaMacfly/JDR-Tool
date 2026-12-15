@@ -11,9 +11,10 @@ use jdr_core::export::{
     ExportedCharacter, ExportedCharacterAbility, ExportedCharacterSchool, ExportedCharacterSpell,
     ExportedCharacterStat, ExportedCharacterState, ExportedElement, ExportedImage,
     ExportedInventoryEntry, ExportedItem, ExportedJournalEntry, ExportedLayer, ExportedLocation,
-    ExportedLocationType, ExportedMap, ExportedModifier, ExportedNeighbor, ExportedRank,
-    ExportedRules, ExportedScale, ExportedSchool, ExportedSession, ExportedSlot, ExportedSpell,
-    ExportedStat, ExportedState, ExportedTile, ExportedWorld,
+    ExportedLocationType, ExportedMap, ExportedModifier, ExportedNeighbor, ExportedQuality,
+    ExportedRank, ExportedRarity, ExportedRules, ExportedScale, ExportedSchool, ExportedSession,
+    ExportedSlot, ExportedSpell, ExportedStat, ExportedState, ExportedTile, ExportedVariant,
+    ExportedWorld, RarityCode,
 };
 use jdr_core::magic::{CharacterMagic, CharacterSchool, CharacterSpell};
 use jdr_core::rules::RuleCatalog;
@@ -22,7 +23,7 @@ use jdr_core::{
     AbilityId, BackgroundState, Campaign, CampaignExport, CampaignId, ChangeAction, CharacterId,
     ElementDraft, EquipmentSlotId, GameSessionId, GameSessionStatus, InventoryEntryId, ItemId,
     JournalEntryId, LayerDraft, LayersDraft, LocationDraft, LocationId, MapDraft, MapElementId,
-    MapId, RankId, RankScaleId, StatId, StatSheet, User,
+    MapId, QualityId, RankId, RankScaleId, RarityId, StatId, StatModifier, StatSheet, User,
 };
 use jdr_core::{SchoolId, SpellId, StateId};
 use sqlx::AnyConnection;
@@ -38,7 +39,7 @@ use crate::convert::{corrupt, format_timestamp, now, parse_optional_timestamp, p
 use crate::dice::dice_rules_of;
 use crate::export_society::{exported_role, import_roles, import_society, society_of};
 use crate::history::{NewChange, insert_change, known_actions};
-use crate::inventory::{inventory_of, items_of, seed_default_slots, slots_of};
+use crate::inventory::{inventory_of, items_of, seed_default_slots, settle_inventories, slots_of};
 use crate::journal::{JournalReader, journal_of};
 use crate::magic::{
     character_magic_of, schools_of, seed_default_schools, spells_of, write_character_magic,
@@ -46,6 +47,7 @@ use crate::magic::{
 use crate::maps::{
     elements_of, fog_of, insert_element, insert_map, insert_tile, layers_of, maps_of, tiles_of,
 };
+use crate::rarities::{qualities_of, rarities_of, seed_default_rarities};
 use crate::sql::{self, Flag};
 use crate::states::{character_states_of, seed_default_states, states_of, write_character_states};
 use crate::stats::{character_stats_of, seed_default_sheet, stat_sheet_of};
@@ -169,6 +171,8 @@ pub(crate) struct ImportedRules {
     pub stats: Vec<StatId>,
     pub abilities: Vec<AbilityId>,
     pub slots: Vec<EquipmentSlotId>,
+    pub rarities: Vec<RarityId>,
+    pub qualities: Vec<QualityId>,
     pub items: Vec<ItemId>,
     pub schools: Vec<SchoolId>,
     pub spells: Vec<SpellId>,
@@ -289,14 +293,32 @@ pub(crate) async fn import_sheet(
             .slot
             .map(|place| imported(&done.slots, place, "export.characters.inventory.slot"))
             .transpose()?;
+        let rarity = entry
+            .rarity
+            .map(|place| imported(&done.rarities, place, "export.characters.inventory.rarity"))
+            .transpose()?;
+        let quality = entry
+            .quality
+            .map(|place| {
+                imported(
+                    &done.qualities,
+                    place,
+                    "export.characters.inventory.quality",
+                )
+            })
+            .transpose()?;
         sql::query(
             "INSERT INTO inventory_entries \
-                 (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                 (id, character_id, item_id, rarity_id, quality_id, used, position, quantity, \
+                  note, slot_id, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(InventoryEntryId::new().to_string())
         .bind(character.to_string())
         .bind(imported(&done.items, entry.item, "export.characters.inventory")?.to_string())
+        .bind(rarity.map(|rarity| rarity.to_string()))
+        .bind(quality.map(|quality| quality.to_string()))
+        .bind(i64::from(entry.used))
         .bind(position as i64)
         .bind(i64::from(entry.quantity))
         .bind(&entry.note)
@@ -390,12 +412,16 @@ impl Database {
         let abilities = abilities_of(&mut tx, id).await?;
         let slots = slots_of(&mut tx, id).await?;
         let items = items_of(&mut tx, id).await?;
+        let rarities = rarities_of(&mut tx, id).await?;
+        let qualities = qualities_of(&mut tx, id).await?;
         let dice = dice_rules_of(&mut tx, id).await?;
         let scale_at = places(sheet.scales.iter().map(|scale| scale.id));
         let stat_at = places(sheet.stats.iter().map(|stat| stat.id));
         let ability_at = places(abilities.iter().map(|ability| ability.id));
         let slot_at = places(slots.iter().map(|slot| slot.id));
         let item_at = places(items.iter().map(|item| item.id));
+        let rarity_at = places(rarities.iter().map(|rarity| rarity.id));
+        let quality_at = places(qualities.iter().map(|quality| quality.id));
         let schools = schools_of(&mut tx, id).await?;
         let spells = spells_of(&mut tx, id).await?;
         let states = states_of(&mut tx, id).await?;
@@ -410,6 +436,24 @@ impl Database {
             schools: &schools,
             items: &items,
             states: &states,
+        };
+        let place_modifiers = |modifiers: &[StatModifier], context: &'static str| {
+            modifiers
+                .iter()
+                .map(|modifier| {
+                    Ok(ExportedModifier {
+                        stat: place_of(&stat_at, &modifier.stat, context)?,
+                        ranks: modifier.ranks,
+                        value: modifier.value,
+                    })
+                })
+                .collect::<DbResult<Vec<_>>>()
+        };
+        let place_abilities = |grants: &[AbilityId], context: &'static str| {
+            grants
+                .iter()
+                .map(|ability| place_of(&ability_at, ability, context))
+                .collect::<DbResult<Vec<_>>>()
         };
         let mut exported_schools = Vec::with_capacity(schools.len());
         for school in &schools {
@@ -463,35 +507,43 @@ impl Database {
                     color: state.color.clone(),
                     description: state.description.clone(),
                     duration: state.duration.clone(),
-                    modifiers: state
-                        .modifiers
-                        .iter()
-                        .map(|modifier| {
-                            Ok(ExportedModifier {
-                                stat: place_of(
-                                    &stat_at,
-                                    &modifier.stat,
-                                    "state_modifiers.stat_id",
-                                )?,
-                                ranks: modifier.ranks,
-                                value: modifier.value,
-                            })
-                        })
-                        .collect::<DbResult<_>>()?,
+                    modifiers: place_modifiers(&state.modifiers, "state_modifiers.stat_id")?,
                 })
             })
             .collect::<DbResult<Vec<_>>>()?;
 
         let mut exported_items = Vec::with_capacity(items.len());
         for item in &items {
+            let rarity = place_of(&rarity_at, &item.rarity, "item_definitions.rarity_id")?;
+            let variants = item
+                .variants
+                .iter()
+                .map(|variant| {
+                    Ok(ExportedVariant {
+                        rarity: place_of(&rarity_at, &variant.rarity, "item_variants.rarity_id")?,
+                        name: variant.name.clone(),
+                        value: variant.value,
+                        effects: variant.effects.clone(),
+                        modifiers: variant
+                            .modifiers
+                            .as_deref()
+                            .map(|list| place_modifiers(list, "variant_modifiers.stat_id"))
+                            .transpose()?,
+                        grants: place_abilities(&variant.grants, "variant_grants.ability_id")?,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
             exported_items.push(ExportedItem {
                 category: item.category,
                 name: item.name.clone(),
                 description: item.description.clone(),
                 image: images.reference(item.image.map(|id| id.to_string()).as_deref())?,
-                rarity: item.rarity,
+                rarity: RarityCode::of_place(rarity),
+                rarity_at: Some(rarity),
+                variants,
                 weight: item.weight,
                 value: item.value,
+                charges: item.charges,
                 properties: item.properties.clone(),
                 effects: item.effects.clone(),
                 conditions: item.conditions.clone(),
@@ -500,22 +552,8 @@ impl Database {
                     .iter()
                     .map(|slot| place_of(&slot_at, slot, "item_slots.slot_id"))
                     .collect::<DbResult<_>>()?,
-                modifiers: item
-                    .modifiers
-                    .iter()
-                    .map(|modifier| {
-                        Ok(ExportedModifier {
-                            stat: place_of(&stat_at, &modifier.stat, "item_modifiers.stat_id")?,
-                            ranks: modifier.ranks,
-                            value: modifier.value,
-                        })
-                    })
-                    .collect::<DbResult<_>>()?,
-                grants: item
-                    .grants
-                    .iter()
-                    .map(|ability| place_of(&ability_at, ability, "item_grants.ability_id"))
-                    .collect::<DbResult<_>>()?,
+                modifiers: place_modifiers(&item.modifiers, "item_modifiers.stat_id")?,
+                grants: place_abilities(&item.grants, "item_grants.ability_id")?,
             });
         }
         let rules = ExportedRules {
@@ -578,6 +616,28 @@ impl Database {
                     capacity: slot.capacity,
                 })
                 .collect(),
+            rarities: Some(
+                rarities
+                    .iter()
+                    .map(|rarity| ExportedRarity::from(&rarity.into()))
+                    .collect(),
+            ),
+            qualities: qualities
+                .iter()
+                .map(|quality| {
+                    Ok(ExportedQuality {
+                        name: quality.name.clone(),
+                        color: quality.color.clone(),
+                        description: quality.description.clone(),
+                        effects: quality.effects,
+                        price: quality.price,
+                        modifiers: place_modifiers(
+                            &quality.modifiers,
+                            "quality_modifiers.stat_id",
+                        )?,
+                    })
+                })
+                .collect::<DbResult<_>>()?,
             items: exported_items,
             dice,
             schools: Some(exported_schools),
@@ -637,6 +697,9 @@ impl Database {
                 .map(|entry| {
                     Ok(ExportedInventoryEntry {
                         item: place_of(&item_at, &entry.item, "inventory_entries.item_id")?,
+                        rarity: entry.rarity.and_then(|id| rarity_at.get(&id).copied()),
+                        quality: entry.quality.and_then(|id| quality_at.get(&id).copied()),
+                        used: entry.used,
                         quantity: entry.quantity,
                         note: entry.note,
                         slot: entry.slot.and_then(|slot| slot_at.get(&slot).copied()),
@@ -931,6 +994,7 @@ impl Database {
             None => {
                 seed_default_sheet(&mut tx, id).await?;
                 seed_default_slots(&mut tx, id).await?;
+                seed_default_rarities(&mut tx, id).await?;
                 seed_default_schools(&mut tx, id).await?;
                 seed_default_states(&mut tx, id).await?;
                 ImportedRules::default()
@@ -972,6 +1036,7 @@ impl Database {
             .await?;
             character_ids.push(character_id);
         }
+        settle_inventories(&mut tx, id).await?;
 
         // Univers et cartes ; sans eux (fichier antérieur), les types de
         // lieux par défaut.

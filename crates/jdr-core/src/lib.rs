@@ -29,6 +29,7 @@ pub mod maps;
 pub mod membership;
 pub mod notification;
 pub mod pack;
+pub mod rarity;
 pub mod rules;
 pub mod session;
 pub mod sheet;
@@ -58,14 +59,15 @@ pub use history::{ChangeAction, ChangeEntry};
 pub use id::{
     AbilityId, AssetId, BackupId, CampaignId, CharacterId, DiceRollId, EquipmentSlotId,
     GameSessionId, InventoryEntryId, ItemId, JournalEntryId, LocationId, LocationTypeId,
-    LogEntryId, MapElementId, MapId, MapLayerId, MusicId, RankId, RankScaleId, StatId, UserId,
+    LogEntryId, MapElementId, MapId, MapLayerId, MusicId, QualityId, RankId, RankScaleId, RarityId,
+    StatId, UserId,
 };
 pub use id::{BondId, FactionId, NotificationId, SchoolId, SpellId, StateId, WorldEventId};
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use inventory::{
     EquipmentSlot, InventoryEntry, InventoryEntryDraft, InventoryLine, ItemCategory,
-    ItemDefinition, ItemDraft, Measure, PlayerInventoryEntry, Rarity, SlotDraft, SlotsDraft,
-    StatModifier,
+    ItemDefinition, ItemDraft, ItemPick, ItemRules, Measure, PlayerInventoryEntry, SlotDraft,
+    SlotsDraft, StatModifier,
 };
 pub use journal::{
     JournalCategory, JournalEntry, JournalEntryDraft, JournalStatus, JournalVisibility,
@@ -78,6 +80,10 @@ pub use maps::{
 pub use membership::{CampaignAccess, JoinPolicy, Member, MembershipStatus, PlayerCounts};
 pub use notification::{Notification, NotificationDraft};
 pub use pack::{ContentPack, PackContents, PackManifest};
+pub use rarity::{
+    ItemQuality, ItemTag, ItemVariant, QualitiesDraft, QualityDraft, RaritiesDraft, Rarity,
+    RarityDraft,
+};
 pub use session::{GameSession, GameSessionDraft, GameSessionStatus};
 pub use sheet::{CharacterSheet, SheetField, SheetFields, SheetSection, SheetValue};
 pub use society::{

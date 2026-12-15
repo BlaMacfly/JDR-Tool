@@ -512,3 +512,91 @@ des conteneurs avec affichage virtuel, Chromium et WebView2.
     affiché tant que le MJ n'a pas choisi son nom ; « Pour » des dés choisit
     d'office le personnage d'un joueur qui n'en a qu'un ; le serveur répond
     204 à l'état du tunnel au lieu d'un 404 dans la console du joueur
+
+## Après la 1.0.0 — idées retenues
+
+Ces idées viennent d'un échange avec **RemKiller**, maître du jeu lui aussi,
+qui a décrit les règles de son propre outil ; elles sont adaptées à JDR Tool.
+Chacune reste indépendante de l'univers joué, et tout réglage chiffré
+appartient au MJ. L'ordre est celui de réalisation proposé.
+
+### 0. Captures d'écran du README ⬜
+
+Celles en place datent de la phase 1 et ne montrent ni fiche, ni carte, ni
+monde vivant, ni magie.
+
+### 1. Raretés et objets ✅
+
+*En 1.0.0* : six raretés fixes, simple étiquette ; un objet à créer par
+variante ; des charges à noter en texte.
+
+- ✅ Raretés de la campagne, ordonnées et modifiables (douze au plus) : nom,
+  couleur, multiplicateur des bonus, multiplicateur de la valeur (séparé, le
+  prix monte plus vite que la puissance). Les six d'avant servent de départ ;
+  les objets existants gardent la leur, leurs effets et leur valeur.
+- ✅ Un objet, une rareté de base et des raretés cochées : les variantes en
+  découlent et suivent l'objet de base. Nom, valeur et effets d'une variante
+  peuvent être fixés à la main, capacités et texte ajoutés.
+- ✅ Charges : maximum sur l'objet, reste sur chaque exemplaire. Des
+  exemplaires neufs s'empilent ; user une charge sort l'exemplaire de la pile.
+- ✅ Qualités d'exemplaire facultatives (maudit, béni, antique…), en liste
+  libre et distinctes de la rareté : une dague commune peut être maudite.
+- ✅ Export, packs et transfert de personnage compris ; un fichier écrit par la
+  1.0.0 se relit, et la 1.0.0 relit les nouveaux (décision 32).
+- Reporté au chantier 2, qui seul s'en sert : la fréquence des raretés dans
+  les tirages.
+
+### 2. Monnaie et marchands ⬜
+
+*Aujourd'hui* : le genre de PNJ « Marchand » et la valeur d'un objet existent,
+sans bourse ni étal.
+
+- Monnaies de la campagne avec leurs taux, bourse de chaque personnage. Payer
+  rend la monnaie et ne crée ni ne détruit rien ; sans les fonds, rien ne bouge.
+- Étal d'un PNJ : catalogue, stock, prix ajusté, rareté maximale, rachat à un
+  pourcentage choisi. Prix, fonds et stock sont vérifiés par le serveur.
+- Réassort tiré au sort en deux temps, la rareté puis l'objet : les fréquences
+  (une par rareté, réglable) sont respectées quel que soit le contenu du
+  catalogue.
+- Réserver un objet contre un acompte ; il survit au réassort.
+- Plus tard : objets non identifiés, dont le serveur ne dit rien au joueur.
+
+### 3. Sorts proposés par les joueurs ⬜
+
+*Aujourd'hui* : seul le MJ crée les sorts ; les conditions d'accès sont déjà
+vérifiées par le moteur de règles.
+
+- Le joueur compose un sort dans une école et le soumet ; le MJ l'accepte, le
+  corrige ou le refuse. Nom unique ; en cas de conflit, la demande reste en
+  attente. Nombre de demandes en attente limité.
+- Accepté, le sort entre dans le grimoire de la campagne, accessible à tout
+  personnage qui en remplit les conditions.
+
+### 4. Heure du monde ⬜
+
+*Aujourd'hui* : aucune heure du monde.
+
+- Jour et minute, calendrier nommé par le MJ. Le MJ fait avancer le temps, y
+  compris par sauts ; l'écoulement automatique est facultatif.
+- Horaires des marchands, y compris au-delà de minuit ; un marchand fermé
+  n'existe pas pour les joueurs. Réassort à l'ouverture, une seule fois même
+  après un saut de plusieurs jours.
+
+### 5. Rondes des pions ⬜
+
+*Aujourd'hui* : un pion de carte ne bouge que si le MJ le déplace.
+
+- Trajet en points, heure de départ, intervalle ; aller simple, boucle ou
+  aller-retour. La position se calcule à partir de l'heure seule : un
+  redémarrage, une pause ou un saut de temps ne dérèglent rien.
+- Le brouillard de guerre et les pions secrets s'appliquent à chaque étape.
+
+### Écarté
+
+- *Sorts calculés à partir de briques élémentaires* (éléments, mana,
+  recharge) : c'est un système de magie précis, alors que les écoles et les
+  coûts sont libres ici. À revoir comme option d'une campagne.
+- *Puissance tirée au hasard, à deux décimales, pour chaque exemplaire* : les
+  effets d'un objet se comptent ici en rangs entiers, la nuance s'y perdrait.
+- *Vue des gardes, combat qui fige les rondes* : sans objet tant qu'il n'y a ni
+  combat ni gestion des murs dans JDR Tool.

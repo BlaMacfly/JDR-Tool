@@ -79,6 +79,8 @@ actions! {
     ItemDeleted => "item_deleted", "objet supprimé";
     ItemGiven => "item_given", "objet donné à";
     EquipmentSlotsChanged => "equipment_slots_changed", "emplacements d'équipement modifiés";
+    RaritiesChanged => "rarities_changed", "raretés des objets modifiées";
+    QualitiesChanged => "qualities_changed", "qualités des objets modifiées";
     JournalPublished => "journal_published", "publié dans le journal de";
     JournalPublicationUpdated => "journal_publication_updated", "publication du journal modifiée";
     JournalEntryRemoved => "journal_entry_removed", "retiré du journal de";

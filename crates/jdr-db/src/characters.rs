@@ -284,27 +284,25 @@ impl Database {
             .bind(template.to_string())
             .execute(&mut *tx)
             .await?;
-            let entries: Vec<(String, i64, i64, String, Option<String>)> = sql::query_as(
-                "SELECT item_id, position, quantity, note, slot_id FROM inventory_entries \
-                 WHERE character_id = ? ORDER BY position",
+            let entries: Vec<String> = sql::query_scalar(
+                "SELECT id FROM inventory_entries WHERE character_id = ? ORDER BY position",
             )
             .bind(template.to_string())
             .fetch_all(&mut *tx)
             .await?;
-            for (item, position, quantity, note, slot) in entries {
+            for entry in entries {
                 sql::query(
                     "INSERT INTO inventory_entries \
-                     (id, character_id, item_id, position, quantity, note, slot_id, updated_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (id, character_id, item_id, rarity_id, quality_id, used, position, \
+                          quantity, note, slot_id, updated_at) \
+                     SELECT ?, ?, item_id, rarity_id, quality_id, used, position, quantity, note, \
+                            slot_id, ? \
+                     FROM inventory_entries WHERE id = ?",
                 )
                 .bind(InventoryEntryId::new().to_string())
                 .bind(id.to_string())
-                .bind(item)
-                .bind(position)
-                .bind(quantity)
-                .bind(note)
-                .bind(slot)
                 .bind(&now)
+                .bind(entry)
                 .execute(&mut *tx)
                 .await?;
             }

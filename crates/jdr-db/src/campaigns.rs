@@ -10,6 +10,7 @@ use crate::assets::{NewImage, delete_image, insert_image, parse_asset_id, releas
 use crate::convert::{corrupt, now, parse_id, parse_timestamp};
 use crate::inventory::seed_default_slots;
 use crate::magic::seed_default_schools;
+use crate::rarities::seed_default_rarities;
 use crate::sql::{self, Flag};
 use crate::states::seed_default_states;
 use crate::stats::seed_default_sheet;
@@ -154,6 +155,7 @@ impl Database {
         .await?;
         seed_default_sheet(&mut tx, id).await?;
         seed_default_slots(&mut tx, id).await?;
+        seed_default_rarities(&mut tx, id).await?;
         seed_default_location_types(&mut tx, id).await?;
         seed_default_schools(&mut tx, id).await?;
         seed_default_states(&mut tx, id).await?;

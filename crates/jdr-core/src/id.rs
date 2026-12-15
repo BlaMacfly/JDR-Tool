@@ -118,6 +118,16 @@ typed_id!(
 );
 
 typed_id!(
+    /// Identifiant d'une rareté de la campagne.
+    RarityId
+);
+
+typed_id!(
+    /// Identifiant d'une qualité d'exemplaire (maudit, béni…).
+    QualityId
+);
+
+typed_id!(
     /// Identifiant d'un emplacement d'équipement.
     EquipmentSlotId
 );

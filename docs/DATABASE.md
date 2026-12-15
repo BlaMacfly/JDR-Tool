@@ -459,7 +459,7 @@ Une statistique se lit dans une **échelle de rangs** définie par le MJ
 - **Export** : catalogue (`rules.abilities`) et capacités de chaque personnage,
   maîtrise comprise (place du rang dans l'échelle de la capacité).
 
-### Inventaire et équipement : `equipment_slots`, `item_definitions`, `item_slots`, `item_modifiers`, `item_grants`, `inventory_entries`
+### Inventaire et équipement : `equipment_slots`, `item_rarities`, `item_qualities`, `item_definitions`, `item_variants`, `inventory_entries` et leurs liens
 
 `equipment_slots` — emplacements d'équipement de la campagne, dans l'ordre
 d'affichage :
@@ -473,6 +473,23 @@ d'affichage :
 | `capacity` | INTEGER | 1 à 10, défaut 1 | objets équipés à la fois |
 | `created_at`, `updated_at` | TEXT | | création, dernière modification |
 
+`item_rarities` — raretés de la campagne, de la plus courante à la plus rare
+(migration `0021_rarities.sql`) :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 (v4 pour celles que la migration a créées) |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée avec `position` | campagne |
+| `position` | INTEGER | | ordre, 0 pour la plus courante |
+| `name` | TEXT | non vide | nom (40 caractères max., unique dans la campagne sans tenir compte de la casse) |
+| `color` | TEXT | défaut `''` | couleur `#rrggbb` |
+| `effects_factor`, `price_factor` | INTEGER | 1 à 100 000 | multiplicateurs des bonus et de la valeur, **en centièmes** (1,5 → 150) |
+
+`item_qualities` — qualités d'exemplaire (maudit, béni…), aucune au départ :
+mêmes colonnes, et `description` (500 caractères max.). Leurs effets propres
+sont dans `quality_modifiers` (`quality_id`, `stat_id`, `position`, `ranks`,
+`value`).
+
 `item_definitions` — catalogue d'objets de la campagne :
 
 | Colonne | Type | Contraintes | Description |
@@ -483,7 +500,8 @@ d'affichage :
 | `name` | TEXT | non vide | nom (80 caractères max.) |
 | `description` | TEXT | défaut `''` | description (4 000 caractères max.) |
 | `image_id` | TEXT | → `assets`, mise à `NULL`, indexée, facultatif | illustration |
-| `rarity` | TEXT | `common` \| `uncommon` \| `rare` \| `epic` \| `legendary` \| `unique`, défaut `common` | rareté |
+| `rarity_id` | TEXT | → `item_rarities`, mise à `NULL` (aussitôt remplacée par la plus courante), indexée | rareté de base |
+| `charges` | INTEGER | facultatif, 1 à 1 000 | charges d'un exemplaire neuf ; `NULL` : il ne s'use pas |
 | `weight`, `value` | INTEGER | facultatifs, 0 à 100 000 000 000 | poids et valeur d'un exemplaire, **en centièmes** (1,5 → 150) |
 | `properties` | TEXT | tableau JSON, défaut `[]` | propriétés courtes (« Tranchant », 20 au plus, 40 caractères chacune) |
 | `effects`, `conditions` | TEXT | défaut `''` | effets et conditions d'utilisation, en texte (2 000 caractères max.) |
@@ -496,6 +514,9 @@ Liens d'un objet, supprimés avec lui :
 | `item_slots` | `item_id`, `slot_id` (→ `equipment_slots`, cascade, indexée) | emplacements où il s'équipe ; aucun : il ne s'équipe pas |
 | `item_modifiers` | `item_id`, `stat_id` (→ `stat_definitions`, cascade, indexée), `position`, `ranks` (±10), `value` (±1 000 000) | effet sur une statistique tant qu'il est équipé : rangs gagnés ou perdus, valeur interne ajoutée |
 | `item_grants` | `item_id`, `ability_id` (→ `ability_definitions`, cascade, indexée), `position` | capacités conférées tant qu'il est équipé |
+| `item_variants` | `item_id`, `rarity_id` (→ `item_rarities`, cascade, indexée), `name`, `value`, `effects`, `fixed_modifiers` | une autre rareté où il existe ; ce qui est vide, `NULL` ou non fixé se calcule |
+| `variant_modifiers` | `item_id`, `rarity_id`, `stat_id`, `position`, `ranks`, `value` | effets d'une variante fixés à la main (`fixed_modifiers` vrai) |
+| `variant_grants` | `item_id`, `rarity_id`, `ability_id`, `position` | capacités conférées en plus par une variante |
 
 `inventory_entries` — inventaire de chaque personnage, dans l'ordre choisi :
 
@@ -504,6 +525,9 @@ Liens d'un objet, supprimés avec lui :
 | `id` | TEXT | clé primaire | UUID v7 |
 | `character_id` | TEXT | → `characters`, cascade, indexée avec `position` | personnage |
 | `item_id` | TEXT | → `item_definitions`, cascade, indexée | objet |
+| `rarity_id` | TEXT | → `item_rarities`, mise à `NULL`, indexée, facultatif | rareté de l'exemplaire ; `NULL` : celle de l'objet |
+| `quality_id` | TEXT | → `item_qualities`, mise à `NULL`, indexée, facultatif | sa qualité ; `NULL` : ordinaire |
+| `used` | INTEGER | 0 à 1 000, défaut 0 | charges dépensées |
 | `position` | INTEGER | | rang dans l'inventaire |
 | `quantity` | INTEGER | 1 à 1 000 000 | exemplaires |
 | `note` | TEXT | défaut `''` | note (500 caractères max.) |
@@ -511,8 +535,8 @@ Liens d'un objet, supprimés avec lui :
 | `updated_at` | TEXT | | dernière modification |
 
 - **Limites** : 1 000 objets par campagne, 200 entrées par inventaire,
-  30 emplacements, 20 effets sur les statistiques et 20 capacités conférées
-  par objet (`jdr-core`, `inventory.rs`).
+  30 emplacements, 12 raretés, 20 qualités, 20 effets sur les statistiques et
+  20 capacités conférées par objet (`jdr-core`, `inventory.rs`, `rarity.rs`).
 - **Emplacements par défaut** : Tête, Torse, Jambes, Pieds, Mains, Main
   principale, Main secondaire (un objet chacun) et Accessoires (quatre), créés
   avec chaque campagne, et par la migration pour les campagnes existantes. Le
@@ -529,6 +553,16 @@ Liens d'un objet, supprimés avec lui :
   quelle que soit sa quantité. Rien de tout cela n'est écrit : les effets sont
   recalculés à chaque lecture (`equipment_effects`), et le rang saisi par le
   MJ ne change pas.
+- **Raretés et qualités** : un exemplaire est un objet, une rareté, une qualité
+  et des charges dépensées ; ses bonus, sa valeur et son nom sont calculés à la
+  lecture (`ItemDefinition::at`). Un bonus est multiplié par le rapport entre
+  la rareté de l'exemplaire et celle de l'objet, puis par la qualité, et
+  arrondi une seule fois ; un malus ne change pas. Après chaque changement de
+  raretés ou d'objet, `settle_rarities` remet la base d'accord : un objet sans
+  rareté prend la plus courante, un exemplaire d'une rareté où l'objet
+  n'existe plus revient à celle de l'objet.
+- **Charges** : en user une sur une entrée de plusieurs exemplaires la scinde :
+  elle garde celui qui a servi, les autres passent dans une entrée à part.
 - **Joueurs** : ils voient leur inventaire (illustrations comprises), les
   emplacements et l'effet de leur équipement sur les rangs, jamais les valeurs
   internes ni la valeur interne d'un effet. Si le MJ leur ouvre le champ
@@ -536,11 +570,13 @@ Liens d'un objet, supprimés avec lui :
   serveur rapproche leur liste de la base (`merge_player_inventory`) : jamais
   plus d'exemplaires qu'avant, jamais un objet de quête en moins.
 - **Don** : donner un objet ajoute les exemplaires à une entrée du même objet,
-  non équipée et sans note, sinon crée une entrée en fin d'inventaire.
+  de même rareté et de même qualité, neuve, non équipée et sans note, sinon
+  crée une entrée en fin d'inventaire.
 - **Transfert** : chaque objet est retrouvé dans la campagne d'arrivée par sa
   catégorie et son nom (sans tenir compte de la casse), ou y est recopié avec
   son illustration, ses emplacements, effets et capacités retrouvés par leur
-  nom ; l'entrée reste équipée si l'emplacement du même nom l'accepte. Les
+  nom ; l'entrée reste équipée si l'emplacement du même nom l'accepte. Sa
+  rareté est celle du même nom, sinon du même rang, si l'objet y existe. Les
   objets qui ne trouvent pas de place dans un catalogue plein sont laissés.
 - **Export** : emplacements, catalogue (illustrations comprises, dans
   `images`) et inventaire de chaque personnage, dans son ordre et avec ses

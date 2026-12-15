@@ -120,6 +120,8 @@ ne désigne rien fait refuser le fichier.
 | `stats` | liste, facultative | statistiques, dans l'ordre de la fiche (60 au plus) |
 | `abilities` | liste, facultative | compétences et capacités (300 au plus) |
 | `slots` | liste, facultative | emplacements d'équipement, dans l'ordre d'affichage (30 au plus) |
+| `rarities` | liste ou `null`, facultative | raretés des objets, de la plus courante à la plus rare (1 à 12) ; absente ou `null` (fichier de la 1.0.0) : les six raretés de départ |
+| `qualities` | liste, facultative | qualités d'exemplaire (20 au plus) |
 | `items` | liste, facultative | catalogue d'objets (1 000 au plus) |
 | `dice` | objet, facultatif | règles de lancer |
 | `schools` | liste ou `null`, facultative | écoles de magie (100 au plus) ; absente ou `null` : la campagne importée reçoit les 17 écoles de départ |
@@ -167,6 +169,17 @@ haut (1 à 30 rangs), chacun :
 `slots[]` : `name` (texte, 40 caractères max., unique) et `capacity` (entier de
 1 à 10, facultatif, `1` par défaut : nombre d'objets équipés à la fois).
 
+`rarities[]` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `name` | texte | nom (40 caractères max.), unique |
+| `color` | texte, facultatif | couleur `#rrggbb` |
+| `effects`, `price` | nombre, facultatif (`1`) | multiplicateurs des bonus et de la valeur, de 0,01 à 1 000 |
+
+`qualities[]` : les mêmes champs, `description` (texte, 500 caractères max.) et
+`modifiers` (comme ceux d'un objet), facultatifs.
+
 `items[]` :
 
 | Champ | Type | Description |
@@ -175,13 +188,26 @@ haut (1 à 30 rangs), chacun :
 | `name` | texte | nom (80 caractères max.) |
 | `description` | texte, facultatif | description (4 000 caractères max.) |
 | `image` | empreinte ou `null`, facultatif | illustration, parmi `images` |
-| `rarity` | code, facultatif (`common`) | `common`, `uncommon`, `rare`, `epic`, `legendary` ou `unique` |
+| `rarity` | code, facultatif (`common`) | `common`, `uncommon`, `rare`, `epic`, `legendary` ou `unique` : sa rareté pour la 1.0.0, qui n'en connaît pas d'autres ; toujours écrite |
+| `rarity_at` | place ou `null`, facultatif | sa rareté, dans `rarities` ; elle prime sur `rarity` |
+| `variants` | liste, facultative | les autres raretés où il existe (voir plus bas) |
+| `charges` | entier ou `null`, facultatif | charges d'un exemplaire neuf, de 1 à 1 000 ; `null` : il ne s'use pas |
 | `weight`, `value` | nombre ou `null`, facultatifs | poids et valeur, de 0 à 1 000 000 000, au centième |
 | `properties` | liste de textes, facultative | propriétés (20 au plus, 40 caractères chacune) |
 | `effects`, `conditions` | texte, facultatif | effets et conditions d'utilisation (2 000 caractères max.) |
 | `slots` | liste de places, facultative | emplacements où il s'équipe, dans `slots` ; vide : il ne s'équipe pas |
 | `modifiers` | liste, facultative | effets sur les statistiques quand il est équipé (20 au plus) : `stat` (place dans `stats`), `ranks` (rangs gagnés ou perdus, de −10 à 10) et `value` (valeur interne ajoutée) |
 | `grants` | liste de places, facultative | capacités conférées quand il est équipé, dans `abilities` (20 au plus) |
+
+`variants[]` d'un objet — ce qui est absent se calcule à partir de lui :
+
+| Champ | Type | Description |
+|---|---|---|
+| `rarity` | place | la rareté, dans `rarities` ; jamais celle de l'objet |
+| `name`, `effects` | texte, facultatif | nom ; effets en plus |
+| `value` | nombre ou `null`, facultatif | valeur fixée |
+| `modifiers` | liste ou `null`, facultative | effets sur les statistiques, à la place des calculés |
+| `grants` | liste de places, facultative | capacités conférées en plus |
 
 `dice` :
 
@@ -332,6 +358,9 @@ pas évaluée.
 | Champ | Type | Description |
 |---|---|---|
 | `item` | place | l'objet, dans `rules.items` |
+| `rarity` | place ou `null`, facultatif | rareté de l'exemplaire, dans `rules.rarities` ; `null` : celle de l'objet |
+| `quality` | place ou `null`, facultatif | sa qualité, dans `rules.qualities` ; `null` : ordinaire |
+| `used` | entier, facultatif (`0`) | charges dépensées |
 | `quantity` | entier, facultatif (`1`) | de 1 à 1 000 000 |
 | `note` | texte, facultatif | précision (500 caractères max.) |
 | `slot` | place ou `null`, facultatif | emplacement où il est équipé, dans `rules.slots` ; `null` : dans le sac. L'objet doit pouvoir s'y équiper, et l'emplacement ne pas dépasser sa capacité |
