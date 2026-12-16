@@ -21,6 +21,7 @@ use crate::rarities::{
 };
 use crate::sql;
 use crate::stats::character_of_campaign;
+use crate::trade::{Refund, refund_deposits};
 use crate::{Database, DbError, DbResult};
 
 #[derive(sqlx::FromRow)]
@@ -693,6 +694,100 @@ pub(crate) async fn carry_inventory_over(
     settle_inventories(conn, to).await
 }
 
+/// Met des exemplaires neufs dans le sac d'un personnage (voir
+/// [`Database::give_item`]).
+pub(crate) async fn add_to_inventory(
+    conn: &mut AnyConnection,
+    campaign: CampaignId,
+    pick: ItemPick,
+    character: CharacterId,
+    quantity: u32,
+) -> DbResult<()> {
+    let item = pick.item;
+    let now = now();
+    character_of_campaign(conn, campaign, character).await?;
+    let known = items_of(conn, campaign)
+        .await?
+        .into_iter()
+        .find(|known| known.id == item)
+        .ok_or(DbError::NotFound)?;
+    // La rareté de l'objet lui-même ne se note pas.
+    let rarity: Option<RarityId> = pick.rarity.filter(|rarity| *rarity != known.rarity);
+    if rarity.is_some_and(|rarity| !known.exists_at(rarity)) {
+        return Err(DbError::NotFound);
+    }
+    if let Some(quality) = pick.quality
+        && !qualities_of(conn, campaign)
+            .await?
+            .iter()
+            .any(|known| known.id == quality)
+    {
+        return Err(DbError::NotFound);
+    }
+    let rarity = rarity.map(|rarity| rarity.to_string());
+    let quality = pick.quality.map(|quality| quality.to_string());
+    let stack: Option<String> = sql::query_scalar(
+        "SELECT id FROM inventory_entries \
+         WHERE character_id = ? AND item_id = ? AND slot_id IS NULL AND note = '' \
+           AND used = 0 AND quantity <= ? AND COALESCE(rarity_id, '') = ? AND COALESCE(quality_id, '') = ? \
+         ORDER BY position LIMIT 1",
+    )
+    .bind(character.to_string())
+    .bind(item.to_string())
+    .bind(i64::from(QUANTITY_MAX.saturating_sub(quantity)))
+    .bind(rarity.clone().unwrap_or_default())
+    .bind(quality.clone().unwrap_or_default())
+    .fetch_optional(&mut *conn)
+    .await?;
+    match stack {
+        Some(stack) => {
+            sql::query(
+                "UPDATE inventory_entries SET quantity = quantity + ?, updated_at = ? \
+                 WHERE id = ?",
+            )
+            .bind(i64::from(quantity))
+            .bind(&now)
+            .bind(stack)
+            .execute(&mut *conn)
+            .await?;
+        }
+        None => {
+            let count: i64 =
+                sql::query_scalar("SELECT COUNT(*) FROM inventory_entries WHERE character_id = ?")
+                    .bind(character.to_string())
+                    .fetch_one(&mut *conn)
+                    .await?;
+            if count >= INVENTORY_MAX as i64 {
+                return Err(DbError::Conflict);
+            }
+            sql::query(
+                "INSERT INTO inventory_entries \
+                     (id, character_id, item_id, rarity_id, quality_id, position, quantity, \
+                      note, slot_id, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) \
+                                   FROM inventory_entries WHERE character_id = ?), \
+                         ?, '', NULL, ?)",
+            )
+            .bind(InventoryEntryId::new().to_string())
+            .bind(character.to_string())
+            .bind(item.to_string())
+            .bind(rarity)
+            .bind(quality)
+            .bind(character.to_string())
+            .bind(i64::from(quantity.min(QUANTITY_MAX)))
+            .bind(&now)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
+        .bind(&now)
+        .bind(character.to_string())
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 impl Database {
     /// Les emplacements d'équipement de la campagne, dans l'ordre.
     pub async fn equipment_slots(&self, campaign: CampaignId) -> DbResult<Vec<EquipmentSlot>> {
@@ -885,6 +980,7 @@ impl Database {
     pub async fn delete_item(&self, campaign: CampaignId, id: ItemId) -> DbResult<ItemDefinition> {
         let item = self.item(campaign, id).await?;
         let mut tx = self.pool.begin().await?;
+        refund_deposits(&mut tx, campaign, Refund::Item(id)).await?;
         sql::query("DELETE FROM item_definitions WHERE id = ? AND campaign_id = ?")
             .bind(id.to_string())
             .bind(campaign.to_string())
@@ -1023,92 +1119,8 @@ impl Database {
         character: CharacterId,
         quantity: u32,
     ) -> DbResult<Vec<InventoryEntry>> {
-        let item = pick.item;
-        let now = now();
         let mut tx = self.pool.begin().await?;
-        character_of_campaign(&mut tx, campaign, character).await?;
-        let known = items_of(&mut tx, campaign)
-            .await?
-            .into_iter()
-            .find(|known| known.id == item)
-            .ok_or(DbError::NotFound)?;
-        // La rareté de l'objet lui-même ne se note pas.
-        let rarity: Option<RarityId> = pick.rarity.filter(|rarity| *rarity != known.rarity);
-        if rarity.is_some_and(|rarity| !known.exists_at(rarity)) {
-            return Err(DbError::NotFound);
-        }
-        if let Some(quality) = pick.quality
-            && !qualities_of(&mut tx, campaign)
-                .await?
-                .iter()
-                .any(|known| known.id == quality)
-        {
-            return Err(DbError::NotFound);
-        }
-        let rarity = rarity.map(|rarity| rarity.to_string());
-        let quality = pick.quality.map(|quality| quality.to_string());
-        let stack: Option<String> = sql::query_scalar(
-            "SELECT id FROM inventory_entries \
-             WHERE character_id = ? AND item_id = ? AND slot_id IS NULL AND note = '' \
-               AND used = 0 AND COALESCE(rarity_id, '') = ? AND COALESCE(quality_id, '') = ? \
-             ORDER BY position LIMIT 1",
-        )
-        .bind(character.to_string())
-        .bind(item.to_string())
-        .bind(rarity.clone().unwrap_or_default())
-        .bind(quality.clone().unwrap_or_default())
-        .fetch_optional(&mut *tx)
-        .await?;
-        match stack {
-            Some(stack) => {
-                sql::query(
-                    "UPDATE inventory_entries \
-                     SET quantity = CASE WHEN quantity + ?1 < ?2 THEN quantity + ?1 ELSE ?2 END, \
-                         updated_at = ?3 \
-                     WHERE id = ?4",
-                )
-                .bind(i64::from(quantity))
-                .bind(i64::from(QUANTITY_MAX))
-                .bind(&now)
-                .bind(stack)
-                .execute(&mut *tx)
-                .await?;
-            }
-            None => {
-                let count: i64 = sql::query_scalar(
-                    "SELECT COUNT(*) FROM inventory_entries WHERE character_id = ?",
-                )
-                .bind(character.to_string())
-                .fetch_one(&mut *tx)
-                .await?;
-                if count >= INVENTORY_MAX as i64 {
-                    return Err(DbError::Conflict);
-                }
-                sql::query(
-                    "INSERT INTO inventory_entries \
-                         (id, character_id, item_id, rarity_id, quality_id, position, quantity, \
-                          note, slot_id, updated_at) \
-                     VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) \
-                                       FROM inventory_entries WHERE character_id = ?), \
-                             ?, '', NULL, ?)",
-                )
-                .bind(InventoryEntryId::new().to_string())
-                .bind(character.to_string())
-                .bind(item.to_string())
-                .bind(rarity)
-                .bind(quality)
-                .bind(character.to_string())
-                .bind(i64::from(quantity.min(QUANTITY_MAX)))
-                .bind(&now)
-                .execute(&mut *tx)
-                .await?;
-            }
-        }
-        sql::query("UPDATE characters SET updated_at = ? WHERE id = ?")
-            .bind(&now)
-            .bind(character.to_string())
-            .execute(&mut *tx)
-            .await?;
+        add_to_inventory(&mut tx, campaign, pick, character, quantity).await?;
         tx.commit().await?;
         self.inventory(campaign, character).await
     }

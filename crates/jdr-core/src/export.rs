@@ -31,6 +31,10 @@ pub use crate::export_society::{
     ExportedMember, ExportedRelation, ExportedRole, ExportedSimulation, ExportedSociety, Places,
 };
 use crate::export_society::{validate_role, validate_society};
+pub use crate::export_trade::{
+    ExportedCoins, ExportedCurrency, ExportedOffer, ExportedStall, ExportedStockLine,
+};
+use crate::export_trade::{validate_currencies, validate_purse, validate_stall};
 use crate::export_world::validate_world;
 pub use crate::export_world::{
     ExportedElement, ExportedLayer, ExportedLocation, ExportedLocationType, ExportedMap,
@@ -62,6 +66,7 @@ use crate::rarity::{
 use crate::rules::{PlacedCondition, PlacedFormula, RuleCatalog, RuleCondition};
 use crate::session::{GameSessionDraft, GameSessionStatus, default_session_title};
 use crate::sheet::CharacterSheet;
+use crate::society::CharacterKind;
 use crate::states::{
     CharacterState, STATES_MAX, StateDefinition, StateDraft, StateKind, check_character_states,
 };
@@ -69,6 +74,7 @@ use crate::stats::{
     CharacterStat, RANK_SCALES_MAX, Rank, RankDraft, RankScale, RankScaleDraft, StatDefinition,
     StatDraft, StatSheet, StatsDraft, normalize_character_stats,
 };
+use crate::trade::Currency;
 use crate::validation::ValidationErrors;
 
 /// Valeur du champ `format` d'un export de campagne.
@@ -191,6 +197,12 @@ pub struct ExportedCharacter {
     /// Joueur, PNJ ou créature, modèle, lieu ; absent : personnage joueur.
     #[serde(default)]
     pub role: Option<ExportedRole>,
+    /// Bourse, en monnaies de [`ExportedRules::currencies`].
+    #[serde(default)]
+    pub purse: Vec<ExportedCoins>,
+    /// Étal d'un PNJ.
+    #[serde(default)]
+    pub stall: Option<ExportedStall>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -217,6 +229,10 @@ pub struct ExportedRules {
     /// Qualités d'exemplaire (maudit, béni…).
     #[serde(default)]
     pub qualities: Vec<ExportedQuality>,
+    /// Monnaies, dans l'ordre d'affichage. Absentes des fichiers de la version
+    /// 1.0 : la campagne importée reçoit celles de départ.
+    #[serde(default)]
+    pub currencies: Option<Vec<ExportedCurrency>>,
     #[serde(default)]
     pub items: Vec<ExportedItem>,
     #[serde(default)]
@@ -431,6 +447,13 @@ pub struct ExportedRarity {
     /// Multiplicateur de la valeur.
     #[serde(default = "one_measure")]
     pub price: Measure,
+    /// Poids dans les tirages au sort.
+    #[serde(default = "one_frequency")]
+    pub frequency: u32,
+}
+
+fn one_frequency() -> u32 {
+    1
 }
 
 impl From<&RarityDraft> for ExportedRarity {
@@ -440,6 +463,7 @@ impl From<&RarityDraft> for ExportedRarity {
             color: draft.color.clone(),
             effects: draft.effects,
             price: draft.price,
+            frequency: draft.frequency,
         }
     }
 }
@@ -452,6 +476,7 @@ impl From<ExportedRarity> for RarityDraft {
             color: rarity.color,
             effects: rarity.effects,
             price: rarity.price,
+            frequency: rarity.frequency,
         }
     }
 }
@@ -746,6 +771,11 @@ fn field_label(field: &str) -> &str {
         "charges" => "charges",
         "rarities" => "raretés",
         "qualities" => "qualités",
+        "currencies" => "monnaies",
+        "purse" => "bourse",
+        "offers" => "catalogue",
+        "stock" => "stock",
+        "frequency" => "fréquence",
         "variants" => "variantes",
         "inventory" => "inventaire",
         "abilities" => "compétences et capacités",
@@ -804,22 +834,23 @@ pub(crate) fn check_image(
 /// les fiches avec les contrôles de la saisie. Les listes gardent l'ordre du
 /// fichier.
 #[derive(Default)]
-struct Catalog {
+pub(crate) struct Catalog {
+    pub(crate) currencies: Vec<Currency>,
     sheet: StatSheet,
     abilities: Vec<AbilityDefinition>,
     slots: Vec<EquipmentSlot>,
-    rarities: Vec<Rarity>,
-    qualities: Vec<ItemQuality>,
-    items: Vec<ItemDefinition>,
+    pub(crate) rarities: Vec<Rarity>,
+    pub(crate) qualities: Vec<ItemQuality>,
+    pub(crate) items: Vec<ItemDefinition>,
     schools: Vec<MagicSchool>,
     spells: Vec<Spell>,
     states: Vec<StateDefinition>,
     stat_at: HashMap<StatId, usize>,
     ability_at: HashMap<AbilityId, usize>,
     slot_at: HashMap<EquipmentSlotId, usize>,
-    rarity_at: HashMap<RarityId, usize>,
-    quality_at: HashMap<QualityId, usize>,
-    item_at: HashMap<ItemId, usize>,
+    pub(crate) rarity_at: HashMap<RarityId, usize>,
+    pub(crate) quality_at: HashMap<QualityId, usize>,
+    pub(crate) item_at: HashMap<ItemId, usize>,
     school_at: HashMap<SchoolId, usize>,
     spell_at: HashMap<SpellId, usize>,
     state_at: HashMap<StateId, usize>,
@@ -836,7 +867,7 @@ impl Catalog {
         }
     }
 
-    fn item_rules(&self) -> ItemRules<'_> {
+    pub(crate) fn item_rules(&self) -> ItemRules<'_> {
         ItemRules {
             items: &self.items,
             rarities: &self.rarities,
@@ -1129,6 +1160,7 @@ fn validate_rules(
             color: draft.color,
             effects: draft.effects,
             price: draft.price,
+            frequency: draft.frequency,
         });
     }
     let drafts = rules
@@ -1174,6 +1206,16 @@ fn validate_rules(
             modifiers: draft.modifiers,
         });
     }
+
+    // Monnaies.
+    let currencies = rules
+        .currencies
+        .map(|currencies| {
+            let (exported, known) = validate_currencies(currencies, || ids.next())?;
+            catalog.currencies = known;
+            Ok::<_, ImportError>(exported)
+        })
+        .transpose()?;
 
     // Objets.
     if rules.items.len() > ITEMS_MAX {
@@ -1539,6 +1581,7 @@ fn validate_rules(
             slots: exported_slots,
             rarities: rarities_given.then_some(rarities),
             qualities,
+            currencies,
             items,
             dice,
             schools: schools_given.then_some(schools),
@@ -1900,7 +1943,8 @@ impl CampaignExport {
         };
 
         // Personnages.
-        let mut characters = Vec::with_capacity(self.characters.len());
+        let character_count = self.characters.len();
+        let mut characters = Vec::with_capacity(character_count);
         for (index, character) in self.characters.into_iter().enumerate() {
             let label = format!("Personnage {} (« {} »)", index + 1, character.name.trim());
             check_image(&keys, character.portrait.as_ref(), &label)?;
@@ -1950,6 +1994,16 @@ impl CampaignExport {
                 spells,
                 states,
                 role: character.role,
+                purse: validate_purse(&catalog, character.purse).map_err(|message| {
+                    ImportError::Invalid(format!("{label} — bourse — {message}"))
+                })?,
+                stall: character
+                    .stall
+                    .map(|stall| validate_stall(&catalog, stall, character_count))
+                    .transpose()
+                    .map_err(|message| {
+                        ImportError::Invalid(format!("{label} — étal — {message}"))
+                    })?,
                 created_at: character.created_at,
             });
         }
@@ -2077,6 +2131,14 @@ impl CampaignExport {
             if let Some(role) = character.role.take() {
                 let label = format!("Personnage {} (« {} »)", index + 1, character.name);
                 character.role = Some(validate_role(role, locations, &label)?);
+            }
+            // Seul un PNJ tient un étal.
+            if character
+                .role
+                .as_ref()
+                .is_none_or(|role| role.kind == CharacterKind::Player)
+            {
+                character.stall = None;
             }
         }
         let living: Vec<bool> = characters
@@ -2226,6 +2288,8 @@ mod tests {
                 spells: Vec::new(),
                 states: Vec::new(),
                 role: None,
+                purse: Vec::new(),
+                stall: None,
                 created_at: DateTime::UNIX_EPOCH,
             }],
             sessions: vec![
@@ -2435,6 +2499,7 @@ mod tests {
                 }],
                 players_roll_privately: false,
             },
+            currencies: None,
             schools: None,
             spells: Vec::new(),
             states: None,
@@ -2563,6 +2628,7 @@ mod tests {
             color: "#AABBCC".into(),
             effects: effects.parse().unwrap(),
             price: effects.parse().unwrap(),
+            frequency: 3,
         };
         rules.rarities = Some(vec![rarity(" Ordinaire ", "1"), rarity("Étrange", "2,5")]);
         rules.qualities = vec![ExportedQuality {
@@ -2629,6 +2695,112 @@ mod tests {
             assert_eq!(code.label(), default_rarities()[place].name);
         }
         assert_eq!(RarityCode::of_place(11), RarityCode::Unique);
+    }
+
+    /// Deux monnaies, la bourse d'Elara et l'étal d'un marchand qui lui garde
+    /// un objet.
+    fn with_trade() -> CampaignExport {
+        let mut export = with_rarities();
+        let rules = export.rules.as_mut().unwrap();
+        rules.currencies = Some(vec![
+            ExportedCurrency {
+                name: " Couronne ".into(),
+                symbol: "cr".into(),
+                value: Some("10".parse().unwrap()),
+            },
+            ExportedCurrency {
+                name: "Liard".into(),
+                symbol: "li".into(),
+                value: Some("1".parse().unwrap()),
+            },
+        ]);
+        rules.items[0].value = Some("30".parse().unwrap());
+        export.characters[0].purse = vec![
+            ExportedCoins {
+                currency: 1,
+                coins: 12,
+            },
+            ExportedCoins {
+                currency: 0,
+                coins: 0,
+            },
+        ];
+        let mut merchant = export.characters[0].clone();
+        merchant.name = "Toma".into();
+        merchant.role = Some(ExportedRole {
+            kind: CharacterKind::Merchant,
+            ..ExportedRole::default()
+        });
+        merchant.stall = Some(ExportedStall {
+            open: true,
+            max_rarity: Some(1),
+            offers: vec![ExportedOffer {
+                item: 0,
+                max_quantity: 3,
+            }],
+            stock: vec![ExportedStockLine {
+                item: 0,
+                rarity: Some(1),
+                quality: None,
+                quantity: 1,
+                reserved_for: Some(0),
+                deposit: "3".parse().unwrap(),
+            }],
+            ..ExportedStall::default()
+        });
+        export.characters.push(merchant);
+        export
+    }
+
+    #[test]
+    fn purses_and_stalls_survive_the_round_trip() {
+        let export = with_trade().validated().unwrap();
+        let currencies = export.rules.as_ref().unwrap().currencies.as_ref().unwrap();
+        assert_eq!(currencies[0].name, "Couronne");
+        // Zéro pièce ne s'écrit pas.
+        assert_eq!(export.characters[0].purse.len(), 1);
+        let stall = export.characters[1].stall.as_ref().unwrap();
+        assert_eq!(stall.stock[0].reserved_for, Some(0));
+        let text = serde_json::to_string(&export).unwrap();
+        let back: CampaignExport = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.validated().unwrap(), export);
+        // Un personnage joueur ne tient pas d'étal.
+        let mut export = with_trade();
+        export.characters[1].role = None;
+        assert_eq!(export.validated().unwrap().characters[1].stall, None);
+        // Un fichier de la version 1.0 n'en dit rien.
+        let rules = with_rules().validated().unwrap().rules.unwrap();
+        assert_eq!(rules.currencies, None);
+    }
+
+    #[test]
+    fn purses_and_stalls_only_point_to_what_the_file_contains() {
+        let broken = |change: fn(&mut CampaignExport)| {
+            let mut export = with_trade();
+            change(&mut export);
+            refusal(export)
+        };
+        fn stall(export: &mut CampaignExport) -> &mut ExportedStall {
+            export.characters[1].stall.as_mut().unwrap()
+        }
+        assert!(broken(|e| e.characters[0].purse[0].currency = 2).contains("monnaie introuvable"));
+        assert!(broken(|e| e.characters[0].purse[1].currency = 1).contains("deux fois"));
+        assert!(broken(|e| stall(e).max_rarity = Some(5)).contains("introuvable"));
+        assert!(broken(|e| stall(e).offers[0].item = 50).contains("introuvable"));
+        assert!(broken(|e| stall(e).stock[0].item = 50).contains("objet introuvable"));
+        assert!(broken(|e| stall(e).stock[0].quality = Some(5)).contains("qualité introuvable"));
+        assert!(
+            broken(|e| stall(e).stock[0].reserved_for = Some(2)).contains("personnage introuvable")
+        );
+        assert!(broken(|e| stall(e).stock[0].quantity = 2).contains("seul exemplaire"));
+        assert!(broken(|e| stall(e).slots = 0).contains("De 1 à 50"));
+        assert!(
+            broken(|e| {
+                e.rules.as_mut().unwrap().currencies.as_mut().unwrap()[1].value =
+                    Some("3".parse().unwrap());
+            })
+            .contains("Monnaies")
+        );
     }
 
     #[test]

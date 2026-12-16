@@ -184,6 +184,10 @@ fn target_of(method: &Method, path: &str) -> Option<(CampaignId, Vec<String>, bo
     if path.ends_with("/cast") {
         topics.push("rolls".to_owned());
     }
+    // Une affaire change aussi la bourse et le sac des personnages.
+    if topic == "market" {
+        topics.push("characters".to_owned());
+    }
     Some((campaign, topics, by_gm))
 }
 
@@ -219,6 +223,17 @@ mod tests {
         assert_eq!(
             target_of(&Method::POST, &format!("/api/player/campaigns/{id}/rolls")),
             Some((id, vec!["rolls".to_owned()], false))
+        );
+        assert_eq!(
+            target_of(
+                &Method::POST,
+                &format!("/api/player/campaigns/{id}/market/stalls/x/buy")
+            ),
+            Some((
+                id,
+                vec!["market".to_owned(), "characters".to_owned()],
+                false
+            ))
         );
         assert_eq!(
             target_of(&Method::PUT, &format!("/api/campaigns/{id}")),

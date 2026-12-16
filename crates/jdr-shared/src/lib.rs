@@ -23,6 +23,9 @@ use jdr_core::{
     LocationId, PlayerEvent, PlayerSociety, SimulationState, WorldEvent,
 };
 use jdr_core::{
+    Buyback, Currency, CurrencyId, InventoryEntryId, ItemTag, Measure, Purse, Stall, StockId,
+};
+use jdr_core::{
     FogGrid, FogMask, GameMap, Location, LocationType, MapElement, MapFog, MapLayer, MapTile,
     PlayerLocation,
 };
@@ -82,6 +85,17 @@ pub mod routes {
     /// Un serveur enregistré sur ce poste.
     pub fn remote_server(id: impl std::fmt::Display) -> String {
         format!("/api/remote/servers/{id}")
+    }
+
+    /// Monnaies, bourses et étals d'une campagne (MJ) ; `rest` : la suite de
+    /// l'adresse, vide ou « /currencies »…
+    pub fn market(id: impl std::fmt::Display, rest: &str) -> String {
+        format!("/api/campaigns/{id}/market{rest}")
+    }
+
+    /// Les mêmes, pour un joueur.
+    pub fn player_market(id: impl std::fmt::Display, rest: &str) -> String {
+        format!("/api/player/campaigns/{id}/market{rest}")
     }
 
     /// Packs de ressources demandés par une campagne (MJ).
@@ -1099,6 +1113,150 @@ pub struct GiveItem {
     pub rarity: Option<RarityId>,
     #[serde(default)]
     pub quality: Option<QualityId>,
+}
+
+/// Commerce d'une campagne, vu par son MJ : `GET /api/campaigns/{id}/market`
+/// et réponse de toutes ses modifications.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MarketView {
+    pub currencies: Vec<Currency>,
+    /// Personnages qui ont des pièces de chaque monnaie.
+    #[serde(default)]
+    pub currency_usage: HashMap<CurrencyId, u32>,
+    /// Bourses ; un personnage absent n'a pas de pièces.
+    #[serde(default)]
+    pub purses: HashMap<CharacterId, Purse>,
+    #[serde(default)]
+    pub stalls: Vec<Stall>,
+}
+
+/// Commerce vu par un joueur : sa bourse, et les étals ouverts des PNJ qu'il
+/// connaît. `GET /api/player/campaigns/{id}/market`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PlayerMarket {
+    pub currencies: Vec<Currency>,
+    /// Les bourses de ses personnages.
+    #[serde(default)]
+    pub purses: HashMap<CharacterId, Purse>,
+    #[serde(default)]
+    pub stalls: Vec<StallView>,
+}
+
+impl PlayerMarket {
+    /// Toutes les images que montrent les étals.
+    pub fn images(&self) -> impl Iterator<Item = AssetId> + '_ {
+        self.stalls
+            .iter()
+            .flat_map(|stall| &stall.lines)
+            .filter_map(|line| line.item.image)
+    }
+}
+
+/// Un étal tel que le voit un joueur : ni catalogue, ni réglages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StallView {
+    pub merchant: CharacterId,
+    pub name: String,
+    #[serde(default)]
+    pub concept: String,
+    #[serde(default)]
+    pub portrait: Option<AssetId>,
+    pub lines: Vec<StallLineView>,
+    /// Ce que le marchand rachète ; `None` : rien.
+    #[serde(default)]
+    pub buyback: Option<Buyback>,
+    /// Les joueurs peuvent réserver un objet.
+    #[serde(default)]
+    pub reserves: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StallLineView {
+    pub id: StockId,
+    /// L'objet tel que sont ces exemplaires.
+    pub item: ItemDefinition,
+    #[serde(default)]
+    pub rarity: Option<ItemTag>,
+    #[serde(default)]
+    pub quality: Option<ItemTag>,
+    /// Ce que fait l'objet équipé, en clair.
+    #[serde(default)]
+    pub effects: Vec<String>,
+    pub quantity: u32,
+    /// Prix d'un exemplaire.
+    pub price: Measure,
+    /// Acompte à verser pour en réserver un.
+    #[serde(default)]
+    pub deposit: Measure,
+    #[serde(default)]
+    pub hold: StallHold,
+}
+
+/// À qui un exemplaire est réservé, aux yeux d'un joueur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StallHold {
+    /// En vente.
+    #[default]
+    Free,
+    /// Pour un de ses personnages, qui a versé cet acompte.
+    Mine {
+        character: CharacterId,
+        deposit: Measure,
+    },
+    /// Pour quelqu'un d'autre.
+    Other,
+}
+
+/// Donner des pièces à des personnages : la même somme à chacun.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GiveCoins {
+    pub characters: Vec<CharacterId>,
+    pub coins: Purse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StockQuantity {
+    pub quantity: u32,
+}
+
+/// Acheter des exemplaires d'un lot. `seen` : la somme que montrait
+/// l'interface ; si elle a changé, le serveur refuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuyItem {
+    pub character: CharacterId,
+    pub line: StockId,
+    pub quantity: u32,
+    #[serde(default)]
+    pub seen: Option<Measure>,
+}
+
+/// Vendre à un marchand des exemplaires portés par un personnage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SellItem {
+    pub character: CharacterId,
+    pub entry: InventoryEntryId,
+    pub quantity: u32,
+    #[serde(default)]
+    pub seen: Option<Measure>,
+}
+
+/// Faire mettre de côté un exemplaire d'un lot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReserveItem {
+    pub character: CharacterId,
+    pub line: StockId,
+    /// Sans acompte : le MJ seul peut l'offrir.
+    #[serde(default)]
+    pub free: bool,
+    #[serde(default)]
+    pub seen: Option<Measure>,
+}
+
+/// Lever une réservation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseItem {
+    pub line: StockId,
 }
 
 /// Un joueur du groupe et ses personnages.

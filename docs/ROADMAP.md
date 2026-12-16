@@ -543,23 +543,27 @@ variante ; des charges à noter en texte.
   libre et distinctes de la rareté : une dague commune peut être maudite.
 - ✅ Export, packs et transfert de personnage compris ; un fichier écrit par la
   1.0.0 se relit, et la 1.0.0 relit les nouveaux (décision 32).
-- Reporté au chantier 2, qui seul s'en sert : la fréquence des raretés dans
-  les tirages.
+- La fréquence des raretés dans les tirages est venue avec les marchands
+  (chantier 2).
 
-### 2. Monnaie et marchands ⬜
+### 2. Monnaie et marchands ✅
 
-*Aujourd'hui* : le genre de PNJ « Marchand » et la valeur d'un objet existent,
+*En 1.0.0* : le genre de PNJ « Marchand » et la valeur d'un objet existent,
 sans bourse ni étal.
 
-- Monnaies de la campagne avec leurs taux, bourse de chaque personnage. Payer
-  rend la monnaie et ne crée ni ne détruit rien ; sans les fonds, rien ne bouge.
-- Étal d'un PNJ : catalogue, stock, prix ajusté, rareté maximale, rachat à un
-  pourcentage choisi. Prix, fonds et stock sont vérifiés par le serveur.
-- Réassort tiré au sort en deux temps, la rareté puis l'objet : les fréquences
+- ✅ Monnaies de la campagne avec leurs taux (dix au plus ; or, argent et
+  cuivre au départ), bourse de chaque personnage. Payer rend la monnaie et ne
+  crée ni ne détruit rien ; sans les fonds, rien ne bouge.
+- ✅ Étal d'un PNJ : catalogue, stock, prix ajusté, rareté maximale, rachat à un
+  pourcentage choisi, catégories rachetées. Prix, fonds et stock sont vérifiés
+  par le serveur, dans une seule transaction.
+- ✅ Réassort tiré au sort en deux temps, la rareté puis l'objet : les fréquences
   (une par rareté, réglable) sont respectées quel que soit le contenu du
   catalogue.
-- Réserver un objet contre un acompte ; il survit au réassort.
-- Plus tard : objets non identifiés, dont le serveur ne dit rien au joueur.
+- ✅ Réserver un objet contre un acompte ; il survit au réassort.
+- ✅ Export, packs, modèles et transfert de personnage compris (décision 33).
+- Plus tard : objets non identifiés, dont le serveur ne dit rien au joueur ;
+  horaires des marchands, avec l'heure du monde (chantier 4).
 
 ### 3. Sorts proposés par les joueurs ⬜
 

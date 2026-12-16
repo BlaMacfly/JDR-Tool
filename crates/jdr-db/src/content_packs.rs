@@ -49,6 +49,7 @@ use crate::rarities::{insert_quality, insert_rarity, order_rarities, qualities_o
 use crate::sql;
 use crate::states::{insert_state, states_of};
 use crate::stats::{insert_scale, stat_sheet_of};
+use crate::trade::{currencies_of, import_stall, insert_currency};
 use crate::{Database, DbError, DbResult};
 
 /// Refus d'un pack, ou erreur de la base.
@@ -430,6 +431,18 @@ pub(crate) async fn merge_rules(
             .push(insert_quality(conn, campaign, quality_count, &draft).await?);
         quality_count += 1;
         added.qualities += 1;
+    }
+
+    // Monnaies : celles de la campagne si elle en a ; les bourses du pack y
+    // sont alors changées.
+    let old_currencies = currencies_of(conn, campaign).await?;
+    for (place, currency) in rules.currencies.iter().flatten().enumerate() {
+        if old_currencies.is_empty() {
+            insert_currency(conn, campaign, place, &currency.into()).await?;
+            added.currencies += 1;
+        } else if old_currencies.iter().any(|c| same(&c.name, &currency.name)) {
+            kept.currencies += 1;
+        }
     }
 
     let mut item_count = old_items.len();
@@ -1023,6 +1036,9 @@ impl Database {
             .execute(&mut *tx)
             .await?;
             import_sheet(&mut tx, campaign, id, character, Some(&pack.rules), &done).await?;
+            if let Some(stall) = &character.stall {
+                import_stall(&mut tx, campaign, id, stall, &done, &[]).await?;
+            }
             roles.push(Some(role.clone()));
             ids.push(id);
             tally(&mut report.added);
@@ -1077,6 +1093,15 @@ impl Database {
             }
             role.location = None;
             character.player = None;
+            // Les clients d'un marchand ne voyagent pas avec lui.
+            for line in character
+                .stall
+                .iter_mut()
+                .flat_map(|stall| &mut stall.stock)
+            {
+                line.reserved_for = None;
+                line.deposit = Default::default();
+            }
             chosen.push(character);
         }
         debug_assert_eq!(export.format, EXPORT_FORMAT);

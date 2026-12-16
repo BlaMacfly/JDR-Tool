@@ -14,6 +14,7 @@ use crate::rarities::seed_default_rarities;
 use crate::sql::{self, Flag};
 use crate::states::seed_default_states;
 use crate::stats::seed_default_sheet;
+use crate::trade::seed_default_currencies;
 use crate::world::seed_default_location_types;
 use crate::{Database, DbError, DbResult};
 
@@ -156,6 +157,7 @@ impl Database {
         seed_default_sheet(&mut tx, id).await?;
         seed_default_slots(&mut tx, id).await?;
         seed_default_rarities(&mut tx, id).await?;
+        seed_default_currencies(&mut tx, id).await?;
         seed_default_location_types(&mut tx, id).await?;
         seed_default_schools(&mut tx, id).await?;
         seed_default_states(&mut tx, id).await?;

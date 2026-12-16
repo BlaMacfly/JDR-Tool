@@ -81,6 +81,16 @@ actions! {
     EquipmentSlotsChanged => "equipment_slots_changed", "emplacements d'équipement modifiés";
     RaritiesChanged => "rarities_changed", "raretés des objets modifiées";
     QualitiesChanged => "qualities_changed", "qualités des objets modifiées";
+    CurrenciesChanged => "currencies_changed", "monnaies modifiées";
+    PurseChanged => "purse_changed", "bourse modifiée";
+    CoinsGiven => "coins_given", "argent reçu";
+    StallChanged => "stall_changed", "étal modifié";
+    StallRemoved => "stall_removed", "étal retiré";
+    StallRestocked => "stall_restocked", "étal réassorti";
+    ItemBought => "item_bought", "vend à";
+    ItemSold => "item_sold", "achète à";
+    ItemReserved => "item_reserved", "réserve à";
+    ReservationReleased => "reservation_released", "annule la réservation de";
     JournalPublished => "journal_published", "publié dans le journal de";
     JournalPublicationUpdated => "journal_publication_updated", "publication du journal modifiée";
     JournalEntryRemoved => "journal_entry_removed", "retiré du journal de";

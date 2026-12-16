@@ -15,6 +15,7 @@ use crate::magic::carry_magic_over;
 use crate::sql::{self, Backend, Flag};
 use crate::states::carry_states_over;
 use crate::stats::carry_stats_over;
+use crate::trade::{carry_purse_over, copy_trade, remove_stall};
 use crate::{Database, DbError, DbResult};
 
 /// Colonnes lues pour construire un [`Character`], préfixées par `ch.`.
@@ -209,12 +210,16 @@ impl Database {
         if role.template {
             detach_from_society(&mut tx, id).await?;
         }
+        // Un personnage joueur ne tient pas d'étal.
+        if role.kind == CharacterKind::Player {
+            remove_stall(&mut tx, campaign, id).await?;
+        }
         tx.commit().await?;
         self.character(campaign, id).await
     }
 
     /// Crée des personnages à partir d'un modèle : fiche, portrait,
-    /// statistiques, compétences, inventaire et rôle (sauf le genre, choisi,
+    /// statistiques, compétences, inventaire, bourse, étal et rôle (sauf le genre, choisi,
     /// et « connu des joueurs », à décider pour chacun).
     pub async fn copy_template(
         &self,
@@ -306,6 +311,8 @@ impl Database {
                 .execute(&mut *tx)
                 .await?;
             }
+            let with_stall = copies.kind != CharacterKind::Player;
+            copy_trade(&mut tx, campaign, template, id, with_stall).await?;
             created.push(id);
         }
         tx.commit().await?;
@@ -491,6 +498,7 @@ impl Database {
         let Some(portrait) = portrait else {
             return Err(DbError::NotFound);
         };
+        remove_stall(&mut tx, campaign, id).await?;
         sql::query("DELETE FROM characters WHERE id = ?")
             .bind(id.to_string())
             .execute(&mut *tx)
@@ -643,6 +651,7 @@ impl Database {
         carry_magic_over(&mut tx, id, from, to).await?;
         carry_states_over(&mut tx, id, from, to).await?;
         carry_inventory_over(&mut tx, id, from, to).await?;
+        carry_purse_over(&mut tx, id, from, to).await?;
         carry_journal_over(&mut tx, id, to).await?;
         // Factions, liens, lieu et événements restent dans l'ancienne campagne.
         detach_from_society(&mut tx, id).await?;

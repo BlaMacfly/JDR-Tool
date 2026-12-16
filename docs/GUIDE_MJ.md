@@ -172,7 +172,7 @@ Bloc « Rôle dans le monde » :
 Un **modèle** ne joue pas : il sert à créer d'un coup des personnages
 semblables. Cochez « Modèle », puis, dans « Créer à partir de ce modèle »,
 indiquez « Combien » : dix gobelins numérotés reçoivent chacun une copie de
-la fiche, des statistiques, de l'inventaire et du rôle.
+la fiche, des statistiques, de l'inventaire, de la bourse, de l'étal et du rôle.
 
 ## Les règles du jeu
 
@@ -239,7 +239,9 @@ l'objet de base.
 
 **Raretés.** Le panneau « Raretés » règle leur nom, leur couleur, leur ordre,
 et de combien elles multiplient les bonus et la valeur. Les malus ne changent
-pas. Supprimer une rareté fait passer ses objets à la plus courante ; un
+pas. « Fréquence » dit combien de fois chacune sort quand un marchand se
+réassortit : deux fois plus grande, elle sort deux fois plus souvent ; 0,
+jamais. Supprimer une rareté fait passer ses objets à la plus courante ; un
 message vous le dit avant d'enregistrer.
 
 **Qualités.** Le panneau « Qualités » décrit ce qui distingue un exemplaire
@@ -258,6 +260,44 @@ d'équipement » règle les emplacements (tête, mains…) et leur capacité.
 Sur la fiche, l'inventaire se range au glisser-déposer, ou avec les menus et
 les flèches au clavier et au doigt. Un « Objet de quête » ne peut pas être
 jeté par le joueur.
+
+### Monnaies et marchands
+
+Onglet « Marchands ».
+
+**Monnaies.** Une campagne commence avec l'or, l'argent et le cuivre ; changez
+leurs noms, leurs abréviations et ce qu'elles valent. « Vaut » est dans la même
+unité que la « Valeur » des objets : avec une pièce d'or à 1, un objet de
+valeur 12 coûte 12 pièces d'or. Une monnaie sans valeur reste hors du change :
+jetons de guilde, faveurs… on la donne, on ne paie pas avec.
+
+**Bourses.** « Modifier » fixe ce que contient une bourse ; « Donner de
+l'argent… » remet la même somme à chacun des personnages cochés. Personne
+d'autre que vous n'ajoute d'argent à une bourse, sauf un marchand.
+
+**Ouvrir un étal.** Choisissez le PNJ dans « Nouvel étal ». Ses réglages
+disent combien d'objets il propose, s'il vend plus cher ou moins cher que leur
+valeur, s'il s'interdit les raretés au-delà d'une limite, ce qu'il rachète et à
+quel prix, et s'il accepte les réservations. « Ajouter au catalogue » prend un
+objet, ou toute une catégorie d'un coup. L'étal reste fermé tant que vous ne
+l'ouvrez pas aux joueurs, et invisible tant qu'ils ne connaissent pas le PNJ
+(« Connu des joueurs », sur sa fiche).
+
+**Réassortir.** L'application tire une rareté selon les fréquences, puis un
+objet de cette rareté dans le catalogue, et recommence. Le nouveau stock
+remplace l'ancien, sauf les objets réservés. « Réassortir tous les étals… » le
+fait pour tous ceux qui ont un catalogue : un nouveau jour se lève. Un objet
+sans valeur n'est jamais proposé. « Mettre un objet en vente… » ajoute vous-même
+un lot, à la rareté et avec la qualité voulues.
+
+**Faire affaire.** Les joueurs achètent, vendent et réservent depuis leur page.
+Vous pouvez le faire pour eux, ou pour un PNJ : choisissez le personnage dans
+« Faire affaire pour ». Le marchand a toujours de quoi payer et rendre la
+monnaie. Une réservation coûte un acompte, déduit à l'achat : le joueur qui
+renonce le perd, il lui est rendu si c'est vous qui annulez. « Mettre de côté »
+réserve sans acompte.
+
+Tout est noté dans l'« Historique » : qui a acheté quoi, à qui et pour combien.
 
 ### Magie
 

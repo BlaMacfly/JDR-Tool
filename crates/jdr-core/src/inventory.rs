@@ -1771,6 +1771,7 @@ mod tests {
             color: String::new(),
             effects: effects.parse().unwrap(),
             price: price.parse().unwrap(),
+            frequency: 1,
         };
         let rarities = [rarity("Commun", "1", "1"), rarity("Rare", "2", "8")];
         let qualities = [ItemQuality {

@@ -11,6 +11,7 @@ use jdr_shared::Empty;
 
 use super::campaigns::{CAMPAIGN_NOT_FOUND, owned_campaign};
 use super::maps::player_sees_world_image;
+use super::market::player_sees_stall_image;
 use super::player::visible_view;
 use super::society::player_sees_society_image;
 use super::{ApiJson, ApiResult};
@@ -46,6 +47,10 @@ async fn can_see(state: &AppState, headers: &HeaderMap, image: &StoredImage) -> 
         }
         // Emblèmes des factions et portraits des PNJ connus.
         if player_sees_society_image(state, image, &player).await? {
+            return Ok(true);
+        }
+        // Objets des étals ouverts.
+        if player_sees_stall_image(state, image, &player).await? {
             return Ok(true);
         }
         // Images de l'univers : lieux révélés, tuiles des cartes montrées.

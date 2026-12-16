@@ -37,6 +37,9 @@ pub const QUALITY_DESCRIPTION_MAX_CHARS: usize = 500;
 /// un multiplicateur nul empêcherait de passer d'une rareté à l'autre.
 pub const FACTOR_MAX_HUNDREDTHS: u64 = 100_000;
 
+/// Plus grande fréquence d'une rareté.
+pub const FREQUENCY_MAX: u32 = 10_000;
+
 /// ×1.
 const ONE: Measure = match Measure::from_hundredths(100) {
     Some(one) => one,
@@ -58,6 +61,15 @@ pub struct Rarity {
     pub effects: Measure,
     /// Multiplicateur de la valeur d'un objet.
     pub price: Measure,
+    /// Poids dans les tirages au sort, par rapport aux autres raretés ; 0 :
+    /// n'en sort jamais.
+    #[serde(default = "rare")]
+    pub frequency: u32,
+}
+
+/// Fréquence d'une rareté qui n'en précise pas.
+fn rare() -> u32 {
+    1
 }
 
 /// Rareté saisie par le MJ. Sans identifiant (ou avec un identifiant
@@ -73,6 +85,8 @@ pub struct RarityDraft {
     pub effects: Measure,
     #[serde(default = "one")]
     pub price: Measure,
+    #[serde(default = "rare")]
+    pub frequency: u32,
 }
 
 impl From<&Rarity> for RarityDraft {
@@ -83,6 +97,7 @@ impl From<&Rarity> for RarityDraft {
             color: rarity.color.clone(),
             effects: rarity.effects,
             price: rarity.price,
+            frequency: rarity.frequency,
         }
     }
 }
@@ -138,6 +153,12 @@ impl RaritiesDraft {
         if self.rarities.len() > RARITIES_MAX {
             errors.push("rarities", format!("{RARITIES_MAX} raretés au plus."));
         }
+        if !self.rarities.is_empty() && self.rarities.iter().all(|r| r.frequency == 0) {
+            errors.push(
+                "rarities",
+                "Donnez une fréquence à au moins une rareté : rien ne sortirait des tirages.",
+            );
+        }
         let mut names = HashSet::new();
         let mut ids = HashSet::new();
         let rarities = self
@@ -159,12 +180,16 @@ impl RaritiesDraft {
                 let color = check_color(&mut errors, &field("color"), &rarity.color);
                 check_factor(&mut errors, &field("effects"), rarity.effects);
                 check_factor(&mut errors, &field("price"), rarity.price);
+                if rarity.frequency > FREQUENCY_MAX {
+                    errors.push(&field("frequency"), format!("De 0 à {FREQUENCY_MAX}."));
+                }
                 RarityDraft {
                     id: rarity.id.filter(|id| ids.insert(*id)),
                     name,
                     color,
                     effects: rarity.effects,
                     price: rarity.price,
+                    frequency: rarity.frequency,
                 }
             })
             .collect();
@@ -173,26 +198,28 @@ impl RaritiesDraft {
     }
 }
 
-/// Nom, couleur, multiplicateur des bonus et du prix (en centièmes).
-const DEFAULT_RARITIES: [(&str, &str, u64, u64); 6] = [
-    ("Commun", "#a9a6b6", 100, 100),
-    ("Peu commun", "#6fbf8e", 150, 300),
-    ("Rare", "#6ea8ff", 200, 800),
-    ("Épique", "#b39bff", 250, 2000),
-    ("Légendaire", "#e0b35a", 300, 5000),
-    ("Unique", "#e2725b", 400, 10_000),
+/// Nom, couleur, multiplicateur des bonus et du prix (en centièmes),
+/// fréquence : chacune deux fois moins fréquente que la précédente.
+const DEFAULT_RARITIES: [(&str, &str, u64, u64, u32); 6] = [
+    ("Commun", "#a9a6b6", 100, 100, 32),
+    ("Peu commun", "#6fbf8e", 150, 300, 16),
+    ("Rare", "#6ea8ff", 200, 800, 8),
+    ("Épique", "#b39bff", 250, 2000, 4),
+    ("Légendaire", "#e0b35a", 300, 5000, 2),
+    ("Unique", "#e2725b", 400, 10_000, 1),
 ];
 
 /// Les raretés créées avec chaque campagne.
 pub fn default_rarities() -> Vec<RarityDraft> {
     DEFAULT_RARITIES
         .iter()
-        .map(|&(name, color, effects, price)| RarityDraft {
+        .map(|&(name, color, effects, price, frequency)| RarityDraft {
             id: None,
             name: name.to_owned(),
             color: color.to_owned(),
             effects: Measure::from_hundredths(effects).unwrap_or(ONE),
             price: Measure::from_hundredths(price).unwrap_or(ONE),
+            frequency,
         })
         .collect()
 }
@@ -656,6 +683,7 @@ mod tests {
                 color: draft.color,
                 effects: draft.effects,
                 price: draft.price,
+                frequency: draft.frequency,
             })
             .collect()
     }
@@ -830,6 +858,26 @@ mod tests {
             rarities: Vec::new(),
         };
         assert_eq!(fields(none.normalized().unwrap_err()), ["rarities"]);
+        // Une rareté peut ne jamais sortir des tirages, pas toutes.
+        let mut never = default_rarities();
+        never[5].frequency = 0;
+        let draft = RaritiesDraft {
+            rarities: never.clone(),
+        };
+        assert_eq!(draft.normalized().unwrap().rarities[5].frequency, 0);
+        never[0].frequency = FREQUENCY_MAX + 1;
+        let draft = RaritiesDraft {
+            rarities: never.clone(),
+        };
+        assert_eq!(
+            fields(draft.normalized().unwrap_err()),
+            ["rarities.0.frequency"]
+        );
+        for rarity in &mut never {
+            rarity.frequency = 0;
+        }
+        let draft = RaritiesDraft { rarities: never };
+        assert_eq!(fields(draft.normalized().unwrap_err()), ["rarities"]);
         let crowd = (0..=RARITIES_MAX)
             .map(|n| RarityDraft {
                 name: format!("Rareté {n}"),

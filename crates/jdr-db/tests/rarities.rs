@@ -222,6 +222,7 @@ async fn the_game_master_reshapes_rarities() {
             color: String::new(),
             effects: "0,5".parse().unwrap(),
             price: "0,25".parse().unwrap(),
+            frequency: 40,
         },
     );
     let after = db

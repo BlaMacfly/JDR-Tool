@@ -34,6 +34,7 @@ mod society;
 mod sql;
 mod states;
 mod stats;
+mod trade;
 mod users;
 mod world;
 
@@ -50,6 +51,7 @@ pub use members::PlayerCampaign;
 pub use packs::CAMPAIGN_PACKS_MAX;
 pub use sql::Backend;
 pub use stats::StatUsage;
+pub use trade::{Receipt, TradeError, TradeResult, Trader};
 pub use users::{DEFAULT_GM_NAME, LOGIN_CODE_LIFETIME};
 
 use std::path::Path;

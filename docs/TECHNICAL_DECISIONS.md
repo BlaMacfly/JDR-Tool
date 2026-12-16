@@ -38,8 +38,9 @@ Sommaire :
 30. [Packs de contenu : fusion par nom](#30-packs-de-contenu--fusion-par-nom)
 31. [Interface : plus légère, compressée, servie avec soin](#31-interface--plus-légère-compressée-servie-avec-soin)
 32. [Raretés, qualités et charges : des exemplaires calculés](#32-raretés-qualités-et-charges--des-exemplaires-calculés)
-33. [Décisions ouvertes](#33-décisions-ouvertes)
-34. [Risques techniques identifiés](#34-risques-techniques-identifiés)
+33. [Monnaies et marchands : des sommes exactes, des affaires entières](#33-monnaies-et-marchands--des-sommes-exactes-des-affaires-entières)
+34. [Décisions ouvertes](#34-décisions-ouvertes)
+35. [Risques techniques identifiés](#35-risques-techniques-identifiés)
 
 ---
 
@@ -1226,7 +1227,7 @@ la campagne a changé » (`characters`, `maps`, `journal`, `rolls`…). Chaque
   le destinataire seulement, et reste lisible ensuite.
 
 **Pourquoi pas des événements chargés de données**, avec un journal numéroté
-où le client demande ce qu'il a manqué (piste d'origine, §33) ? Il aurait fallu,
+où le client demande ce qu'il a manqué (piste d'origine, §34) ? Il aurait fallu,
 pour chaque type de changement, une version des données par lecteur (MJ,
 joueur propriétaire, autre joueur), c'est-à-dire réécrire les règles de
 visibilité de toute l'API, et tenir un journal. Relire par l'API coûte une
@@ -1534,7 +1535,59 @@ par la migration : une base ouverte par une version plus récente ne revient pas
 en arrière, comme pour toute migration ; un test part d'une vraie base de la
 1.0.0 et vérifie que rien ne change pour ses objets.
 
-## 33. Décisions ouvertes
+## 33. Monnaies et marchands : des sommes exactes, des affaires entières
+
+**Décision.** Une monnaie est une ligne de la campagne, avec ce que vaut une
+pièce dans l'unité de la valeur des objets. Une bourse compte des pièces, par
+monnaie. Un PNJ peut tenir un étal : des réglages, un catalogue (ce qu'il peut
+proposer) et un stock (ce qu'il a). Les prix ne sont écrits nulle part : les
+mêmes fonctions de `jdr-core` (`trade.rs`) les calculent dans l'interface et
+dans le serveur. Le réassort tire une rareté selon sa fréquence, puis un objet
+de cette rareté ; l'idée, comme celles de l'acompte et de la bourse qui rend la
+monnaie, vient de RemKiller.
+
+**Pourquoi.**
+
+- *Des pièces, pas un total* : une table joue avec ses pièces d'or et de
+  cuivre. Payer prend ce qu'il faut dans la bourse et rend la monnaie ; un test
+  vérifie que la bourse perd exactement le prix, quelles que soient les pièces.
+- *La plus petite pièce divise les autres* : c'est la seule condition pour que
+  toute somme se paie. Elle est vérifiée à la saisie des monnaies, pas
+  découverte au comptoir.
+- *Arrondir contre le client, des deux côtés* : le prix monte à la pièce
+  supérieure, le rachat descend. Dans l'autre sens, acheter et revendre de
+  petits lots fabriquerait de l'argent. Le MJ qui règle un rachat plus cher que
+  la vente en est averti, pas empêché.
+- *La rareté d'abord, l'objet ensuite* : tirer directement dans le catalogue
+  rendrait une rareté d'autant plus fréquente qu'elle y compte d'objets.
+  Ajouter dix épées communes ne doit pas rendre les légendaires introuvables.
+- *Le prix vu voyage avec la demande* : si le MJ change un prix pendant que le
+  joueur clique, le serveur refuse au lieu de faire payer autre chose que ce
+  qui était affiché.
+- *Tout dans une transaction, fiche et étal réservés d'abord* : deux joueurs
+  qui veulent le dernier exemplaire passent l'un après l'autre. Un test lance
+  dix achats à la fois d'un objet unique : un seul aboutit, un seul paie.
+- *Une réservation est un lot à part* : le réassort n'a qu'à ne pas y toucher,
+  et un lot réservé ne se mélange pas aux exemplaires en vente.
+- *Les affaires du joueur ne demandent pas de permission* : elles ne portent
+  que sur ses personnages et sur les étals que le MJ a ouverts. Un étal fermé
+  ou un marchand inconnu répond « n'existe pas », comme partout ailleurs.
+
+**Écarté.**
+
+- *Une caisse par marchand* : un chiffre de plus à tenir pour le MJ, qui
+  refuserait des ventes sans intérêt pour le jeu. Le marchand a de quoi payer.
+- *Un objet « pièce d'or » dans l'inventaire* : il prendrait une ligne, et le
+  change deviendrait une règle d'inventaire.
+- *Un taux par paire de monnaies* : trois monnaies, trois taux à garder
+  cohérents ; une valeur par pièce dit la même chose sans contradiction
+  possible.
+
+**Ce que ça coûte.** Cinq tables et une colonne. Un marchand importé dans la
+1.0.0 perd son étal et les personnages leur bourse : elle lit le fichier en
+ignorant ces champs.
+
+## 34. Décisions ouvertes
 
 Elles seront tranchées quand le module concerné sera développé, sur la base de
 mesures et non d'intuitions.
@@ -1579,7 +1632,7 @@ directe en amélioration quand les deux extrémités sont des applications
 natives. Le relais ne voit passer que des flux chiffrés de bout en bout entre
 le MJ et ses joueurs.
 
-## 34. Risques techniques identifiés
+## 35. Risques techniques identifiés
 
 | Risque | Gravité | Réponse prévue |
 |---|---|---|

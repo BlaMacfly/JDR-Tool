@@ -25,6 +25,7 @@ mod journal;
 mod live;
 mod magic;
 mod maps;
+mod market;
 mod members;
 mod network;
 mod packs;
@@ -74,6 +75,7 @@ pub fn router() -> Router<AppState> {
         )
         .merge(abilities::routes())
         .merge(items::routes())
+        .merge(market::routes())
         .merge(journal::routes())
         .merge(live::routes())
         .merge(ambiance::routes())

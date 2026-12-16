@@ -17,6 +17,7 @@ pub mod chronicle;
 pub mod dice;
 pub mod export;
 pub mod export_society;
+pub mod export_trade;
 pub mod export_world;
 pub mod fog;
 pub mod history;
@@ -36,6 +37,7 @@ pub mod sheet;
 pub mod society;
 pub mod states;
 pub mod stats;
+pub mod trade;
 pub mod user;
 pub mod validation;
 pub mod world;
@@ -62,7 +64,10 @@ pub use id::{
     LogEntryId, MapElementId, MapId, MapLayerId, MusicId, QualityId, RankId, RankScaleId, RarityId,
     StatId, UserId,
 };
-pub use id::{BondId, FactionId, NotificationId, SchoolId, SpellId, StateId, WorldEventId};
+pub use id::{
+    BondId, CurrencyId, FactionId, NotificationId, SchoolId, SpellId, StateId, StockId,
+    WorldEventId,
+};
 pub use image::{ImageError, ImageFormat, ImageInfo};
 pub use inventory::{
     EquipmentSlot, InventoryEntry, InventoryEntryDraft, InventoryLine, ItemCategory,
@@ -94,6 +99,10 @@ pub use society::{
 pub use stats::{
     CharacterStat, Rank, RankBadge, RankDraft, RankScale, RankScaleDraft, StatDefinition,
     StatDraft, StatLine, StatSheet, StatsDraft,
+};
+pub use trade::{
+    Buyback, Coinage, CurrenciesDraft, Currency, CurrencyDraft, Purse, Reservation, Stall,
+    StallOffer, StallSettings, StockDraft, StockLine, TradeRefusal,
 };
 pub use user::{Role, User};
 pub use validation::{FieldError, ValidationErrors};

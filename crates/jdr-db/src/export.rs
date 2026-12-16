@@ -16,6 +16,7 @@ use jdr_core::export::{
     ExportedSlot, ExportedSpell, ExportedStat, ExportedState, ExportedTile, ExportedVariant,
     ExportedWorld, RarityCode,
 };
+use jdr_core::export_trade::{ExportedCoins, ExportedOffer, ExportedStall, ExportedStockLine};
 use jdr_core::magic::{CharacterMagic, CharacterSchool, CharacterSpell};
 use jdr_core::rules::RuleCatalog;
 use jdr_core::states::CharacterState;
@@ -51,6 +52,9 @@ use crate::rarities::{qualities_of, rarities_of, seed_default_rarities};
 use crate::sql::{self, Flag};
 use crate::states::{character_states_of, seed_default_states, states_of, write_character_states};
 use crate::stats::{character_stats_of, seed_default_sheet, stat_sheet_of};
+use crate::trade::{
+    currencies_of, import_purse, import_stall, purse_of, seed_default_currencies, stalls_of,
+};
 use crate::world::{
     insert_location, insert_location_type, insert_neighbor, location_types_of, locations_of,
     seed_default_location_types,
@@ -211,18 +215,21 @@ async fn import_rules(
         Err(PackError::Refused(message)) => return Err(corrupt("export.rules", message)),
     };
 
-    // Fichier antérieur à la magie : écoles et états de départ.
+    // Fichier antérieur à la magie ou aux monnaies : celles de départ.
     if rules.schools.is_none() {
         seed_default_schools(conn, campaign).await?;
     }
     if rules.states.is_none() {
         seed_default_states(conn, campaign).await?;
     }
+    if rules.currencies.is_none() {
+        seed_default_currencies(conn, campaign).await?;
+    }
     Ok(done)
 }
 
-/// Écrit la fiche (statistiques, capacités, inventaire) d'un personnage
-/// importé.
+/// Écrit la fiche (statistiques, capacités, inventaire, bourse) d'un
+/// personnage importé. Son étal suit, une fois tous les personnages créés.
 pub(crate) async fn import_sheet(
     conn: &mut AnyConnection,
     campaign: CampaignId,
@@ -357,7 +364,8 @@ pub(crate) async fn import_sheet(
             })
         })
         .collect::<DbResult<Vec<_>>>()?;
-    write_character_states(conn, campaign, character, &states).await
+    write_character_states(conn, campaign, character, &states).await?;
+    import_purse(conn, campaign, character, source, rules).await
 }
 
 impl Database {
@@ -414,6 +422,7 @@ impl Database {
         let items = items_of(&mut tx, id).await?;
         let rarities = rarities_of(&mut tx, id).await?;
         let qualities = qualities_of(&mut tx, id).await?;
+        let currencies = currencies_of(&mut tx, id).await?;
         let dice = dice_rules_of(&mut tx, id).await?;
         let scale_at = places(sheet.scales.iter().map(|scale| scale.id));
         let stat_at = places(sheet.stats.iter().map(|stat| stat.id));
@@ -422,6 +431,7 @@ impl Database {
         let item_at = places(items.iter().map(|item| item.id));
         let rarity_at = places(rarities.iter().map(|rarity| rarity.id));
         let quality_at = places(qualities.iter().map(|quality| quality.id));
+        let currency_at = places(currencies.iter().map(|currency| currency.id));
         let schools = schools_of(&mut tx, id).await?;
         let spells = spells_of(&mut tx, id).await?;
         let states = states_of(&mut tx, id).await?;
@@ -638,6 +648,7 @@ impl Database {
                     })
                 })
                 .collect::<DbResult<_>>()?,
+            currencies: Some(currencies.iter().map(Into::into).collect()),
             items: exported_items,
             dice,
             schools: Some(exported_schools),
@@ -656,12 +667,20 @@ impl Database {
         .fetch_all(&mut *tx)
         .await?;
         let mut characters = Vec::with_capacity(character_rows.len());
-        let mut character_ids: Vec<CharacterId> = Vec::with_capacity(character_rows.len());
+        let character_ids = character_rows
+            .iter()
+            .map(|row| crate::convert::parse_id("characters.id", &row.id))
+            .collect::<DbResult<Vec<CharacterId>>>()?;
+        let character_at = places(character_ids.iter().copied());
+        let mut stalls: HashMap<CharacterId, _> = stalls_of(&mut tx, id, None)
+            .await?
+            .into_iter()
+            .map(|stall| (stall.character, stall))
+            .collect();
         // Rôles, résolus une fois les lieux numérotés : (genre, modèle,
         // révélé, lieu, détails).
         let mut roles = Vec::with_capacity(character_rows.len());
-        for row in character_rows {
-            let character: CharacterId = crate::convert::parse_id("characters.id", &row.id)?;
+        for (row, &character) in character_rows.into_iter().zip(&character_ids) {
             let stats = character_stats_of(&mut tx, id, character)
                 .await?
                 .into_iter()
@@ -739,6 +758,62 @@ impl Database {
                     })
                 })
                 .collect::<DbResult<_>>()?;
+            let purse = purse_of(&mut tx, character)
+                .await?
+                .iter()
+                .map(|(currency, coins)| {
+                    Ok(ExportedCoins {
+                        currency: place_of(
+                            &currency_at,
+                            &currency,
+                            "character_purses.currency_id",
+                        )?,
+                        coins,
+                    })
+                })
+                .collect::<DbResult<_>>()?;
+            let stall = stalls
+                .remove(&character)
+                .map(|stall| {
+                    Ok::<_, DbError>(ExportedStall {
+                        max_rarity: stall
+                            .settings
+                            .max_rarity
+                            .and_then(|id| rarity_at.get(&id).copied()),
+                        offers: stall
+                            .settings
+                            .offers
+                            .iter()
+                            .map(|offer| {
+                                Ok(ExportedOffer {
+                                    item: place_of(&item_at, &offer.item, "stall_offers.item_id")?,
+                                    max_quantity: offer.max_quantity,
+                                })
+                            })
+                            .collect::<DbResult<_>>()?,
+                        stock: stall
+                            .stock
+                            .iter()
+                            .map(|line| {
+                                let reserved = line.reserved.as_ref();
+                                Ok(ExportedStockLine {
+                                    item: place_of(&item_at, &line.item, "stall_stock.item_id")?,
+                                    rarity: line.rarity.and_then(|id| rarity_at.get(&id).copied()),
+                                    quality: line
+                                        .quality
+                                        .and_then(|id| quality_at.get(&id).copied()),
+                                    quantity: line.quantity,
+                                    reserved_for: reserved
+                                        .and_then(|r| character_at.get(&r.character).copied()),
+                                    deposit: reserved.map(|r| r.deposit).unwrap_or_default(),
+                                })
+                            })
+                            .collect::<DbResult<_>>()?,
+                        restocked_at: stall.restocked_at,
+                        ..ExportedStall::of(&stall.settings)
+                    })
+                })
+                .transpose()?;
             roles.push((
                 row.kind,
                 row.template,
@@ -762,11 +837,11 @@ impl Database {
                 spells: known_spells,
                 states: active_states,
                 role: None,
+                purse,
+                stall,
                 created_at: parse_timestamp("characters.created_at", &row.created_at)?,
             });
-            character_ids.push(character);
         }
-        let character_at = places(character_ids.iter().copied());
 
         let session_rows: Vec<SessionExportRow> = sql::query_as(
             "SELECT number, title, status, scheduled_for, opened_at, closed_at, created_at \
@@ -995,6 +1070,7 @@ impl Database {
                 seed_default_sheet(&mut tx, id).await?;
                 seed_default_slots(&mut tx, id).await?;
                 seed_default_rarities(&mut tx, id).await?;
+                seed_default_currencies(&mut tx, id).await?;
                 seed_default_schools(&mut tx, id).await?;
                 seed_default_states(&mut tx, id).await?;
                 ImportedRules::default()
@@ -1035,6 +1111,11 @@ impl Database {
             )
             .await?;
             character_ids.push(character_id);
+        }
+        for (character, &character_id) in export.characters.iter().zip(&character_ids) {
+            if let Some(stall) = &character.stall {
+                import_stall(&mut tx, id, character_id, stall, &rules, &character_ids).await?;
+            }
         }
         settle_inventories(&mut tx, id).await?;
 

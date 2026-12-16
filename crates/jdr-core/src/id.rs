@@ -133,6 +133,16 @@ typed_id!(
 );
 
 typed_id!(
+    /// Identifiant d'une monnaie de la campagne.
+    CurrencyId
+);
+
+typed_id!(
+    /// Identifiant d'un lot sur l'étal d'un marchand.
+    StockId
+);
+
+typed_id!(
     /// Identifiant d'une entrée de l'inventaire d'un personnage.
     InventoryEntryId
 );

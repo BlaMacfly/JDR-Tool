@@ -92,6 +92,23 @@ vous ne pouvez pas encore le lancer (école, maîtrise, conditions). Le lancer
 s'affiche avec ceux de la table ; « Lancer en privé (seul le MJ voit le
 résultat) » le garde entre vous et le MJ, s'il le permet.
 
+## L'argent et les marchands
+
+« Bourse et marchands » montre ce que contient votre bourse et les marchands
+que vous connaissez, quand leur étal est ouvert. Touchez-en un pour voir ce
+qu'il vend :
+
+- « Acheter » : le prix est sur le bouton ; le marchand rend la monnaie, et
+  l'objet rejoint vos possessions ;
+- « Réserver » : le marchand vous garde un exemplaire contre un acompte, déduit
+  quand vous l'achetez. « Renoncer… » le lui rend, mais l'acompte est perdu ;
+- « Vendre à ce marchand » : ce qu'il rachète, et ce qu'il en donne. Un objet
+  équipé se range d'abord ; un objet de quête ne se vend pas.
+
+Si un prix change ou si un autre personnage passe avant vous, rien n'est payé :
+l'étal se met à jour et vous décidez à nouveau. Avec plusieurs personnages,
+choisissez lequel fait affaire : chacun a sa bourse.
+
 ## L'univers et les cartes
 
 Dans « Univers », ouvrez une carte que le MJ vous a montrée :

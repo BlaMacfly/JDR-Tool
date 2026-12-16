@@ -1,7 +1,7 @@
 # Format des packs de contenu
 
 Un **pack de contenu** réunit des règles (échelles de rangs, statistiques,
-compétences et capacités, emplacements d'équipement, objets, écoles de magie
+compétences et capacités, emplacements d'équipement, objets, monnaies, écoles de magie
 et sorts, états, lancers prédéfinis) et des personnages non joueurs (PNJ,
 créatures, adversaires, modèles), pour les partager d'une campagne à l'autre
 et d'un MJ à l'autre : un bestiaire, un système de règles, une liste d'objets.
@@ -85,9 +85,10 @@ L'ajout **fusionne**, dans une seule transaction (un échec ne laisse rien) :
 | emplacement, objet, état | même nom | ajouté |
 | rareté | même nom | ajoutée, si un objet du pack en a besoin ; au-delà de douze, ses objets prennent une rareté de la campagne |
 | qualité d'objet | même nom | ajoutée |
+| monnaie | la campagne en a déjà | ajoutée ; sinon, les bourses du pack sont changées dans les monnaies de la campagne |
 | sort | même école, même nom | ajouté |
 | lancer prédéfini | même nom | ajouté |
-| personnage | même nom et même genre | ajouté, avec sa fiche |
+| personnage | même nom et même genre | ajouté, avec sa fiche, sa bourse et son étal (sans réservation) |
 
 Les noms se comparent sans tenir compte de la casse ni des espaces autour.
 Quand un nom est déjà pris par un élément **de forme différente** (une

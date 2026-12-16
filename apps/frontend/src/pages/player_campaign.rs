@@ -29,6 +29,7 @@ use crate::pages::inventory::{InventoryView, PlayerInventoryEditor};
 use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::magic::PlayerMagic;
 use crate::pages::notifications::{LiveStatus, PlayerNotifications};
+use crate::pages::player_market::PlayerMarketPanel;
 use crate::pages::player_society::PlayerSocietyPanel;
 use crate::pages::player_world::{PlayerMapSlot, PlayerWorldPanel, map_open};
 use crate::pages::remote::TunnelBanner;
@@ -185,6 +186,13 @@ fn PlayerCampaign() -> impl IntoView {
                 .unwrap_or_default()
         })
     });
+    let my_characters = Memo::new(move |_| {
+        data.with(|d| {
+            d.as_ref()
+                .map(|d| d.my_characters.clone())
+                .unwrap_or_default()
+        })
+    });
     let available =
         Memo::new(move |_| data.with(|d| d.as_ref().and_then(|d| d.available_characters.clone())));
     let can_edit =
@@ -330,6 +338,9 @@ fn PlayerCampaign() -> impl IntoView {
                             }}
                         </Show>
                     </div>
+                })}
+                {move || id.get().map(|campaign| view! {
+                    <PlayerMarketPanel campaign=campaign characters=my_characters on_changed=reload />
                 })}
                 {move || id.get().map(|campaign| view! { <PlayerWorldPanel campaign=campaign /> })}
                 {move || id.get().map(|campaign| view! { <PlayerSocietyPanel campaign=campaign /> })}

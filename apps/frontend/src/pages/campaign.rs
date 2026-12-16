@@ -28,6 +28,7 @@ use crate::pages::journal::{JournalPanel, JournalSide};
 use crate::pages::library::ContentPacksPanel;
 use crate::pages::magic::{MagicPanel, StatesPanel};
 use crate::pages::maps::MapsPanel;
+use crate::pages::market::MarketPanel;
 use crate::pages::members::{AccessRulesPanel, InvitePanel, MembersFeed, PlayersPanel};
 use crate::pages::notifications::{GmNotificationsPanel, LiveStatus};
 use crate::pages::relations::RelationsPanel;
@@ -50,6 +51,7 @@ enum Tab {
     Magic,
     States,
     Items,
+    Market,
     Locations,
     Maps,
     Journal,
@@ -60,7 +62,7 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::Campaign,
         Self::Players,
         Self::Characters,
@@ -72,6 +74,7 @@ impl Tab {
         Self::Magic,
         Self::States,
         Self::Items,
+        Self::Market,
         Self::Locations,
         Self::Maps,
         Self::Journal,
@@ -94,6 +97,7 @@ impl Tab {
             Self::Magic => "magie",
             Self::States => "etats",
             Self::Items => "objets",
+            Self::Market => "marchands",
             Self::Locations => "lieux",
             Self::Maps => "cartes",
             Self::Journal => "journal",
@@ -117,6 +121,7 @@ impl Tab {
             Self::Magic => "Magie",
             Self::States => "États",
             Self::Items => "Objets",
+            Self::Market => "Marchands",
             Self::Locations => "Lieux",
             Self::Maps => "Cartes",
             Self::Journal => "Journal",
@@ -512,6 +517,13 @@ fn CampaignEditor(initial: Campaign) -> impl IntoView {
             <ItemsPanel
                 campaign=initial.id
                 active=Signal::derive(move || tab.get() == Tab::Items)
+            />
+        </div>
+
+        <div hidden=move || tab.get() != Tab::Market>
+            <MarketPanel
+                campaign=initial.id
+                active=Signal::derive(move || tab.get() == Tab::Market)
             />
         </div>
 

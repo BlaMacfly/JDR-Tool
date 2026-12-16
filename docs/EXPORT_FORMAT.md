@@ -26,9 +26,9 @@ d'une campagne à l'autre) en reprennent les structures.
 |---|---|
 | informations de la campagne, notes privées du MJ comprises | les joueurs et leurs comptes |
 | règles d'accès (adhésion, permissions des joueurs) | le code d'accès (un nouveau est tiré à l'import) |
-| règles du jeu : échelles de rangs, statistiques, système hybride, compétences et capacités, emplacements d'équipement, objets (illustrations comprises), lancers prédéfinis | à qui les personnages sont confiés (seul le nom du joueur est indiqué, à titre d'information) |
+| règles du jeu : échelles de rangs, statistiques, système hybride, compétences et capacités, emplacements d'équipement, objets (illustrations comprises), monnaies, lancers prédéfinis | à qui les personnages sont confiés (seul le nom du joueur est indiqué, à titre d'information) |
 | personnages (fiche complète), notes du MJ comprises, et portraits | les identifiants internes (de nouveaux sont créés) |
-| fiche de jeu de chaque personnage : rangs et valeurs, capacités et maîtrise, inventaire et équipement | les **notes privées des joueurs** dans le journal : elles restent à leur auteur |
+| fiche de jeu de chaque personnage : rangs et valeurs, capacités et maîtrise, inventaire et équipement, bourse ; étal des PNJ (catalogue, stock, réservations) | les **notes privées des joueurs** dans le journal : elles restent à leur auteur |
 | journal : publications du MJ (pour toute la table ou pour un personnage) et notes publiques des joueurs | les auteurs du journal en tant que comptes (seul leur nom reste) |
 | séances (numéro, titre, état, dates), illustration | les lancers de dés effectués (un fil du moment, pas une donnée de la campagne) |
 | historique de la campagne | les **musiques d'ambiance** du MJ (trop lourdes : gardez vos fichiers ; elles restent dans les sauvegardes) et celle qui est diffusée |
@@ -122,6 +122,7 @@ ne désigne rien fait refuser le fichier.
 | `slots` | liste, facultative | emplacements d'équipement, dans l'ordre d'affichage (30 au plus) |
 | `rarities` | liste ou `null`, facultative | raretés des objets, de la plus courante à la plus rare (1 à 12) ; absente ou `null` (fichier de la 1.0.0) : les six raretés de départ |
 | `qualities` | liste, facultative | qualités d'exemplaire (20 au plus) |
+| `currencies` | liste ou `null`, facultative | monnaies (10 au plus) ; absente ou `null` (fichier de la 1.0.0) : or, argent et cuivre |
 | `items` | liste, facultative | catalogue d'objets (1 000 au plus) |
 | `dice` | objet, facultatif | règles de lancer |
 | `schools` | liste ou `null`, facultative | écoles de magie (100 au plus) ; absente ou `null` : la campagne importée reçoit les 17 écoles de départ |
@@ -176,8 +177,13 @@ haut (1 à 30 rangs), chacun :
 | `name` | texte | nom (40 caractères max.), unique |
 | `color` | texte, facultatif | couleur `#rrggbb` |
 | `effects`, `price` | nombre, facultatif (`1`) | multiplicateurs des bonus et de la valeur, de 0,01 à 1 000 |
+| `frequency` | entier, facultatif | poids dans le réassort des marchands, de 0 à 10 000 |
 
-`qualities[]` : les mêmes champs, `description` (texte, 500 caractères max.) et
+`currencies[]` : `name` (40 caractères max.) et `symbol` (6 max.), uniques, et
+`value` (nombre ou `null`, facultatif) : ce que vaut une pièce dans l'unité de
+la valeur des objets, multiple de la plus petite ; `null` : hors du change.
+
+`qualities[]` : les mêmes champs que les raretés, sauf `frequency`, avec `description` (texte, 500 caractères max.) et
 `modifiers` (comme ceux d'un objet), facultatifs.
 
 `items[]` :
@@ -308,6 +314,8 @@ n'est pas exportée.
 | `stats` | liste, facultative | ses rangs, voir ci-dessous |
 | `abilities` | liste, facultative | ses compétences et capacités |
 | `inventory` | liste, facultative | son inventaire, dans l'ordre |
+| `purse` | liste, facultative | ses pièces : `currency` (place dans `rules.currencies`) et `coins` (entier), une fois par monnaie |
+| `stall` | objet ou `null`, facultatif | son étal, pour un PNJ (voir plus bas) |
 | `schools` | liste, facultative | écoles pratiquées (50 au plus) : `school` (place dans `rules.schools`), `rank` (place dans l'échelle de l'école, ou `null`), `value` (valeur interne, ou `null`) |
 | `spells` | liste, facultative | sorts connus, dans l'ordre (300 au plus) : `spell` (place dans `rules.spells`), `note` (300 caractères max.) |
 | `states` | liste, facultative | états posés (30 au plus) : `state` (place dans `rules.states`), `note` (120 caractères max.) |
@@ -364,6 +372,24 @@ pas évaluée.
 | `quantity` | entier, facultatif (`1`) | de 1 à 1 000 000 |
 | `note` | texte, facultatif | précision (500 caractères max.) |
 | `slot` | place ou `null`, facultatif | emplacement où il est équipé, dans `rules.slots` ; `null` : dans le sac. L'objet doit pouvoir s'y équiper, et l'emplacement ne pas dépasser sa capacité |
+
+`stall` :
+
+| Champ | Type | Description |
+|---|---|---|
+| `open` | booléen | les joueurs y font affaire |
+| `slots` | entier | objets tirés à chaque réassort, de 1 à 50 |
+| `adjustment` | entier | ajustement des prix, en pour cent, de −90 à 1 000 |
+| `max_rarity` | place ou `null` | rareté maximale, dans `rules.rarities` |
+| `buys`, `resells`, `reserves` | booléens | il rachète ; il revend ce qu'il rachète ; les joueurs peuvent réserver |
+| `buy_percent` | entier | part de la valeur donnée au rachat, de 1 à 200 |
+| `buy_categories` | liste de codes | catégories rachetées ; vide : toutes |
+| `deposit_percent` | entier | acompte, en pour cent du prix, de 0 à 100 |
+| `offers` | liste | son catalogue : `item` (place) et `max_quantity` (1 à 1 000) |
+| `stock` | liste | ses lots (100 au plus) : `item`, `rarity`, `quality`, `quantity` comme dans un inventaire, `reserved_for` (place du personnage ou `null`) et `deposit` (nombre) |
+| `restocked_at` | date ou `null` | dernier réassort |
+
+Tous ces champs sont facultatifs ; l'étal d'un personnage joueur est ignoré.
 
 ### `sessions[]`
 
@@ -629,7 +655,9 @@ fichier refusé ne crée rien, et le refus est expliqué.
    désignée présente dans `images`, numéros de séance uniques et non nuls, une
    seule séance commencée, toute place désignant un élément du fichier, rangs
    pris dans la bonne échelle, objets équipés à un emplacement prévu pour eux
-   et sans dépasser sa capacité, pas de note privée de joueur dans le journal,
+   et sans dépasser sa capacité, monnaies dont la plus petite divise les
+   autres, un exemplaire par réservation, pas de note privée de joueur dans le
+   journal,
    conditions et formules bien formées dont chaque place désigne un élément
    du fichier et chaque rang un rang de la bonne échelle ;
    pour l'univers : un lieu après celui qui le contient, profondeur et nombre

@@ -5230,3 +5230,304 @@ body:has(.map-editor.is-full) {
         animation: none;
     }
 }
+
+/* Monnaies, bourses et étals */
+
+.tag-factor .tag-frequency {
+    flex: 0 1 5.5rem;
+    width: 5.5rem;
+}
+
+.currency-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.market > .stalls,
+.market > .stall,
+.market-bar,
+.purses,
+.purse-rows,
+.stock-list,
+.stall-editor,
+.offer-rows,
+.coin-form {
+    align-self: stretch;
+}
+
+.market-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.8rem 1.2rem;
+}
+
+.market-bar .field {
+    flex: 1 1 14rem;
+}
+
+.stalls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.stall {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-small);
+    background: var(--surface-sunken);
+}
+
+.market > .stall + .stall {
+    margin-top: 0.6rem;
+}
+
+.stall > summary,
+.stall-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.8rem;
+}
+
+.stall > summary {
+    padding: 0.7rem 0.9rem;
+    cursor: pointer;
+    list-style: none;
+}
+
+.stall > summary::-webkit-details-marker {
+    display: none;
+}
+
+.stall > summary::after {
+    content: "\25BE";
+    margin-left: auto;
+    color: var(--gold-400);
+}
+
+.stall[open] > summary::after {
+    content: "\25B4";
+}
+
+.stall-title {
+    display: flex;
+    flex: 1 1 12rem;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.stall-name {
+    font-family: var(--font-display);
+    font-weight: 600;
+    color: var(--gold-300);
+    overflow-wrap: anywhere;
+}
+
+.stall-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    padding: 0.8rem 0.9rem 0.9rem;
+}
+
+details.stall > .stall-body {
+    padding-top: 0;
+}
+
+.stock-list,
+.offer-rows,
+.purse-rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.advanced > .stock-list {
+    margin-top: 0.5rem;
+}
+
+/* Vignette, texte, outils du MJ ; ce qu'on peut en faire passe dessous. */
+.stock-line {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.5rem 0.8rem;
+    padding: 0.7rem 0;
+    border-top: 1px solid var(--border);
+}
+
+.stock-line-dim > .item-thumb,
+.stock-line-dim > .item-text {
+    opacity: 0.6;
+}
+
+.stock-line > .deal {
+    grid-column: 2 / -1;
+}
+
+.stock-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.deal,
+.deal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 0.6rem;
+}
+
+.deal:empty {
+    display: none;
+}
+
+.deal-hold,
+.deal-warning {
+    font-size: 0.88rem;
+    color: var(--ink-soft);
+}
+
+.deal-warning {
+    color: var(--ember);
+}
+
+.input.deal-quantity {
+    width: 5rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.95rem;
+}
+
+.goods-details > summary {
+    width: fit-content;
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.stall-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.stall-editor h3 {
+    font-size: 1rem;
+}
+
+.offer-rows {
+    max-height: 24rem;
+    overflow-y: auto;
+}
+
+.offer-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.4rem 0.7rem;
+    padding: 0.45rem 0.2rem;
+    border-top: 1px solid var(--border);
+}
+
+.offer-text {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    min-width: 0;
+}
+
+.offer-max {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.85rem;
+    color: var(--ink-faint);
+}
+
+.offer-error {
+    grid-column: 1 / -1;
+}
+
+.purses {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    margin: 0;
+}
+
+.purses dt {
+    color: var(--ink-soft);
+}
+
+.purses dd {
+    margin: 0;
+    color: var(--gold-300);
+    font-weight: 600;
+}
+
+.purse-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.8rem;
+}
+
+.purse-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem 0;
+}
+
+.purse-rows > .purse-row + .purse-row {
+    border-top: 1px solid var(--border);
+}
+
+.purse-row > .purse-line > :first-child {
+    flex: 1 1 6rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.purse-amount {
+    color: var(--gold-300);
+}
+
+.coin-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.coin-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.8rem;
+}
+
+.coin-field {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+}
+
+.coin-field .input {
+    width: 5.5rem;
+    padding: 0.4rem 0.5rem;
+}
+
+@media (max-width: 480px) {
+    .stock-line > .deal {
+        grid-column: 1 / -1;
+    }
+}

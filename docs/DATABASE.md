@@ -484,9 +484,10 @@ d'affichage :
 | `name` | TEXT | non vide | nom (40 caractères max., unique dans la campagne sans tenir compte de la casse) |
 | `color` | TEXT | défaut `''` | couleur `#rrggbb` |
 | `effects_factor`, `price_factor` | INTEGER | 1 à 100 000 | multiplicateurs des bonus et de la valeur, **en centièmes** (1,5 → 150) |
+| `frequency` | INTEGER | 0 à 10 000, défaut 1 | poids de la rareté dans le réassort des marchands ; 0 : jamais tirée (migration `0022_trade.sql`) |
 
 `item_qualities` — qualités d'exemplaire (maudit, béni…), aucune au départ :
-mêmes colonnes, et `description` (500 caractères max.). Leurs effets propres
+mêmes colonnes, `frequency` exceptée, et `description` (500 caractères max.). Leurs effets propres
 sont dans `quality_modifiers` (`quality_id`, `stat_id`, `position`, `ranks`,
 `value`).
 
@@ -581,6 +582,83 @@ Liens d'un objet, supprimés avec lui :
 - **Export** : emplacements, catalogue (illustrations comprises, dans
   `images`) et inventaire de chaque personnage, dans son ordre et avec ses
   emplacements d'équipement.
+
+### Commerce : `currencies`, `character_purses`, `stalls`, `stall_offers`, `stall_stock`
+
+Migration `0022_trade.sql`. Valeurs et acomptes sont **en centièmes**, dans
+l'unité de la valeur des objets.
+
+`currencies` — monnaies de la campagne :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 (v4 pour celles que la migration a créées) |
+| `campaign_id` | TEXT | → `campaigns`, cascade, indexée avec `position` | campagne |
+| `position` | INTEGER | | ordre d'affichage |
+| `name`, `symbol` | TEXT | non vides | nom (40 caractères max.) et abréviation (6 max.), uniques dans la campagne sans tenir compte de la casse |
+| `value` | INTEGER | facultatif, 1 à 100 000 000 | ce que vaut une pièce ; `NULL` : hors du change, aucun marchand ne l'accepte |
+
+`character_purses` — `character_id` (→ `characters`, cascade), `currency_id`
+(→ `currencies`, cascade, indexée), `coins` (1 à 1 000 000 000) ; clé primaire
+sur les deux premières. Pas de ligne : pas de pièces.
+
+`stalls` — étal d'un PNJ, un au plus par personnage :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `character_id` | TEXT | clé primaire → `characters`, cascade | le marchand |
+| `open` | INTEGER | 0 ou 1 | les joueurs y font affaire |
+| `slots` | INTEGER | 1 à 50 | objets tirés à chaque réassort |
+| `adjustment` | INTEGER | −90 à 1 000 | ajustement des prix de vente, en pour cent |
+| `max_rarity_id` | TEXT | → `item_rarities`, mise à `NULL` (aussitôt remplacée par la rareté voisine, plus courante), indexée, facultatif | rien de plus rare au réassort |
+| `buys`, `resells` | INTEGER | 0 ou 1 | il rachète ; ce qu'il rachète rejoint l'étal |
+| `buy_percent` | INTEGER | 1 à 200 | part de la valeur qu'il donne |
+| `buy_categories` | TEXT | JSON, défaut `[]` | catégories rachetées ; vide : toutes |
+| `reserves` | INTEGER | 0 ou 1 | les joueurs peuvent réserver |
+| `deposit_percent` | INTEGER | 0 à 100 | acompte, en part du prix |
+| `restocked_at` | TEXT | facultatif | dernier réassort |
+| `updated_at` | TEXT | | dernière modification des réglages |
+
+`stall_offers` — son catalogue : `character_id` (→ `stalls`, cascade), `item_id`
+(→ `item_definitions`, cascade, indexée), `position`, `max_quantity` (1 à
+1 000) ; clé primaire sur les deux premières.
+
+`stall_stock` — ce qu'il vend maintenant :
+
+| Colonne | Type | Contraintes | Description |
+|---|---|---|---|
+| `id` | TEXT | clé primaire | UUID v7 |
+| `character_id` | TEXT | → `stalls`, cascade, indexée avec `position` | l'étal |
+| `item_id` | TEXT | → `item_definitions`, cascade, indexée | l'objet |
+| `rarity_id`, `quality_id` | TEXT | → `item_rarities`, `item_qualities`, mises à `NULL`, indexées, facultatifs | comme pour une entrée d'inventaire |
+| `position` | INTEGER | | rang sur l'étal |
+| `quantity` | INTEGER | 1 à 1 000 000 | exemplaires |
+| `reserved_for` | TEXT | → `characters`, mise à `NULL`, indexée, facultatif | pour qui l'exemplaire est mis de côté |
+| `deposit` | INTEGER | défaut 0 | acompte versé, déduit du prix à l'achat |
+
+- **Limites** : 10 monnaies par campagne, 100 lots par étal (`jdr-core`,
+  `trade.rs`). La plus petite pièce divise toutes les autres : un marchand peut
+  toujours rendre la monnaie.
+- **Prix** : jamais écrits. Celui d'un lot est la valeur de l'exemplaire
+  (rareté et qualité comprises), ajustée puis arrondie à la pièce supérieure ;
+  un rachat est une part de cette valeur, sans l'ajustement, arrondie à
+  l'inférieure. Un objet entamé vaut la part des charges qui lui reste.
+- **Affaires** : fiche et étal sont réservés dès le début de la transaction,
+  puis tout est relu et vérifié (prix vu par le client compris) avant d'écrire.
+  Pièces et objets bougent ensemble ou pas du tout.
+- **Payer** : d'abord les plus grosses pièces qui tiennent dans le prix, puis
+  une pièce plus grosse dont la monnaie est rendue. La bourse perd exactement
+  le prix.
+- **Réserver** détache un exemplaire dans un lot à part, que le réassort laisse
+  en place. Le joueur qui renonce perd son acompte ; si c'est le MJ qui annule,
+  retire l'objet, l'étal, ou transfère le client, l'acompte est rendu.
+- **Joueurs** : ils voient les étals ouverts des PNJ révélés, les lots qui ont
+  un prix, et « réservé » sans savoir pour qui ; ni catalogue, ni réglages.
+- **Transfert** : la bourse suit le personnage. Chaque monnaie est retrouvée
+  par son nom ; les autres sont changées selon leur valeur, et ce qui ne peut
+  pas l'être est laissé. Étal et réservations restent en arrière.
+- **Modèles** : une copie reçoit la bourse et l'étal du modèle, sans ses
+  réservations.
 
 ### Journal : `journal_entries`
 

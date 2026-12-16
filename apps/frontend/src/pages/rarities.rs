@@ -14,6 +14,8 @@ use jdr_core::{
 use jdr_shared::{ItemCatalogView, routes};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::api::{self, ClientError};
 use crate::auth::{Auth, use_auth};
@@ -398,7 +400,7 @@ fn TagFields<K: Copy + Send + Sync + 'static>(
 }
 
 /// Monte ou descend la ligne `key`.
-fn shift_row<T: Send + Sync + 'static>(
+pub(crate) fn shift_row<T: Send + Sync + 'static>(
     rows: RwSignal<Vec<T>>,
     key: u32,
     key_of: fn(&T) -> u32,
@@ -416,17 +418,17 @@ fn shift_row<T: Send + Sync + 'static>(
 
 /// État d'un formulaire de réglages : erreurs, envoi, enregistrement.
 #[derive(Clone, Copy)]
-struct FormState {
+pub(crate) struct FormState {
     auth: Auth,
-    errors: RwSignal<Vec<FieldError>>,
+    pub errors: RwSignal<Vec<FieldError>>,
     failure: RwSignal<Option<ClientError>>,
-    busy: RwSignal<bool>,
-    dirty: RwSignal<bool>,
+    pub busy: RwSignal<bool>,
+    pub dirty: RwSignal<bool>,
     saved: RwSignal<bool>,
 }
 
 impl FormState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             auth: use_auth(),
             errors: RwSignal::new(Vec::new()),
@@ -437,27 +439,30 @@ impl FormState {
         }
     }
 
-    fn mark(self) {
+    pub(crate) fn mark(self) {
         self.dirty.set(true);
         self.saved.set(false);
     }
 
-    /// Envoie `draft` à `path` ; `on_stored` reçoit le catalogue à jour.
-    fn send<T: serde::Serialize + 'static>(
+    /// Envoie `draft` à `path` ; `on_stored` reçoit ce que le serveur renvoie
+    /// (le catalogue, les monnaies… à jour).
+    pub(crate) fn send<T: Serialize + 'static, V: DeserializeOwned + 'static>(
         self,
         path: String,
         draft: T,
-        on_stored: impl FnOnce(ItemCatalogView) + 'static,
+        on_stored: impl FnOnce(V) + 'static,
     ) {
         self.errors.set(Vec::new());
         self.failure.set(None);
         self.busy.set(true);
         spawn_local(async move {
-            match api::put::<_, ItemCatalogView>(&path, &draft).await {
+            match api::put::<_, V>(&path, &draft).await {
                 Ok(view) => {
-                    on_stored(view);
                     self.dirty.set(false);
                     self.saved.set(true);
+                    self.busy.set(false);
+                    // En dernier : il peut fermer le formulaire.
+                    on_stored(view);
                 }
                 Err(error) => {
                     self.auth.handle(&error);
@@ -465,14 +470,14 @@ impl FormState {
                     if error.fields.is_empty() {
                         self.failure.set(Some(error));
                     }
+                    self.busy.set(false);
                 }
             }
-            self.busy.set(false);
         });
     }
 
     /// Le bouton d'enregistrement et ce qu'il en est.
-    fn footer(self, label: &'static str) -> impl IntoView {
+    pub(crate) fn footer(self, label: &'static str) -> impl IntoView {
         view! {
             {move || self.failure.get().map(|error| view! { <ErrorNotice error=error /> })}
             <div class="form-actions">
@@ -494,13 +499,50 @@ impl FormState {
 }
 
 /// Une rareté en cours de saisie.
-type RarityRow = TagRow<RarityId>;
+#[derive(Debug, Clone, Copy)]
+struct RarityRow {
+    tag: TagRow<RarityId>,
+    frequency: RwSignal<String>,
+}
+
+impl RarityRow {
+    fn new(rarity: RarityDraft) -> Self {
+        Self {
+            frequency: RwSignal::new(rarity.frequency.to_string()),
+            tag: TagRow::new(
+                rarity.id,
+                rarity.name,
+                &rarity.color,
+                rarity.effects,
+                rarity.price,
+            ),
+        }
+    }
+
+    /// Une fréquence : un nombre entier ; rien vaut 0.
+    fn frequency(&self) -> Option<u32> {
+        self.frequency.with(|text| match text.trim() {
+            "" => Some(0),
+            text => text.parse().ok(),
+        })
+    }
+}
 
 fn rarity_rows(rarities: impl IntoIterator<Item = RarityDraft>) -> Vec<RarityRow> {
-    rarities
-        .into_iter()
-        .map(|r| TagRow::new(r.id, r.name, &r.color, r.effects, r.price))
-        .collect()
+    rarities.into_iter().map(RarityRow::new).collect()
+}
+
+/// « 32 % », « 0,4 % » : la part de `frequency` dans `total`.
+fn share_text(frequency: u32, total: u64) -> String {
+    if frequency == 0 || total == 0 {
+        return "jamais tirée".to_owned();
+    }
+    let tenths = (u64::from(frequency) * 1000 + total / 2) / total;
+    match (tenths / 10, tenths % 10) {
+        (0, 0) => "moins de 0,1 % des tirages".to_owned(),
+        (units, 0) => format!("{units} % des tirages"),
+        (units, rest) => format!("{units},{rest} % des tirages"),
+    }
 }
 
 fn current_rarities(view: &ItemCatalogView) -> Vec<RarityDraft> {
@@ -519,6 +561,15 @@ pub fn RaritiesEditor(
         })));
     let form = FormState::new();
 
+    let total = Memo::new(move |_| {
+        rows.with(|rows| {
+            rows.iter()
+                .filter_map(RarityRow::frequency)
+                .map(u64::from)
+                .sum::<u64>()
+        })
+    });
+
     // Ce que perd la suppression de raretés : des objets changent de rareté
     // de base, des variantes disparaissent.
     let lost = Memo::new(move |_| {
@@ -530,7 +581,7 @@ pub fn RaritiesEditor(
                 c.rarities
                     .iter()
                     .map(|rarity| rarity.id)
-                    .filter(|id| !rows.iter().any(|row| row.id == Some(*id)))
+                    .filter(|id| !rows.iter().any(|row| row.tag.id == Some(*id)))
                     .collect()
             });
             let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
@@ -562,19 +613,26 @@ pub fn RaritiesEditor(
             rows.iter()
                 .enumerate()
                 .map(|(n, row)| RarityDraft {
-                    id: row.id,
-                    name: row.name.get_untracked(),
-                    color: row.color.get_untracked(),
+                    id: row.tag.id,
+                    name: row.tag.name.get_untracked(),
+                    color: row.tag.color.get_untracked(),
                     effects: read_factor(
-                        &row.effects.get_untracked(),
+                        &row.tag.effects.get_untracked(),
                         &format!("rarities.{n}.effects"),
                         &mut local,
                     ),
                     price: read_factor(
-                        &row.price.get_untracked(),
+                        &row.tag.price.get_untracked(),
                         &format!("rarities.{n}.price"),
                         &mut local,
                     ),
+                    frequency: untrack(|| row.frequency()).unwrap_or_else(|| {
+                        local.push(FieldError {
+                            field: format!("rarities.{n}.frequency"),
+                            message: "Un nombre entier, 0 pour ne jamais la tirer.".into(),
+                        });
+                        0
+                    }),
                 })
                 .collect()
         });
@@ -583,10 +641,14 @@ pub fn RaritiesEditor(
             return;
         }
         match (RaritiesDraft { rarities }).normalized() {
-            Ok(draft) => form.send(routes::campaign_rarities(campaign), draft, move |view| {
-                rows.set(rarity_rows(current_rarities(&view)));
-                catalog.set(Some(view));
-            }),
+            Ok(draft) => form.send(
+                routes::campaign_rarities(campaign),
+                draft,
+                move |view: ItemCatalogView| {
+                    rows.set(rarity_rows(current_rarities(&view)));
+                    catalog.set(Some(view));
+                },
+            ),
             Err(invalid) => form.errors.set(invalid.fields),
         }
     };
@@ -596,35 +658,55 @@ pub fn RaritiesEditor(
             <h2>"Raretés"</h2>
             <p class="muted">
                 "De la plus courante à la plus rare. Un objet qui existe à plusieurs raretés voit "
-                "ses bonus et sa valeur multipliés d'autant ; ses malus ne changent pas."
+                "ses bonus et sa valeur multipliés d'autant ; ses malus ne changent pas. La "
+                "fréquence dit combien de fois chacune sort quand un marchand se réassortit."
             </p>
             <ol class="tag-rows">
                 <For
                     each=move || rows.get()
-                    key=|row| row.key
+                    key=|row| row.tag.key
                     children=move |row: RarityRow| {
-                        let key = row.key;
+                        let key = row.tag.key;
                         let index = Memo::new(move |_| {
-                            rows.with(|rows| rows.iter().position(|r| r.key == key).unwrap_or(0))
+                            rows.with(|rows| rows.iter().position(|r| r.tag.key == key).unwrap_or(0))
                         });
+                        let share = move || {
+                            row.frequency().map(|frequency| share_text(frequency, total.get()))
+                        };
                         view! {
                             <li class="tag-row">
                                 <TagFields
-                                    row=row
+                                    row=row.tag
                                     what="la rareté"
                                     error=move |field| error_on(form.errors, format!("rarities.{}.{field}", index.get()))
                                     first=Signal::derive(move || index.get() == 0)
                                     last=Signal::derive(move || rows.with(|rows| index.get() + 1 >= rows.len()))
                                     on_edit=move || form.mark()
                                     on_move=move |delta| {
-                                        shift_row(rows, key, |row| row.key, delta);
+                                        shift_row(rows, key, |row| row.tag.key, delta);
                                         form.mark();
                                     }
                                     on_remove=move || {
-                                        rows.update(|rows| rows.retain(|r| r.key != key));
+                                        rows.update(|rows| rows.retain(|r| r.tag.key != key));
                                         form.mark();
                                     }
                                 />
+                                <label class="tag-factor">
+                                    <span>"Fréquence"</span>
+                                    <input
+                                        type="text"
+                                        inputmode="numeric"
+                                        class="input tag-frequency"
+                                        class:invalid=move || error_on(form.errors, format!("rarities.{}.frequency", index.get())).is_some()
+                                        autocomplete="off"
+                                        on:input=move |_| form.mark()
+                                        bind:value=row.frequency
+                                    />
+                                    <span>{share}</span>
+                                </label>
+                                {move || error_on(form.errors, format!("rarities.{}.frequency", index.get())).map(|message| view! {
+                                    <span class="field-error">{message}</span>
+                                })}
                             </li>
                         }
                     }
@@ -638,7 +720,15 @@ pub fn RaritiesEditor(
                     disabled={move || rows.with(|rows| rows.len() >= RARITIES_MAX)}
                     on:click=move |_| {
                         let one = QualityDraft::new();
-                        rows.update(|rows| rows.push(TagRow::new(None, String::new(), "", one.effects, one.price)));
+                        let row = RarityRow::new(RarityDraft {
+                            id: None,
+                            name: String::new(),
+                            color: String::new(),
+                            effects: one.effects,
+                            price: one.price,
+                            frequency: 1,
+                        });
+                        rows.update(|rows| rows.push(row));
                         form.mark();
                     }
                 >
@@ -810,7 +900,7 @@ pub fn QualitiesEditor(
             Ok(draft) => form.send(
                 routes::campaign_item_qualities(campaign),
                 draft,
-                move |view| {
+                move |view: ItemCatalogView| {
                     rows.set(keeper.keep(|| current_qualities(&view)));
                     catalog.set(Some(view));
                 },

@@ -30,6 +30,7 @@ struct RarityRow {
     color: String,
     effects_factor: i64,
     price_factor: i64,
+    frequency: i64,
 }
 
 impl TryFrom<RarityRow> for Rarity {
@@ -42,6 +43,8 @@ impl TryFrom<RarityRow> for Rarity {
             color: row.color,
             effects: factor("item_rarities.effects_factor", row.effects_factor)?,
             price: factor("item_rarities.price_factor", row.price_factor)?,
+            frequency: u32::try_from(row.frequency)
+                .map_err(|_| corrupt("item_rarities.frequency", row.frequency.to_string()))?,
         })
     }
 }
@@ -78,7 +81,7 @@ pub(crate) async fn rarities_of(
     campaign: CampaignId,
 ) -> DbResult<Vec<Rarity>> {
     let rows: Vec<RarityRow> = sql::query_as(
-        "SELECT id, name, color, effects_factor, price_factor FROM item_rarities \
+        "SELECT id, name, color, effects_factor, price_factor, frequency FROM item_rarities \
          WHERE campaign_id = ? ORDER BY position, id",
     )
     .bind(campaign.to_string())
@@ -272,8 +275,8 @@ pub(crate) async fn insert_rarity(
     let id = RarityId::new();
     sql::query(
         "INSERT INTO item_rarities \
-             (id, campaign_id, position, name, color, effects_factor, price_factor) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+             (id, campaign_id, position, name, color, effects_factor, price_factor, frequency) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(id.to_string())
     .bind(campaign.to_string())
@@ -282,6 +285,7 @@ pub(crate) async fn insert_rarity(
     .bind(&draft.color)
     .bind(hundredths(Some(draft.effects)))
     .bind(hundredths(Some(draft.price)))
+    .bind(i64::from(draft.frequency))
     .execute(&mut *conn)
     .await?;
     Ok(id)
@@ -403,6 +407,12 @@ pub(crate) async fn settle_rarities(
            AND NOT EXISTS (SELECT 1 FROM item_variants v \
                            WHERE v.item_id = inventory_entries.item_id \
                              AND v.rarity_id = inventory_entries.rarity_id)",
+        "UPDATE stall_stock SET rarity_id = NULL \
+         WHERE rarity_id IS NOT NULL \
+           AND item_id IN (SELECT id FROM item_definitions WHERE campaign_id = ?1) \
+           AND NOT EXISTS (SELECT 1 FROM item_variants v \
+                           WHERE v.item_id = stall_stock.item_id \
+                             AND v.rarity_id = stall_stock.rarity_id)",
         "UPDATE inventory_entries SET used = COALESCE( \
              (SELECT d.charges FROM item_definitions d WHERE d.id = inventory_entries.item_id), 0) \
          WHERE item_id IN (SELECT id FROM item_definitions WHERE campaign_id = ?1) \
@@ -455,11 +465,26 @@ impl Database {
         let (existing, kept) = kept_ids(
             &mut tx,
             campaign,
-            "SELECT id FROM item_rarities WHERE campaign_id = ?",
+            "SELECT id FROM item_rarities WHERE campaign_id = ? ORDER BY position, id",
             draft.rarities.iter().map(|r| r.id.map(|id| id.to_string())),
         )
         .await?;
-        for id in existing.iter().filter(|id| !kept.contains(*id)) {
+        for (place, id) in existing.iter().enumerate() {
+            if kept.contains(id) {
+                continue;
+            }
+            // Un étal plafonné à cette rareté descend à la précédente : sans
+            // plafond, il se mettrait à vendre bien plus rare.
+            let below = existing[..place]
+                .iter()
+                .rev()
+                .chain(&existing[place..])
+                .find(|id| kept.contains(*id));
+            sql::query("UPDATE stalls SET max_rarity_id = ? WHERE max_rarity_id = ?")
+                .bind(below)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             sql::query("DELETE FROM item_rarities WHERE id = ?")
                 .bind(id)
                 .execute(&mut *tx)
@@ -471,7 +496,7 @@ impl Database {
                 Some(id) => {
                     sql::query(
                         "UPDATE item_rarities SET position = ?, name = ?, color = ?, \
-                             effects_factor = ?, price_factor = ? \
+                             effects_factor = ?, price_factor = ?, frequency = ? \
                          WHERE id = ?",
                     )
                     .bind(position as i64)
@@ -479,6 +504,7 @@ impl Database {
                     .bind(&rarity.color)
                     .bind(hundredths(Some(rarity.effects)))
                     .bind(hundredths(Some(rarity.price)))
+                    .bind(i64::from(rarity.frequency))
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;

@@ -123,6 +123,8 @@ pub struct PackContents {
     pub rarities: u32,
     #[serde(default)]
     pub qualities: u32,
+    #[serde(default)]
+    pub currencies: u32,
     pub items: u32,
     pub schools: u32,
     pub spells: u32,
@@ -288,6 +290,7 @@ impl ContentPack {
             dice_presets: count(rules.dice.presets.len()),
             rarities: count(rules.rarities.as_ref().map_or(0, Vec::len)),
             qualities: count(rules.qualities.len()),
+            currencies: count(rules.currencies.as_ref().map_or(0, Vec::len)),
             ..PackContents::default()
         };
         for role in self.characters.iter().filter_map(|c| c.role.as_ref()) {
